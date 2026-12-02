@@ -23,8 +23,8 @@ AI_DOMAIN_SUFFIX = [
     'windsurf.com', 'codeium.com', 'windsurf.ai',
     'augmentcode.com',
     'githubcopilot.com', 'copilot.github.com', 'copilot-proxy.githubusercontent.com',
-    # 大模型
-    'openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com', 'sora.com',
+    # 大模型（openai.com/chatgpt.com/oaistatic.com/oaiusercontent.com 已由 OpenAI-Site 规则集覆盖，2026-12-03 移除内联）
+    'sora.com',
     'perplexity.ai', 'groq.com', 'mistral.ai', 'cohere.com', 'cohere.ai', 'poe.com',
     'x.ai', 'grok.com', 'huggingface.co',
 ]
@@ -33,15 +33,12 @@ AI_DOMAIN_SUFFIX = [
 # 从 AI_DOMAIN_SUFFIX 拆出，单独走 Meta 策略组（与 Google 分组同构）
 META_DOMAIN_SUFFIX = [
     # Meta AI（原在 AI_DOMAIN_SUFFIX）
-    'meta.ai', 'muse.ai', 'ai.meta.com', 'llama.com', 'llama.meta.com',
-    # Meta 旗下（2026-11-19 已验证均可解析；meta.com 覆盖 ar.graph.meta.com 等全部 *.meta.com 子域名）
-    'meta.com', 'fb.com', 'fb.me', 'facebook.net', 'fbcdn.com', 'fbsbx.com',
-    'facebookmail.com', 'metamail.com', 'facebookmessenger.com', 'fbmessenger.com',
-    'facebookgaming.com', 'fbwat.ch', 'fbaddins.com', 'fbworkmail.com',
-    'messenger.com', 'm.me', 'whatsapp.com', 'whatsapp.net', 'wa.me',
-    'threads.com', 'ig.me', 'instagr.am', 'cdninstagram.net', 'instagram.net',
-    'oculus.com', 'linkoculus.com', 'fb.gg', 'fb.watch', 'workplace.com',
-    'internet.org', 'freebasics.com', 'mapillary.com',
+    'meta.ai', 'muse.ai', 'llama.com',
+    # Meta 旗下：仅保留 Meta-Site 规则集未覆盖、或 Shadowrocket 的 blackmatrix7 Facebook/Instagram
+    # 列表未覆盖的域名（2026-12-03 比对后移除 21 条双覆盖的冗余内联，如 meta.com/facebook.net/whatsapp.com）
+    'metamail.com', 'facebookmessenger.com', 'facebookgaming.com', 'fbwat.ch',
+    'fbaddins.com', 'threads.com', 'instagr.am', 'cdninstagram.net', 'instagram.net',
+    'linkoculus.com', 'fb.gg', 'fb.watch', 'mapillary.com',
 ]
 
 # Claude 服务域名（Anthropic / Claude）：从 AI_DOMAIN_SUFFIX 拆出，单独走 Claude 策略组（与 Meta 分组同构）
@@ -164,10 +161,10 @@ OVERRIDABLE_RULES = [
     {'key': 'GROUP:YOUTUBE', 'label': 'YouTube 相关域名', 'match': 'DOMAIN-SUFFIX · YouTube 域名合集', 'default': 'YouTube'},
     {'key': 'GROUP:MINING', 'label': '挖矿矿池域名', 'match': 'DOMAIN-SUFFIX · 矿池域名合集', 'default': '挖矿专用'},
     {'key': 'GROUP:MINING-IPS', 'label': 'SRBMiner 抽水节点 IP', 'match': 'IP-CIDR · SRBMiner 抽水 IP 合集', 'default': '挖矿专用'},
-    {'key': 'RULE-SET:AD-Site', 'label': '广告域名', 'match': 'RULE-SET · AD-Site', 'default': 'Rejected'},
-    {'key': 'RULE-SET:AD-IP', 'label': '广告 IP', 'match': 'RULE-SET · AD-IP', 'default': 'Rejected'},
+    {'key': 'RULE-SET:reject', 'label': '广告/追踪域名（Loyalsoldier reject）', 'match': 'RULE-SET · reject', 'default': 'Rejected'},
+    {'key': 'RULE-SET:applications', 'label': '应用进程直连（Loyalsoldier applications）', 'match': 'RULE-SET · applications', 'default': 'DIRECT'},
     {'key': 'RULE-SET:Telegram-Site', 'label': 'Telegram 域名', 'match': 'RULE-SET · Telegram-Site', 'default': 'Telegram'},
-    {'key': 'RULE-SET:Telegram-IP', 'label': 'Telegram IP', 'match': 'RULE-SET · Telegram-IP', 'default': 'Telegram'},
+    {'key': 'RULE-SET:telegramcidr', 'label': 'Telegram IP（Loyalsoldier）', 'match': 'RULE-SET · telegramcidr', 'default': 'Telegram'},
     {'key': 'RULE-SET:Bahamut-Site', 'label': 'Bahamut 域名', 'match': 'RULE-SET · Bahamut-Site', 'default': '自动选择'},
     {'key': 'RULE-SET:Discord-Site', 'label': 'Discord 域名', 'match': 'RULE-SET · Discord-Site', 'default': '自动选择'},
     {'key': 'RULE-SET:Netflix-Site', 'label': 'Netflix 域名', 'match': 'RULE-SET · Netflix-Site', 'default': '自动选择'},
@@ -179,16 +176,21 @@ OVERRIDABLE_RULES = [
     {'key': 'RULE-SET:TikTok-Site', 'label': 'TikTok 域名', 'match': 'RULE-SET · TikTok-Site', 'default': '自动选择'},
     {'key': 'RULE-SET:Bilibili-Site', 'label': 'Bilibili 域名', 'match': 'RULE-SET · Bilibili-Site', 'default': 'DIRECT'},
     {'key': 'RULE-SET:Bilibili-IP', 'label': 'Bilibili IP', 'match': 'RULE-SET · Bilibili-IP', 'default': 'DIRECT'},
-    {'key': 'RULE-SET:Apple-Site', 'label': 'Apple 域名', 'match': 'RULE-SET · Apple-Site', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:apple', 'label': 'Apple 域名（Loyalsoldier）', 'match': 'RULE-SET · apple', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:icloud', 'label': 'iCloud 域名（Loyalsoldier）', 'match': 'RULE-SET · icloud', 'default': 'DIRECT'},
     {'key': 'RULE-SET:Apple-IP', 'label': 'Apple IP', 'match': 'RULE-SET · Apple-IP', 'default': 'DIRECT'},
-    {'key': 'RULE-SET:Google-Site', 'label': 'Google 域名', 'match': 'RULE-SET · Google-Site', 'default': 'Google'},
+    {'key': 'RULE-SET:google', 'label': 'Google 域名（Loyalsoldier）', 'match': 'RULE-SET · google', 'default': 'Google'},
     {'key': 'RULE-SET:GoogleFCM-Site', 'label': 'Google 推送', 'match': 'RULE-SET · GoogleFCM-Site', 'default': 'Google'},
     {'key': 'RULE-SET:Google-IP', 'label': 'Google IP', 'match': 'RULE-SET · Google-IP', 'default': 'Google'},
     {'key': 'RULE-SET:Microsoft-Site', 'label': 'Microsoft 域名', 'match': 'RULE-SET · Microsoft-Site', 'default': 'DIRECT'},
-    {'key': 'RULE-SET:GFWList-Site', 'label': 'GFWList 域名', 'match': 'RULE-SET · GFWList-Site', 'default': '自动选择'},
-    {'key': 'RULE-SET:China-Site', 'label': '国内域名', 'match': 'RULE-SET · China-Site', 'default': 'DIRECT'},
-    {'key': 'RULE-SET:China-IP', 'label': '国内 IP', 'match': 'RULE-SET · China-IP', 'default': 'DIRECT'},
-    {'key': 'RULE-SET:Local-IP', 'label': '局域网 IP', 'match': 'RULE-SET · Local-IP', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:gfw', 'label': 'GFW 域名名单（Loyalsoldier gfw）', 'match': 'RULE-SET · gfw', 'default': '自动选择'},
+    {'key': 'RULE-SET:greatfire', 'label': 'GreatFire 域名（Loyalsoldier）', 'match': 'RULE-SET · greatfire', 'default': '自动选择'},
+    {'key': 'RULE-SET:proxy', 'label': '代理域名名单（Loyalsoldier proxy）', 'match': 'RULE-SET · proxy', 'default': '自动选择'},
+    {'key': 'RULE-SET:tld-not-cn', 'label': '非 CN 顶级域名（Loyalsoldier）', 'match': 'RULE-SET · tld-not-cn', 'default': '自动选择'},
+    {'key': 'RULE-SET:direct', 'label': '直连域名名单（Loyalsoldier direct）', 'match': 'RULE-SET · direct', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:private', 'label': '私有/本地域名（Loyalsoldier private）', 'match': 'RULE-SET · private', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:cncidr', 'label': '国内 IP 段（Loyalsoldier cncidr）', 'match': 'RULE-SET · cncidr', 'default': 'DIRECT'},
+    {'key': 'RULE-SET:lancidr', 'label': '局域网 IP 段（Loyalsoldier lancidr）', 'match': 'RULE-SET · lancidr', 'default': 'DIRECT'},
     {'key': 'GEOIP:CN', 'label': '国内 IP（GEOIP）', 'match': 'GEOIP · CN', 'default': 'DIRECT'},
     {'key': 'MATCH:', 'label': '其他流量（最终规则）', 'match': 'MATCH', 'default': '漏网之鱼'},
 ]
