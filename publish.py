@@ -2,12 +2,13 @@
 """构建订阅并发布到 PUB 目录；可选同步到另一台服务器（环境变量控制）。
 
 环境变量：
-  AIRPORT_ROOT   面板目录（默认：本脚本所在目录）
-  AIRPORT_PUB    发布目录（默认：<ROOT>/published）
-  SYNC_HOST      同步目标主机（留空 = 不同步）
-  SYNC_PORT      同步 SSH 端口（默认 22）
-  SYNC_KEY       同步 SSH 私钥路径（默认 ~/.ssh/id_ed25519）
-  SYNC_DEST      同步目标目录（默认 /opt/sub-server/airport/）
+  AIRPORT_ROOT       面板目录（默认：本脚本所在目录）
+  AIRPORT_PUB        发布目录（默认：<ROOT>/published）
+  AIRPORT_USERS_PUB  按用户订阅发布目录（默认：<AIRPORT_PUB>/users）
+  SYNC_HOST          同步目标主机（留空 = 不同步）
+  SYNC_PORT          同步 SSH 端口（默认 22）
+  SYNC_KEY           同步 SSH 私钥路径（默认 ~/.ssh/id_ed25519）
+  SYNC_DEST          同步目标目录（默认 /opt/sub-server/airport/）
 """
 import base64
 import os
@@ -18,6 +19,7 @@ import sys
 
 ROOT = pathlib.Path(os.environ.get('AIRPORT_ROOT', pathlib.Path(__file__).parent))
 PUB = pathlib.Path(os.environ.get('AIRPORT_PUB', ROOT / 'published'))
+USERS_PUB = pathlib.Path(os.environ.get('AIRPORT_USERS_PUB', PUB / 'users'))
 PUB.mkdir(parents=True, exist_ok=True)
 
 args = [sys.executable, str(ROOT / 'build_configs.py')] + sys.argv[1:]
@@ -36,26 +38,30 @@ for key in ('full',):
         b64 = base64.b64encode(raw.encode('utf-8')).decode('ascii')
         (PUB / 'v2ray.txt').write_text(b64, encoding='utf-8')
 
-# 只保留全量包：删除旧的分包发布文件（订阅端不再提供 us/jp/sg）
-for key in ('jp', 'sg', 'us'):
-    for name in (f'merged_{key}.yaml', f'shadowrocket_nodes_{key}.txt', f'v2ray_{key}.txt'):
-        stale = PUB / name
-        if stale.exists():
-            stale.unlink()
-            print(f'已删除旧分包: {name}')
-
-# 订阅链接去掉 full 标识：删除旧的 _full 文件名
-for name in ('merged_full.yaml', 'shadowrocket_nodes_full.txt', 'v2ray_full.txt'):
-    stale = PUB / name
-    if stale.exists():
-        stale.unlink()
-        print(f'已删除旧文件: {name}')
-
 rules = sorted(ROOT.glob('shadowrocket_rules_*.conf'))
 if rules:
     shutil.copy2(rules[-1], PUB / 'shadowrocket_rules.conf')
 
 print('Published latest files to', PUB)
+
+# ---- 按用户发布订阅文件（面板按用户 token 从 USERS_PUB/<用户>/ 提供） ----
+users_out = ROOT / 'users_out'
+if users_out.is_dir():
+    for udir in sorted(users_out.iterdir()):
+        if not udir.is_dir():
+            continue
+        dest = USERS_PUB / udir.name
+        dest.mkdir(parents=True, exist_ok=True)
+        for name in ('merged.yaml', 'shadowrocket_nodes.txt', 'shadowrocket_rules.conf'):
+            src = udir / name
+            if src.exists():
+                shutil.copy2(src, dest / name)
+        sr = udir / 'shadowrocket_nodes.txt'
+        if sr.exists():
+            raw = sr.read_text(encoding='utf-8')
+            (dest / 'v2ray.txt').write_text(
+                base64.b64encode(raw.encode('utf-8')).decode('ascii'), encoding='utf-8')
+        print(f'[用户订阅] {udir.name} -> {dest}')
 
 # ---- 可选：同步订阅文件到另一台服务器 ----
 # 尽力而为：同步失败只警告，不影响本地发布。
