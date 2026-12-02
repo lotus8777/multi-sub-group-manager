@@ -6,7 +6,7 @@ A lightweight self-hosted panel: pull multiple subscriptions (Clash format), mer
 
 ## Features
 
-- **Multi-user**: registration by registration code (admin generates/manages codes in the panel); the first registered user automatically becomes admin; each user's data (sources, nodes, groups, rules) is fully isolated — admin can view everything but cannot modify others' data; per-user subscription links (token is the credential), download filename is the username
+- **Multi-user**: registration by registration code (admin generates/manages codes in the panel); the first registered user automatically becomes admin; each user's data (sources, nodes, groups, rules) is fully isolated — admin can view everything but cannot modify others' data; per-user subscription links (token is the credential), download filename is the username; email verification and password reset by email (admin configures SMTP under Accounts, e.g. Brevo)
 - **Subscription sources**: add/enable/edit sources, one-click fetch latest (records last fetch time and node count); view each subscription's own groups
 - **Unified group model**: every group is a database record and editable; public groups are templates (copied to each user at registration), private groups are visible only to their creator; each source and each node can be assigned to specific groups; country groups collapse into a single "Country Groups" entry in the UI
 - **Seed data**: 23 public groups (Auto Select / Google / Meta / Claude / Apple / YouTube / Telegram / Fallback / Mining / country groups, etc.) and 50 built-in routing rules are stored in the database at initialization — import nodes and build right away
