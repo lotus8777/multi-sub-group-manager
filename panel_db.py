@@ -14,9 +14,11 @@ All panel data lives in <root>/panel.db:
 Nested values (pgroups lists, clash proxy dicts) are stored as JSON text in
 columns; NULL means "key absent" so the old absent-vs-empty semantics survive.
 """
+import hashlib
 import json
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -90,7 +92,11 @@ CREATE TABLE IF NOT EXISTS fetch_meta (
     ok INTEGER, error TEXT, PRIMARY KEY (owner, sid));
 CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
-    sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0);
+    sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
+    email TEXT, email_verified INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mail_tokens (
+    token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, username TEXT NOT NULL,
+    email TEXT, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS reg_codes (
     code TEXT PRIMARY KEY, max_uses INTEGER NOT NULL DEFAULT 0,
     used INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
@@ -177,6 +183,12 @@ def _migrate(con):
     # users: admin flag — the first registered user is the (only) admin
     if 'is_admin' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+    # users: email for password reset (mail_tokens table comes from _SCHEMA)
+    _u_cols = _table_cols(con, 'users')
+    if 'email' not in _u_cols:
+        con.execute('ALTER TABLE users ADD COLUMN email TEXT')
+    if 'email_verified' not in _u_cols:
+        con.execute('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0')
     if not con.execute('SELECT 1 FROM users WHERE is_admin = 1').fetchone():
         first = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
         if first:
@@ -665,8 +677,8 @@ def record_fetch(root, sid, ok, count=None, error=None, owner=None):
 def load_users_list(root):
     init_db(root)
     with _conn(root) as con:
-        rows = con.execute('SELECT username, created FROM users ORDER BY username').fetchall()
-    return [{'username': r[0], 'created': r[1]} for r in rows]
+        rows = con.execute('SELECT username, created, email, email_verified FROM users ORDER BY username').fetchall()
+    return [{'username': r[0], 'created': r[1], 'email': r[2] or '', 'email_verified': bool(r[3])} for r in rows]
 
 
 def list_usernames(root):
@@ -727,6 +739,74 @@ def delete_user(root, username):
     with _conn(root) as con:
         cur = con.execute('DELETE FROM users WHERE username = ?', (str(username),))
     return cur.rowcount > 0
+
+
+def set_user_email(root, username, email, verified):
+    init_db(root)
+    with _conn(root) as con:
+        con.execute('UPDATE users SET email = ?, email_verified = ? WHERE username = ?',
+                    (str(email), 1 if verified else 0, str(username)))
+
+
+def get_user_email(root, username):
+    """Returns (email, verified); email is None when unset."""
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT email, email_verified FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    if not row:
+        return None, False
+    return row[0], bool(row[1])
+
+
+def get_user_by_email(root, email):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT username FROM users WHERE email = ? COLLATE NOCASE',
+                          (str(email),)).fetchone()
+    return row[0] if row else None
+
+
+def _token_hash(raw):
+    return hashlib.sha256(str(raw).encode()).hexdigest()
+
+
+def create_mail_token(root, kind, username, email, ttl_seconds):
+    """Create a one-time mail token (kind: 'reset' / 'verify'); returns the raw token."""
+    init_db(root)
+    raw = secrets.token_urlsafe(32)
+    with _conn(root) as con:
+        con.execute('DELETE FROM mail_tokens WHERE expires < ?', (int(time.time()),))
+        con.execute('INSERT INTO mail_tokens (token_hash, kind, username, email, expires, used)'
+                    ' VALUES (?, ?, ?, ?, ?, 0)',
+                    (_token_hash(raw), str(kind), str(username), str(email or ''),
+                     int(time.time()) + int(ttl_seconds)))
+    return raw
+
+
+def peek_mail_token(root, kind, raw):
+    """Validate a token without consuming it; returns (username, email) or None."""
+    if not raw:
+        return None
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT username, email, expires, used FROM mail_tokens'
+                          ' WHERE token_hash = ? AND kind = ?',
+                          (_token_hash(raw), str(kind))).fetchone()
+    if not row or row[3] or int(row[2]) < time.time():
+        return None
+    return row[0], row[1]
+
+
+def consume_mail_token(root, kind, raw):
+    """Validate and consume a token (also invalidates the user's other tokens of this kind)."""
+    got = peek_mail_token(root, kind, raw)
+    if not got:
+        return None
+    with _conn(root) as con:
+        con.execute('UPDATE mail_tokens SET used = 1 WHERE kind = ? AND username = ?',
+                    (str(kind), got[0]))
+    return got
 
 
 def delete_user_data(root, username):
