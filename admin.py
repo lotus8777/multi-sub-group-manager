@@ -10,7 +10,7 @@ import pathlib
 import re
 import ssl
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import yaml
 
@@ -18,15 +18,17 @@ from v2link import node_signature, parse_link
 
 import panel_db
 from rule_overrides import OVERRIDABLE_KEYS, OVERRIDABLE_RULES, key_pairs
-from node_loader import (auto_groups, load_custom_groups, load_node_overrides, load_upstream_nodes,
-                         save_node_overrides, valid_pgroups)
+from node_loader import (COUNTRY_GROUP_CODES, auto_groups, load_custom_groups, load_node_overrides,
+                         load_upstream_nodes, public_group_names, save_node_overrides, valid_pgroups)
+import secrets
 import socketserver
 import subprocess
 import sys
 import time
 import urllib.parse
 
-BASE = pathlib.Path(os.environ.get('AIRPORT_ROOT', pathlib.Path(__file__).parent))
+BASE = pathlib.Path(__file__).parent
+USERS_PUB = pathlib.Path(os.environ.get('AIRPORT_USERS_PUB', str(BASE / 'published' / 'users')))
 panel_db.init_db(BASE)
 CFG = panel_db.load_config(BASE)
 if not CFG:  # 首次迁移兜底：从旧 admin_config.json 导入后以数据库为准
@@ -35,63 +37,127 @@ if not CFG:  # 首次迁移兜底：从旧 admin_config.json 导入后以数据�
         CFG = json.loads(_cfg_file.read_text(encoding='utf-8'))
         panel_db.save_config(BASE, CFG)
 VALID_NODE_GROUPS = ['full']  # 订阅已合并为一个全量包，不再分包
-VALID_PGROUPS = ['自动选择', '专线自动选择', '纯净专线', 'Google', 'Meta', 'Claude', 'Apple', 'YouTube', 'Telegram', '漏网之鱼', '故障转移']
+# 统一分组模型：全部分组都是数据库记录（公共组副本 + 私有组），不再有内置组常量。
 PREFIX = CFG['path_prefix'].rstrip('/')
+ADMIN_USER = panel_db.ADMIN_USER  # fallback name only; real admin = first registered user
+_OWNER_DEFAULT = object()
+
+
+def admin_username():
+    return panel_db.get_admin_user(BASE)
+
+
+def is_admin_user(username):
+    return panel_db.is_admin(BASE, username)
+TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
+              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
-VALID_TARGETS = ['DIRECT', '自动选择', '专线自动选择', '纯净专线', 'Google', 'Meta', 'Claude', 'Apple', 'YouTube', 'Telegram', '漏网之鱼', '故障转移', '挖矿专用', 'US自动选择', 'JP自动选择', 'SG自动选择', 'TW自动选择', 'KR自动选择', 'HK自动选择', 'GB自动选择', 'IN自动选择', 'DE自动选择', '其他国家自动选择', 'Rejected', 'REJECT']
+BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
 
 
-def valid_pgroups_list():
-    """内置策略组 + 自定义组（panel.db），每次调用现读，新增组无需重启面板。"""
-    return valid_pgroups(BASE)
+def valid_pgroups_list(owner=_OWNER_DEFAULT):
+    """该用户的全部分组名（panel.db），每次调用现读，新增组无需重启面板。"""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    return valid_pgroups(BASE, owner)
 
 
-def valid_targets_list():
-    """规则可选目标：内置目标 + 自定义组名。"""
-    return VALID_TARGETS + [g['name'] for g in load_custom_groups(BASE)]
+def public_pgroups_list(owner=_OWNER_DEFAULT):
+    """该用户的公共组名（pgroups 缺省时的默认加入范围）。"""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    return public_group_names(BASE, owner)
 
 
-def load_groups():
-    return load_custom_groups(BASE)
+def valid_targets_list(owner=_OWNER_DEFAULT):
+    """规则可选目标：DIRECT/REJECT + 该用户的全部分组名。"""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    return BASE_TARGETS + valid_pgroups_list(owner)
 
 
-def save_groups(items):
-    panel_db.save_custom_groups_list(BASE, items)
+def resolve_target_name(valid, name):
+    """组被改名/删除后目标可能已不存在：按 自动选择 -> 漏网之鱼 -> DIRECT 兜底。"""
+    if name in valid:
+        return name
+    for cand in ('自动选择', '漏网之鱼'):
+        if cand in valid:
+            return cand
+    return 'DIRECT'
 
 
-def group_member_counts():
-    """从最新 merged_full yaml 统计每个策略组的实际节点成员数（不含组引用/DIRECT/REJECT）。"""
-    fulls = sorted(BASE.glob('merged_full_*.yaml'))
-    if not fulls:
-        return {}
-    try:
-        data = yaml.safe_load(fulls[-1].read_text(encoding='utf-8'))
-    except Exception:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    proxy_names = {p.get('name') for p in (data.get('proxies') or []) if isinstance(p, dict)}
-    counts = {}
-    for g in (data.get('proxy-groups') or []):
-        if not isinstance(g, dict):
-            continue
-        members = [m for m in (g.get('proxies') or []) if m in proxy_names]
-        counts[g.get('name')] = len(members)
-    return counts
+def load_groups(owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    return load_custom_groups(BASE, owner)
+
+
+def save_groups(items, owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    panel_db.save_custom_groups_list(BASE, items, owner)
+
+
+def user_merged_path(owner):
+    """某用户最新构建的 merged.yaml（users_out 优先，管理员兜底旧版带日期戳文件）。"""
+    cand = BASE / 'users_out' / owner / 'merged.yaml'
+    if cand.exists():
+        return cand
+    if is_admin_user(owner):
+        fulls = sorted(BASE.glob('merged_full_*.yaml'))
+        if fulls:
+            return fulls[-1]
+    return None
+
 
 FAILED_LOGINS = {}  # ip -> [count, lock_until]
+FAILED_REGS = {}  # ip -> [count, lock_until]
+
+
+def hash_password(pw: str) -> str:
+    return hashlib.pbkdf2_hmac('sha256', pw.encode(), CFG['salt'].encode(), 100000).hex()
 
 
 def verify_password(pw: str) -> bool:
-    h = hashlib.pbkdf2_hmac('sha256', pw.encode(), CFG['salt'].encode(), 100000).hex()
-    return hmac.compare_digest(h, CFG['pass_hash'])
+    return hmac.compare_digest(hash_password(pw), CFG['pass_hash'])
 
 
-def make_session() -> str:
+def verify_user_password(username: str, pw: str) -> bool:
+    stored = panel_db.get_user_hash(BASE, username)
+    if not stored:
+        return False
+    return hmac.compare_digest(hash_password(pw), stored)
+
+
+def verify_reg_code(code: str) -> bool:
+    return panel_db.check_reg_code(BASE, code)
+
+
+def reg_open() -> bool:
+    return panel_db.any_reg_code_open(BASE)
+
+
+def gen_reg_code() -> str:
+    alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+    return ''.join(secrets.choice(alphabet) for _ in range(10))
+
+
+def make_session(username: str = None) -> str:
+    username = username or admin_username()
     exp = str(int(time.time()) + 7 * 86400)
-    sig = hmac.new(CFG['session_secret'].encode(), exp.encode(), hashlib.sha256).hexdigest()
-    return f"{exp}.{sig}"
+    payload = f"{exp}|{username}"
+    sig = hmac.new(CFG['session_secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def canonical_username(typed: str):
+    """按大小写不敏感匹配返回数据库中的标准用户名；不存在返回 None。"""
+    t = str(typed or '').strip().lower()
+    for u in panel_db.list_usernames(BASE):
+        if u.lower() == t:
+            return u
+    return None
 
 
 def clean_groups(raw, region=''):
@@ -107,47 +173,59 @@ def region_for_groups(groups):
     return ''
 
 
-def load_nodes():
+def load_nodes(owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
     try:
-        items = panel_db.load_single_nodes_list(BASE)
+        items = panel_db.load_single_nodes_list(BASE, owner)
     except Exception:
         return []
     for it in items:
         it['groups'] = clean_groups(it.get('groups'), it.get('region') or '')
-        it['pgroups'] = clean_pgroups(it.get('pgroups'))
+        it['pgroups'] = clean_pgroups(it.get('pgroups'), it.get('owner') or owner or admin_username())
     return items
 
 
-def save_nodes(items):
-    panel_db.save_single_nodes_list(BASE, items)
+def save_nodes(items, owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    panel_db.save_single_nodes_list(BASE, items, owner)
 
 
-def clean_pgroups(raw):
-    valid = set(valid_pgroups_list())
+def clean_pgroups(raw, owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    valid = set(valid_pgroups_list(owner))
     groups = [g for g in (raw or []) if g in valid]
-    return groups or list(VALID_PGROUPS)
+    return groups or public_pgroups_list(owner)
 
 
-def load_overrides():
+def load_overrides(owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
     try:
-        items = panel_db.load_rule_overrides_list(BASE)
+        items = panel_db.load_rule_overrides_list(BASE, owner)
         return items if isinstance(items, list) else []
     except Exception:
         return []
 
 
-def save_overrides(items):
-    panel_db.save_rule_overrides_list(BASE, items)
+def save_overrides(items, owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    panel_db.save_rule_overrides_list(BASE, items, owner)
 
 
-def live_rule_targets():
-    """{(kind, value): target} from the newest merged_full yaml (first match wins)."""
-    fulls = sorted(BASE.glob('merged_full_*.yaml'))
-    if not fulls:
+def live_rule_targets(owner=_OWNER_DEFAULT):
+    """{(kind, value): target} from the user's newest merged yaml (first match wins)."""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    path = user_merged_path(owner)
+    if not path:
         return {}
     out = {}
     try:
-        text = fulls[-1].read_text(encoding='utf-8')
+        text = path.read_text(encoding='utf-8')
     except Exception:
         return {}
     for line in text.splitlines():
@@ -166,14 +244,20 @@ def live_rule_targets():
     return out
 
 
-def builtin_rules():
-    overrides = {o['key']: o for o in load_overrides()
+def builtin_rules(owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    overrides = {o['key']: o for o in load_overrides(owner)
                  if isinstance(o, dict) and o.get('enabled', True) and o.get('key') in OVERRIDABLE_KEYS}
-    live = live_rule_targets()
+    live = live_rule_targets(owner)
+    valid = set(valid_targets_list(owner))
+    db_defaults = panel_db.load_builtin_defaults(BASE)
     out = []
-    for e in OVERRIDABLE_RULES:
+    for e in panel_db.load_builtin_rules(BASE):
         key = e['key']
+        e = {**e, 'default': resolve_target_name(valid, db_defaults.get(key, e['default']))}
         eff = overrides[key]['target'] if key in overrides else e['default']
+        eff = resolve_target_name(valid, eff)
         lives = {live.get(p) for p in key_pairs(key) if live.get(p)}
         if len(lives) == 1:
             live_t = lives.pop()
@@ -181,16 +265,20 @@ def builtin_rules():
             live_t = '混合'
         else:
             live_t = None
+        _kind = key.split(':', 1)[0]
+        _source = 'link' if _kind in ('RULE-SET', 'GEOIP') else 'builtin' if _kind == 'MATCH' else 'inline'
         out.append({'key': key, 'label': e['label'], 'match': e['match'], 'default': e['default'],
-                    'effective': eff, 'live': live_t, 'modified': eff != e['default']})
+                    'effective': eff, 'live': live_t, 'modified': eff != e['default'],
+                    'default_custom': key in db_defaults, 'source': _source,
+                    'count': len(key_pairs(key)) if _kind == 'GROUP' else None})
     return out
 
 
 def public_node(it):
     p = it.get('clash') or {}
     return {'id': it.get('id'), 'name': it.get('name'), 'type': p.get('type'),
-            'server': p.get('server'), 'port': p.get('port'),
-            'groups': it.get('groups') or ['full'], 'pgroups': it.get('pgroups') or list(VALID_PGROUPS),
+            'server': p.get('server'), 'port': p.get('port'), 'owner': it.get('owner'),
+            'groups': it.get('groups') or ['full'], 'pgroups': it.get('pgroups') or public_pgroups_list(it.get('owner') or admin_username()),
             'enabled': bool(it.get('enabled', True))}
 
 
@@ -204,29 +292,33 @@ def public_upstream(n):
     else:
         disp_region = '全量' 
     pg = n.get('pgroups')
-    pgroups = list(pg) if isinstance(pg, list) else list(VALID_PGROUPS)
+    pgroups = list(pg) if isinstance(pg, list) else public_pgroups_list(n.get('owner') or admin_username())
     return {'id': n.get('id'), 'name': p.get('name'), 'type': p.get('type'),
-            'server': p.get('server'), 'port': p.get('port'),
+            'server': p.get('server'), 'port': p.get('port'), 'owner': n.get('owner'),
             'tag': n.get('tag'), 'ai': bool(n.get('ai')),
             'region': disp_region, 'auto_region': n.get('auto_region') or n.get('region') or '',
             'enabled': bool(n.get('enabled', True)),
             'groups': groups, 'pgroups': pgroups, 'overridden': bool(n.get('overridden'))}
 
 
-def load_fetch_meta():
+def load_fetch_meta(owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
     try:
-        return panel_db.load_fetch_meta(BASE)
+        return panel_db.load_fetch_meta(BASE, owner)
     except Exception:
         return {}
 
 
-def save_fetch_meta(meta):
-    panel_db.save_fetch_meta(BASE, meta)
+def save_fetch_meta(meta, owner=_OWNER_DEFAULT):
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
+    panel_db.save_fetch_meta(BASE, meta, owner)
 
 
-def _snapshot_meta(sid):
+def _snapshot_meta(owner, sid):
     """无拉取记录时从快照推导：节点数 + 文件修改时间。"""
-    p = BASE / '_subs' / f'{sid}.yaml'
+    p = BASE / '_subs' / f'{owner}__{sid}.yaml'
     if not p.exists():
         return None
     try:
@@ -239,34 +331,42 @@ def _snapshot_meta(sid):
 
 
 def fetch_meta_all(sources):
-    meta = load_fetch_meta()
+    """{owner:sid -> 拉取记录}；按来源的 owner 分别读取（管理员视图含所有用户）。"""
+    metas = {}
     out = {}
     for s in sources:
         sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', '')))
         if not sid:
             continue
+        owner = s.get('owner') or admin_username()
+        if owner not in metas:
+            metas[owner] = load_fetch_meta(owner)
+        meta = metas[owner]
+        key = f'{owner}:{sid}'
         if sid in meta:
             entry = dict(meta[sid])
             if entry.get('count') is None:  # 拉取失败且无历史计数时用快照节点数兜底
-                sm = _snapshot_meta(sid)
+                sm = _snapshot_meta(owner, sid)
                 if sm:
                     entry['count'] = sm['count']
-            out[sid] = entry
+            out[key] = entry
         else:
-            sm = _snapshot_meta(sid)
+            sm = _snapshot_meta(owner, sid)
             if sm:
-                out[sid] = sm
+                out[key] = sm
     return out
 
 
-def fetch_one_source(raw_sid):
+def fetch_one_source(raw_sid, owner=_OWNER_DEFAULT):
     """拉取单个订阅源并更新快照 + fetch_meta。返回 (ok, 节点数或错误信息)。"""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
     sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(raw_sid or ''))
-    sources = panel_db.load_sources_list(BASE)
+    sources = panel_db.load_sources_list(BASE, owner)
     it = next((s for s in sources if re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', ''))) == sid), None)
     if not it:
         return False, '订阅源不存在'
-    meta = load_fetch_meta()
+    meta = load_fetch_meta(owner)
     now = datetime.now(timezone.utc).isoformat()
     try:
         ctx = ssl.create_default_context()
@@ -279,39 +379,43 @@ def fetch_one_source(raw_sid):
         data = yaml.safe_load(text)
         if not isinstance(data, dict) or not data.get('proxies'):
             raise ValueError('返回内容不是含 proxies 的 Clash 配置')
-        path = BASE / '_subs' / f'{sid}.yaml'
+        path = BASE / '_subs' / f'{owner}__{sid}.yaml'
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix('.tmp')
         tmp.write_text(text, encoding='utf-8', newline='\n')
         tmp.replace(path)
         count = len(data['proxies'])
         meta[sid] = {'time': now, 'count': count, 'ok': True}
-        save_fetch_meta(meta)
+        save_fetch_meta(meta, owner)
         return True, count
     except Exception as e:
         prev = meta.get(sid) or {}
         meta[sid] = {'time': now, 'count': prev.get('count'), 'ok': False, 'error': str(e)[:200]}
-        save_fetch_meta(meta)
+        save_fetch_meta(meta, owner)
         return False, str(e)[:200]
 
 
-def airport_page_html(raw_sid):
-    """机场自带分组查看页：展示某订阅源快照里机场自带的 proxy-groups 及组内节点。"""
+def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
+    """订阅自带分组查看页：展示某订阅源快照里订阅自带的 proxy-groups 及组内节点。
+    owner=None 表示不限（管理员查看任意用户的源）。"""
+    if owner is _OWNER_DEFAULT:
+        owner = admin_username()
     sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(raw_sid or ''))
-    sources = panel_db.load_sources_list(BASE)
+    sources = panel_db.load_sources_list(BASE, owner)
     src = next((s for s in sources if s.get('id') == sid), None)
     name = src.get('name') if src else sid
     esc = html.escape
     head = ('<!DOCTYPE html><html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{esc(str(name))} · 机场自带分组</title>'
+            f'<title>{esc(str(name))} · 订阅自带分组</title>'
             "<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;"
             "if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}"
             "document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>"
             '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">'
             '<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">'
             '</head><body><div class="container py-3">')
-    snap = BASE / '_subs' / f'{sid}.yaml'
+    snap_owner = (src.get('owner') if src else None) or owner or admin_username()
+    snap = BASE / '_subs' / f'{snap_owner}__{sid}.yaml'
     if not snap.exists():
         return (head + f'<h4>{esc(str(name))}</h4><div class="alert alert-warning">'
                 '还没有这个订阅源的快照，先在面板里点「拉取最新」或构建一次。</div></div></body></html>')
@@ -392,7 +496,7 @@ def airport_page_html(raw_sid):
                ".node-chip{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>")
     return (head
             + f'<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">'
-              f'<h4 class="mb-0"><i class="bi bi-diagram-3"></i> {esc(str(name))} · 机场自带分组</h4>'
+              f'<h4 class="mb-0"><i class="bi bi-diagram-3"></i> {esc(str(name))} · 订阅自带分组</h4>'
               f'<span class="text-secondary small">{len(proxies)} 个节点 · {len(groups)} 个分组 · '
               f'快照时间 {mtime.strftime("%Y-%m-%d %H:%M")}（北京时间）</span></div>'
               '<div class="d-flex gap-2 mb-3 flex-wrap"><div class="input-group flex-grow-1" style="min-width:200px">'
@@ -407,14 +511,25 @@ def airport_page_html(raw_sid):
             + ''.join(cards) + page_js + '</div></body></html>')
 
 
-def verify_session(token: str) -> bool:
+def session_user(token: str):
+    """校验会话并返回用户名；无效返回 None。旧格式（exp.sig）视为管理员。"""
     if not token or '.' not in token:
-        return False
-    exp, sig = token.split('.', 1)
+        return None
+    payload, sig = token.rsplit('.', 1)
+    expected = hmac.new(CFG['session_secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    if '|' in payload:
+        exp, username = payload.split('|', 1)
+    else:
+        exp, username = payload, admin_username()
     if not exp.isdigit() or int(exp) < int(time.time()):
-        return False
-    expected = hmac.new(CFG['session_secret'].encode(), exp.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, expected)
+        return None
+    return username
+
+
+def verify_session(token: str) -> bool:
+    return session_user(token) is not None
 
 
 LOGIN_HTML = """<!DOCTYPE html>
@@ -423,28 +538,182 @@ LOGIN_HTML = """<!DOCTYPE html>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}.bg-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:-1}</style>
 </head><body class="d-flex align-items-center justify-content-center min-vh-100">
+<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
 <div class="card shadow" style="width:320px">
 <div class="card-body p-4">
 <form method="POST" action="__PREFIX__/login">
 <h2 class="h5 text-info mb-3"><i class="bi bi-shield-lock"></i> 节点与规则管理后台</h2>
 __ERR__
-<div class="mb-3"><input type="password" class="form-control" name="password" placeholder="请输入管理密码" required autofocus></div>
+<div class="mb-3"><input type="text" class="form-control" name="username" placeholder="用户名" autocomplete="username" autofocus></div>
+<div class="mb-3"><input type="password" class="form-control" name="password" placeholder="请输入密码" autocomplete="current-password" required></div>
 <button type="submit" class="btn btn-primary w-100">登录</button>
+<div class="text-center mt-2"><a href="__PREFIX__/register">注册账号</a></div>
 </form>
 </div>
 </div>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<script>
+const I18N_EN = {
+'订阅与规则管理登录':'Subscription & Rules Admin Login','节点与规则管理后台':'Node & Rules Admin','用户名':'Username',
+'请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
+'尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
+'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
+'返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
+'注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
+'用户名已存在':'Username already exists','密码至少 6 位':'Password must be at least 6 characters','两次输入的密码不一致':'Passwords do not match',
+'注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
+'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = I18N_EN[document.title.trim()] || document.title;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue, key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  document.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+})();
+</script>
 </body></html>"""
+
+
+REGISTER_HTML = """<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>注册账号</title>
+<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}.bg-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:-1}</style>
+</head><body class="d-flex align-items-center justify-content-center min-vh-100">
+<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
+<div class="card shadow" style="width:340px">
+<div class="card-body p-4">
+<h2 class="h5 text-info mb-3"><i class="bi bi-person-plus"></i> 注册账号</h2>
+__ERR__
+__FORM__
+<div class="text-center mt-2"><a href="__PREFIX__/">返回登录</a></div>
+</div>
+</div>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<script>
+const I18N_EN = {
+'订阅与规则管理登录':'Subscription & Rules Admin Login','节点与规则管理后台':'Node & Rules Admin','用户名':'Username',
+'请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
+'尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
+'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
+'返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
+'注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
+'用户名已存在':'Username already exists','密码至少 6 位':'Password must be at least 6 characters','两次输入的密码不一致':'Passwords do not match',
+'注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
+'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = I18N_EN[document.title.trim()] || document.title;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue, key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  document.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+})();
+</script>
+</body></html>"""
+
+
+REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
+<div class="mb-3"><input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus></div>
+<div class="mb-3"><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
+<div class="mb-3"><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
+<div class="mb-3"><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
+<button type="submit" class="btn btn-primary w-100">注册</button>
+</form>"""
 
 
 APP_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirportHandle & 分流规则管理</title>
+<title>__TAB_TITLE__ · 多订阅分组管理</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <style>
 .url-cell{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.btn-primary{--bs-btn-bg:#B8860B;--bs-btn-border-color:#B8860B;--bs-btn-hover-bg:#a5790a;--bs-btn-hover-border-color:#a5790a;--bs-btn-active-bg:#96700a;--bs-btn-active-border-color:#96700a;--bs-btn-disabled-bg:#B8860B;--bs-btn-disabled-border-color:#B8860B}
+html[data-bs-theme=light]{--bs-body-bg:#F5F7FA}
+html[data-bs-theme=light] body{background:linear-gradient(135deg,#F8FAF7 0%,#EFF6FF 55%,#F3EFFF 100%);background-attachment:fixed}
+.panel-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1rem;padding:.9rem 1.25rem;position:sticky;top:0;z-index:1030}
+.logo-pill{justify-self:start;background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:10px;padding:.5rem .9rem;font-weight:700;font-size:1.05rem;color:#B8860B;box-shadow:0 2px 10px rgba(0,0,0,.06);white-space:nowrap}
+html[data-bs-theme=dark] .logo-pill{color:#d9a92b}
+.panel-links{display:flex;flex-wrap:wrap;gap:.15rem;background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:24px;padding:.3rem;box-shadow:0 2px 10px rgba(0,0,0,.06);max-width:100%}
+button.panel-link{background:none;border:none;cursor:pointer;font:inherit}
+.panel-link{color:#6B7A8F;text-decoration:none;padding:.4rem .8rem;border-radius:999px;white-space:nowrap;font-size:.92rem;display:flex;align-items:center;gap:.35rem}
+.panel-link:hover{color:#B8860B;background:#FBF3D5}
+.panel-link.active{color:#B8860B;font-weight:700;background:#F7ECC8;box-shadow:inset 0 0 0 1px #e8d48a}
+html[data-bs-theme=dark] .panel-link{color:#9aa7ba}
+html[data-bs-theme=dark] .panel-link:hover,html[data-bs-theme=dark] .panel-link.active{color:#d9a92b;background:rgba(217,169,43,.14);box-shadow:inset 0 0 0 1px rgba(217,169,43,.4)}
+.header-actions{justify-self:end;display:flex;align-items:center;gap:.6rem}
+.circle-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--bs-border-color);background:var(--bs-body-bg);color:var(--bs-body-color);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.06);text-decoration:none;cursor:pointer;font-weight:700;flex:0 0 auto}
+.circle-btn:hover{color:#B8860B}
+.user-btn{background:#F7F0DC;color:#B8860B}
+html[data-bs-theme=dark] .user-btn{background:rgba(217,169,43,.15);color:#d9a92b}
+.dropdown-menu{border-radius:12px;border:1px solid var(--bs-border-color);padding:.4rem;min-width:210px}
+.dropdown-item{border-radius:8px;padding:.5rem .7rem}
+.dropdown-item:active{background:#B8860B}
+.dropdown-item.active{background:#B8860B;color:#fff}
+.panel-main{padding:.5rem 1.25rem 2.5rem}
+.card{border-radius:16px;border:1px solid var(--bs-border-color);box-shadow:0 2px 12px rgba(0,0,0,.04)}
+.card-body{padding:1.5rem}
+.card-title{font-size:1.15rem;font-weight:600}
+@media (max-width:991.98px){
+  .panel-header{grid-template-columns:1fr auto;grid-template-areas:"logo actions" "nav nav"}
+  .logo-pill{grid-area:logo}
+  .header-actions{grid-area:actions}
+  .panel-links{grid-area:nav;justify-self:stretch}
+}
 .tab-panel{display:none}
 .tab-panel.active{display:block}
 .sub-panel{display:none}
@@ -452,39 +721,63 @@ APP_HTML = r"""<!DOCTYPE html>
 pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 .badge-toggle{cursor:pointer}
 </style></head><body>
-<div class="container-fluid py-3">
-  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-    <h1 class="h4 mb-0 text-info"><i class="bi bi-globe2"></i> 机场订阅 &amp; 个人分流规则管理</h1>
-    <div class="d-flex gap-2">
-      <div class="btn-group" role="group" aria-label="主题切换">
-        <button type="button" class="btn btn-outline-secondary" id="themeAuto" onclick="setThemeMode('auto')" title="自动：按时间切换（6:00–18:00 浅色，其余深色）">A</button>
-        <button type="button" class="btn btn-outline-secondary" id="themeLight" onclick="setThemeMode('light')" title="浅色"><i class="bi bi-sun"></i></button>
-        <button type="button" class="btn btn-outline-secondary" id="themeDark" onclick="setThemeMode('dark')" title="深色"><i class="bi bi-moon"></i></button>
-      </div>
-      <button class="btn btn-success" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
-      <a href="__PREFIX__/logout" class="btn btn-secondary"><i class="bi bi-box-arrow-right"></i> 退出</a>
+<header class="panel-header">
+  <div class="logo-pill"><i class="bi bi-globe2"></i> 多订阅分组管理</div>
+  <nav class="panel-links">
+    <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-house"></i> 主页</a>
+    <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-globe2"></i> 订阅管理</a>
+    <div class="dropdown">
+      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="nodes,upnodes"><i class="bi bi-hdd-stack"></i> 节点管理</button>
+      <ul class="dropdown-menu shadow">
+        <li><a class="dropdown-item" data-tab="nodes" href="__PREFIX__/nodes"><i class="bi bi-puzzle"></i> 单节点</a></li>
+        <li><a class="dropdown-item" data-tab="upnodes" href="__PREFIX__/upnodes"><i class="bi bi-hdd-stack"></i> 节点管理</a></li>
+      </ul>
+    </div>
+    <div class="dropdown">
+      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="groups,rules-builtin,rules-personal"><i class="bi bi-signpost-split"></i> 分组分流</button>
+      <ul class="dropdown-menu shadow">
+        <li><a class="dropdown-item" data-tab="groups" href="__PREFIX__/groups"><i class="bi bi-people"></i> 分组管理</a></li>
+        <li><a class="dropdown-item" data-tab="rules-builtin" href="__PREFIX__/rules-builtin"><i class="bi bi-list-check"></i> 内置规则</a></li>
+        <li><a class="dropdown-item" data-tab="rules-personal" href="__PREFIX__/rules-personal"><i class="bi bi-pencil-square"></i> 个人规则</a></li>
+      </ul>
+    </div>
+    <a class="panel-link" data-tab="log" href="__PREFIX__/log"><i class="bi bi-journal-text"></i> 构建日志</a>
+  </nav>
+  <div class="header-actions">
+    <button type="button" class="circle-btn" onclick="toggleLang()" title="Language / 语言"><span id="langBtnLabel">EN</span></button>
+    <button type="button" class="circle-btn" onclick="cycleTheme()" title="主题：自动 / 浅色 / 深色（点击切换）"><span id="themeCycleIcon">A</span></button>
+    <div class="dropdown">
+      <button type="button" class="circle-btn user-btn" data-bs-toggle="dropdown" aria-expanded="false" title="用户菜单"><i class="bi bi-person"></i></button>
+      <ul class="dropdown-menu dropdown-menu-end shadow">
+        <li><span class="dropdown-item-text fw-bold"><i class="bi bi-person-circle"></i> <span id="menuUsername"></span></span></li>
+        <li><hr class="dropdown-divider"></li>
+        <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
+        <li id="menuAdminRegcodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
+        <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" href="__PREFIX__/logout"><i class="bi bi-box-arrow-right"></i> 退出登录</a></li>
+      </ul>
     </div>
   </div>
+</header>
+<main class="panel-main">
 
-  <ul class="nav nav-tabs mb-3">
-    <li class="nav-item"><button class="nav-link active" data-tab="sources" onclick="showTab('sources')"><i class="bi bi-globe2"></i> 机场订阅</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="nodes" onclick="showTab('nodes')"><i class="bi bi-puzzle"></i> 单节点</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="upnodes" onclick="showTab('upnodes')"><i class="bi bi-hdd-stack"></i> 节点管理</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="groups" onclick="showTab('groups')"><i class="bi bi-people"></i> 分组管理</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="rules" onclick="showTab('rules')"><i class="bi bi-signpost-split"></i> 分流规则</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="subs" onclick="showTab('subs')"><i class="bi bi-link-45deg"></i> 订阅地址</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="log" onclick="showTab('log')"><i class="bi bi-journal-text"></i> 构建日志</button></li>
-  </ul>
-
-  <div class="tab-panel active" id="tab-sources">
+  <div class="tab-panel" id="tab-sources">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">机场订阅源</h2>
+    <h2 class="card-title h5">订阅源</h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
-      <thead><tr><th>#</th><th>状态</th><th>名称</th><th>分组</th><th>节点数</th><th>最后拉取</th><th>操作</th></tr></thead>
+      <thead><tr>
+        <th onclick="sortBy('src','idx')" style="cursor:pointer"># <span data-sort-arrow="src:idx"></span></th>
+        <th onclick="sortBy('src','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="src:enabled"></span></th>
+        <th onclick="sortBy('src','name')" style="cursor:pointer">名称 <span data-sort-arrow="src:name"></span></th>
+        <th onclick="sortBy('src','groups')" style="cursor:pointer">分组 <span data-sort-arrow="src:groups"></span></th>
+        <th onclick="sortBy('src','count')" style="cursor:pointer">节点数 <span data-sort-arrow="src:count"></span></th>
+        <th onclick="sortBy('src','time')" style="cursor:pointer">最后拉取 <span data-sort-arrow="src:time"></span></th>
+        <th>操作</th></tr></thead>
       <tbody id="srcBody"></tbody>
     </table></div>
     <div class="d-flex flex-wrap gap-2 mt-3">
-      <button class="btn btn-primary" onclick="openAddSourceModal()"><i class="bi bi-plus-lg"></i> 添加机场</button>
+      <button class="btn btn-primary" onclick="openAddSourceModal()"><i class="bi bi-plus-lg"></i> 添加订阅</button>
     </div>
   </div></div>
   </div>
@@ -493,7 +786,11 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">单节点 <small class="text-secondary fw-normal">粘贴 V2Ray 链接，自动转成 Clash 节点，随订阅一起发布</small></h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
-      <thead><tr><th>状态</th><th>名称</th><th>分组</th><th>操作</th></tr></thead>
+      <thead><tr>
+        <th onclick="sortBy('node','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="node:enabled"></span></th>
+        <th onclick="sortBy('node','name')" style="cursor:pointer">名称 <span data-sort-arrow="node:name"></span></th>
+        <th onclick="sortBy('node','groups')" style="cursor:pointer">分组 <span data-sort-arrow="node:groups"></span></th>
+        <th>操作</th></tr></thead>
       <tbody id="nodeBody"></tbody>
     </table></div>
     <div class="d-flex flex-wrap gap-2 mt-3">
@@ -506,7 +803,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-upnodes">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5 d-flex justify-content-between align-items-center">节点管理 <small class="text-secondary fw-normal">机场订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
+    <h2 class="card-title h5 d-flex justify-content-between align-items-center">节点管理 <small class="text-secondary fw-normal">订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
       <button class="btn btn-outline-secondary btn-sm" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button></h2>
     <div class="d-flex flex-wrap gap-2 mb-2">
       <select id="upSource" class="form-select" style="width:auto" onchange="applyUpFilter()">
@@ -525,7 +822,15 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
     </div>
     <div id="upStats" class="small text-secondary mb-2"></div>
     <div class="table-responsive"><table class="table table-hover align-middle">
-      <thead><tr><th>状态</th><th>名称</th><th>协议</th><th>服务器</th><th>端口</th><th>地区</th><th>分组</th><th>操作</th></tr></thead>
+      <thead><tr>
+        <th onclick="sortBy('up','enabled','renderUpnodes')" style="cursor:pointer">状态 <span data-sort-arrow="up:enabled"></span></th>
+        <th onclick="sortBy('up','name','renderUpnodes')" style="cursor:pointer">名称 <span data-sort-arrow="up:name"></span></th>
+        <th onclick="sortBy('up','type','renderUpnodes')" style="cursor:pointer">协议 <span data-sort-arrow="up:type"></span></th>
+        <th onclick="sortBy('up','server','renderUpnodes')" style="cursor:pointer">服务器 <span data-sort-arrow="up:server"></span></th>
+        <th onclick="sortBy('up','port','renderUpnodes')" style="cursor:pointer">端口 <span data-sort-arrow="up:port"></span></th>
+        <th onclick="sortBy('up','region','renderUpnodes')" style="cursor:pointer">地区 <span data-sort-arrow="up:region"></span></th>
+        <th onclick="sortBy('up','groups','renderUpnodes')" style="cursor:pointer">分组 <span data-sort-arrow="up:groups"></span></th>
+        <th>操作</th></tr></thead>
       <tbody id="upBody"></tbody>
     </table></div>
     <div id="upEmpty" class="small text-secondary py-2" style="display:none">没有匹配的节点，换个关键字试试。</div>
@@ -535,69 +840,144 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-groups">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5 d-flex justify-content-between align-items-center">分组管理 <small class="text-secondary fw-normal">管理策略组：新建自定义组、查看成员数、批量指定哪些订阅源加入该组；改完需点“立即构建并发布订阅”生效</small>
+    <h2 class="card-title h5 d-flex justify-content-between align-items-center">分组管理 <small class="text-secondary fw-normal">全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效</small>
       <button class="btn btn-outline-secondary btn-sm" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
-      <thead><tr><th>组名</th><th>类型</th><th>成员节点数</th><th>订阅源归属</th><th>操作</th></tr></thead>
+      <thead><tr>
+        <th onclick="sortBy('group','idx','renderGroups')" style="cursor:pointer"># <span data-sort-arrow="group:idx"></span></th>
+        <th onclick="sortBy('group','name','renderGroups')" style="cursor:pointer">组名 <span data-sort-arrow="group:name"></span></th>
+        <th onclick="sortBy('group','type','renderGroups')" style="cursor:pointer">类型 <span data-sort-arrow="group:type"></span></th>
+        <th onclick="sortBy('group','visibility','renderGroups')" style="cursor:pointer">属性 <span data-sort-arrow="group:visibility"></span></th>
+        <th>操作</th></tr></thead>
       <tbody id="groupBody"></tbody>
     </table></div>
     <div class="d-flex flex-wrap gap-2 mt-3">
-      <button class="btn btn-primary" onclick="openAddGroupModal()"><i class="bi bi-plus-lg"></i> 新建自定义组</button>
+      <button class="btn btn-primary" onclick="openAddGroupModal()"><i class="bi bi-plus-lg"></i> 新建分组</button>
     </div>
-    <div class="small text-secondary mt-2">内置组（自动选择 / 专线自动选择 / 纯净专线 / Google / Meta / Claude / Apple / YouTube / Telegram / 漏网之鱼 / 故障转移）不可删除；自定义组可删除。点「订阅源」可批量勾选哪些机场订阅源的节点加入该组（与「机场订阅」里每个源的策略组勾选是同一份设置）。成员数按最近一次构建统计。自定义组也可作为分流规则的目标。</div>
+    <div class="small text-secondary mt-2">节点加入哪个组由订阅源/节点的「策略组」勾选决定（缺省 = 全部公共组）。公共组是模板：新用户注册时复制一份，之后各自修改互不影响；私有组只在创建人名下。分组也可作为分流规则的目标。</div>
   </div></div>
   </div>
 
-  <div class="tab-panel" id="tab-rules">
+  <div class="tab-panel" id="tab-rules-builtin">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">分流规则 <small class="text-secondary fw-normal">修改内置规则目标，或添加个人规则；均同时生效于 Clash 与 Shadowrocket</small></h2>
-    <ul class="nav nav-pills mb-3">
-      <li class="nav-item"><button class="nav-link active" data-subtab="builtin" onclick="showSubTab('builtin')"><i class="bi bi-list-check"></i> 内置规则</button></li>
-      <li class="nav-item"><button class="nav-link" data-subtab="personal" onclick="showSubTab('personal')"><i class="bi bi-pencil-square"></i> 个人规则</button></li>
-    </ul>
-    <div class="sub-panel active" id="sub-builtin">
+    <h2 class="card-title h5">内置规则 <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <input id="builtinFilter" class="form-control" placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT" style="flex:1;min-width:240px" oninput="applyBuiltinFilter()">
       </div>
       <h3 class="h6 d-flex justify-content-between align-items-center">内置规则 <small class="text-secondary fw-normal">改目标后需点“立即构建并发布订阅”生效</small>
         <button class="btn btn-outline-secondary btn-sm" onclick="resetAllOverrides()"><i class="bi bi-arrow-counterclockwise"></i> 全部恢复默认</button></h3>
       <div class="table-responsive"><table class="table table-hover align-middle">
-        <thead><tr><th>服务</th><th>匹配</th><th>默认目标</th><th>当前目标</th><th>已生效</th><th>操作</th></tr></thead>
+        <thead><tr>
+          <th onclick="sortBuiltin('idx')" style="cursor:pointer"># <span id="sortArrow-idx"></span></th>
+          <th onclick="sortBuiltin('label')" style="cursor:pointer">服务 <span id="sortArrow-label"></span></th>
+          <th onclick="sortBuiltin('match')" style="cursor:pointer">匹配 <span id="sortArrow-match"></span></th>
+          <th onclick="sortBuiltin('default')" style="cursor:pointer">默认分组 <span id="sortArrow-default"></span></th>
+          <th onclick="sortBuiltin('effective')" style="cursor:pointer">当前分组 <span id="sortArrow-effective"></span></th>
+          <th>操作</th></tr></thead>
         <tbody id="builtinBody"></tbody>
       </table></div>
       <div id="builtinEmpty" class="small text-secondary py-2" style="display:none">没有匹配的内置规则，换个关键字试试。</div>
-    </div>
-    <div class="sub-panel" id="sub-personal">
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-rules-personal">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">个人规则 <small class="text-secondary fw-normal">高优先级；同时生效于 Clash 与 Shadowrocket</small></h2>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <input id="ruleFilter" class="form-control" placeholder="筛选：类型 / 匹配内容 / 目标 / 备注，例如 apple、DOMAIN" style="flex:1;min-width:240px" oninput="applyPersonalFilter()">
       </div>
-      <h3 class="h6">个人规则 <small class="text-secondary fw-normal">高优先级</small></h3>
       <div class="table-responsive"><table class="table table-hover align-middle">
-        <thead><tr><th>状态</th><th>类型</th><th>匹配内容</th><th>目标策略</th><th>备注</th><th>操作</th></tr></thead>
+        <thead><tr>
+          <th onclick="sortBy('rule','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="rule:enabled"></span></th>
+          <th onclick="sortBy('rule','type')" style="cursor:pointer">类型 <span data-sort-arrow="rule:type"></span></th>
+          <th onclick="sortBy('rule','value')" style="cursor:pointer">匹配内容 <span data-sort-arrow="rule:value"></span></th>
+          <th onclick="sortBy('rule','target')" style="cursor:pointer">目标策略 <span data-sort-arrow="rule:target"></span></th>
+          <th onclick="sortBy('rule','comment')" style="cursor:pointer">备注 <span data-sort-arrow="rule:comment"></span></th>
+          <th>操作</th></tr></thead>
         <tbody id="ruleBody"></tbody>
       </table></div>
       <div id="ruleEmpty" class="small text-secondary py-2" style="display:none">没有匹配的个人规则，换个关键字试试。</div>
       <div class="d-flex flex-wrap gap-2 mt-3">
         <button class="btn btn-primary" onclick="openAddRuleModal()"><i class="bi bi-plus-lg"></i> 添加规则</button>
       </div>
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-users">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">已注册账号</h2>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+      <thead><tr>
+        <th onclick="sortBy('users','username')" style="cursor:pointer">用户名 <span data-sort-arrow="users:username"></span></th>
+        <th onclick="sortBy('users','created')" style="cursor:pointer">注册时间 <span data-sort-arrow="users:created"></span></th>
+        <th style="width:90px">操作</th></tr></thead>
+      <tbody id="usersBody"></tbody>
+    </table></div>
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-regcodes">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">注册码管理</h2>
+    <p class="text-secondary small mb-2">他人凭注册码可在登录页注册账号；可生成多个注册码，分别限制允许注册数量（0 = 不限），用完或禁用后自动失效。当前状态：<span id="regCodeState">—</span></p>
+    <div class="d-flex gap-2 flex-wrap align-items-center mb-3">
+      <input type="text" class="form-control font-monospace" id="regCodeInput" placeholder="注册码（留空自动生成）" style="max-width:260px">
+      <button class="btn btn-outline-secondary" onclick="genRegCode()"><i class="bi bi-dice-5"></i> 生成注册码</button>
+      <input type="number" class="form-control" id="regCodeMax" placeholder="允许数量（0=不限）" min="0" style="max-width:170px">
+      <input type="text" class="form-control" id="regCodeNote" placeholder="备注（可选）" style="max-width:200px">
+      <button class="btn btn-primary" onclick="addRegCode()"><i class="bi bi-plus-lg"></i> 添加注册码</button>
     </div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+      <thead><tr>
+        <th onclick="sortBy('reg','code')" style="cursor:pointer">注册码 <span data-sort-arrow="reg:code"></span></th>
+        <th onclick="sortBy('reg','max_uses')" style="cursor:pointer">允许数量 <span data-sort-arrow="reg:max_uses"></span></th>
+        <th onclick="sortBy('reg','used')" style="cursor:pointer">已用数量 <span data-sort-arrow="reg:used"></span></th>
+        <th onclick="sortBy('reg','status')" style="cursor:pointer">状态 <span data-sort-arrow="reg:status"></span></th>
+        <th onclick="sortBy('reg','note')" style="cursor:pointer">备注 <span data-sort-arrow="reg:note"></span></th>
+        <th onclick="sortBy('reg','created')" style="cursor:pointer">创建时间 <span data-sort-arrow="reg:created"></span></th>
+        <th style="width:210px">操作</th></tr></thead>
+      <tbody id="regCodesBody"></tbody>
+    </table></div>
   </div></div>
   </div>
 
   <div class="tab-panel" id="tab-log">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">构建记录</h2>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+      <thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead>
+      <tbody id="buildRecordsBody"></tbody>
+    </table></div>
+    <div id="buildRecordsEmpty" class="text-secondary py-2" style="display:none">（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）</div>
+  </div></div>
   <div class="card mb-3" id="logCard"><div class="card-body">
-    <h2 class="card-title h5">构建输出日志</h2>
+    <h2 class="card-title h5">构建日志详情</h2>
     <pre id="buildLog" class="logbox border rounded p-2 mb-0"></pre>
   </div></div>
   </div>
 
   <div class="tab-panel" id="tab-subs">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">HTTPS 订阅地址（点击复制）</h2>
-    <div id="subLinks"></div>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h2 class="card-title h5 mb-0">HTTPS 订阅地址（点击复制）</h2>
+      <button class="btn btn-primary" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
+    </div>
+    <div id="noSourceAlert" class="alert alert-warning mt-3 mb-0" style="display:none">
+      <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接，构建出的订阅将没有节点。请至少添加一个订阅链接。
+      <a class="alert-link" href="__PREFIX__/sources">去添加</a>
+    </div>
+    <div id="subLinks" class="mt-3"></div>
+  </div></div>
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">推荐客户端</h2>
+    <div class="small text-secondary mb-2">系统</div>
+    <div class="row g-2" id="clientPlatforms"></div>
+    <hr>
+    <div class="small text-secondary mb-2" id="clientListTitle">客户端</div>
+    <div id="clientList"></div>
   </div></div>
   </div>
-</div>
+</main>
 
 <div class="toast-container position-fixed bottom-0 end-0 p-3">
   <div id="toast" class="toast align-items-center text-bg-success border-0" role="alert" aria-live="assertive" aria-atomic="true">
@@ -627,34 +1007,212 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 const P = "__PREFIX__";
+const ACTIVE_TAB = "__ACTIVE_TAB__";
+const ME = __ME__;
+const IS_ADMIN = __IS_ADMIN__;
 const RULE_TYPES = __RULE_TYPES__;
 const TARGETS = __TARGETS__;
 const SUBS = __SUBS__;
 const PGROUPS = __PGROUPS__;
-const BUILTIN_PGROUPS = __BUILTIN_PGROUPS__;
-let state = {sources: [], rules: [], nodes: [], overrides: [], builtin: []};
+const PUBLIC_PGROUPS = __PUBLIC_PGROUPS__;
+const COUNTRY_GROUPS = __COUNTRY_GROUPS__;
+let state = {sources: [], rules: [], nodes: [], overrides: [], builtin: [], users: [], reg_codes: []};
+let builtinSort = {key: null, dir: 1};
+function sortBuiltin(key){
+  if(builtinSort.key === key) builtinSort.dir *= -1;
+  else builtinSort = {key, dir: 1};
+  render();
+  ['idx','label','match','default','effective'].forEach(k=>{
+    const el = document.getElementById('sortArrow-' + k);
+    if(el) el.textContent = builtinSort.key === k ? (builtinSort.dir > 0 ? '▲' : '▼') : '';
+  });
+}
+const tableSorts = {};
+function sortRows(rows, table, getters){
+  const s = tableSorts[table];
+  if(!s || !s.key || !getters[s.key]) return rows;
+  const g = getters[s.key];
+  return rows.slice().sort((a, b)=>{
+    const va = g(a), vb = g(b);
+    const c = (typeof va === 'number' && typeof vb === 'number') ? va - vb
+      : String(va ?? '').localeCompare(String(vb ?? ''), 'zh', {numeric: true});
+    return c * s.dir;
+  });
+}
+function sortBy(table, key, fn){
+  const s = tableSorts[table] || {key: null, dir: 1};
+  if(s.key === key) s.dir *= -1; else { s.key = key; s.dir = 1; }
+  tableSorts[table] = s;
+  (fn ? window[fn] : render)();
+  document.querySelectorAll(`[data-sort-arrow^="${table}:"]`).forEach(el=>{
+    const k = el.dataset.sortArrow.split(':')[1];
+    el.textContent = s.key === k ? (s.dir > 0 ? '▲' : '▼') : '';
+  });
+}
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules', 'subs', 'log'];
+// ---- i18n (zh default; en via text-node dictionary) ----
+const I18N_EN = {
+'多订阅分组管理':'Multi-Subscription Group Manager',
+'主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
+'分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
+'构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
+'账号管理':'Accounts','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
+'纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
+'挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
+'US自动选择':'US Auto','JP自动选择':'JP Auto','SG自动选择':'SG Auto','TW自动选择':'TW Auto','KR自动选择':'KR Auto',
+'HK自动选择':'HK Auto','GB自动选择':'GB Auto','IN自动选择':'IN Auto','DE自动选择':'DE Auto',
+'保存':'Save','取消':'Cancel','确定':'OK','确认':'Confirm','删除':'Delete','编辑':'Edit','添加':'Add','新建':'New',
+'复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取最新':'Fetch Latest','拉取中':'Fetching','查看节点':'View Nodes',
+'重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
+'全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','生成注册码':'Generate Code',
+'添加注册码':'Add Code','添加订阅':'Add Subscription','添加单节点':'Add Single Node','添加规则':'Add Rule',
+'添加个人规则':'Add Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
+'登录':'Log In','注册':'Register','编辑订阅源':'Edit Subscription','添加订阅源':'Add Subscription',
+'名称':'Name','订阅名称':'Subscription Name','订阅链接':'Subscription URL','节点链接':'Node Link','协议':'Protocol',
+'服务器':'Server','端口':'Port','类型':'Type','组名':'Group Name','属性':'Visibility','备注':'Note','备注（可选）':'Note (optional)',
+'状态':'Status','操作':'Actions','分组':'Groups','节点数':'Nodes','最后拉取':'Last Fetched','创建时间':'Created',
+'注册时间':'Registered','用户名':'Username','所属用户':'Owner','匹配':'Match','匹配内容':'Match Value',
+'目标策略':'Target','当前目标':'Current Target','默认目标':'Default Target','地区':'Region','地区过滤':'Region Filter',
+'引用国家组':'Include Country Group','节点信息':'Node Info','加入的策略组':'Policy Groups','系统':'System','客户端':'Clients',
+'服务':'Service','节点排序':'Sort Nodes','已用数量':'Used','允许数量':'Max Uses','注册码':'Reg Code',
+'公共':'Public','私有':'Private','公共（新用户注册时自动获得）':'Public (auto-granted to new users)','私有（只有自己）':'Private (only me)',
+'启用':'Enable','禁用':'Disable','停用':'Disable','已启用':'Enabled','已停用':'Disabled','已禁用':'Disabled',
+'可用':'Available','已用完':'Used Up','失败':'Failed','已修改':'Modified','已改':'Modified','待构建':'Pending Build',
+'不限':'Unlimited','无分组':'No Group','未分组节点':'Ungrouped Nodes','全部来源':'All Sources','全部国家':'All Countries',
+'全部节点':'All Nodes','全量':'All','全部国家组':'All Country Groups','其他国家':'Other Countries','不限地区':'Any Region',
+'除香港外':'Excl. Hong Kong','亚洲国家组':'Asian Countries','亚洲（JP/SG/TW/KR/HK）':'Asia (JP/SG/TW/KR/HK)','不引用':'None',
+'多种':'Multiple','仅已启用':'Enabled Only','仅已停用':'Disabled Only','仅已修改':'Modified Only','原始顺序':'Original Order',
+'名称 A→Z':'Name A→Z','名称 Z→A':'Name Z→A','长度短→长':'Length Short→Long','长度长→短':'Length Long→Short',
+'select（手动选）':'select (manual)','url-test（自动测速）':'url-test (auto)','fallback（故障转移）':'fallback',
+'HTTPS 订阅地址（点击复制）':'HTTPS Subscription URLs (click to copy)','我的 Clash 订阅':'My Clash Subscription',
+'我的 V2Ray/Shadowrocket 订阅':'My V2Ray/Shadowrocket Subscription','我的 Shadowrocket 原生规则 (.conf)':'My Shadowrocket Rules (.conf)',
+'推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
+'节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
+'无节点成员':'No members','请至少添加一个订阅链接':'Please add at least one subscription link','（北京时间）':'(Beijing Time)',
+'原密码':'Current Password','新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password',
+'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
+'注册码（留空自动生成）':'Reg Code (blank = auto-generate)','允许数量（0=不限）':'Max Uses (0 = unlimited)',
+'测速间隔秒（可选，url-test/fallback）':'Test Interval Sec (optional, url-test/fallback)','容差（可选，url-test）':'Tolerance (optional, url-test)',
+'名称（留空用链接里的名字）':'Name (blank = use link name)',
+'前置引用（逗号分隔，可填组名/DIRECT/REJECT，如: 专线自动选择，故障转移）':'Prepend Refs (comma-separated, group names/DIRECT/REJECT)',
+'后置引用（逗号分隔，如: DIRECT）':'Append Refs (comma-separated, e.g. DIRECT)','成员含香港等跨区节点（宽池）':'Wide pool (include cross-region nodes like HK)',
+'跳过证书':'Skip Cert Verify','混合':'Mixed','默认 180 / 300':'Default 180 / 300','默认 25':'Default 25',
+'筛选节点…':'Filter nodes…','如: 新订阅':'e.g. New Airport','如: 游戏加速':'e.g. Game Boost',
+'搜索：名称 / 服务器 / 协议 / 来源，例如 日本、洛杉矶、vless':'Search: name / server / protocol / source, e.g. Japan, LA, vless',
+'筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT':'Filter: service / match / target, e.g. Apple, YouTube, DIRECT',
+'筛选：类型 / 匹配内容 / 目标 / 备注，例如 apple、DOMAIN':'Filter: type / match / target / note, e.g. apple, DOMAIN',
+'域名/关键词/IP-CIDR (如 example.com)':'Domain / keyword / IP-CIDR (e.g. example.com)',
+'粘贴 vless:// / vmess:// / trojan:// / ss:// / hysteria2:// 链接':'Paste a vless:// / vmess:// / trojan:// / ss:// / hysteria2:// link',
+'美国':'United States','日本':'Japan','新加坡':'Singapore','香港':'Hong Kong','台湾':'Taiwan','韩国':'South Korea',
+'英国':'United Kingdom','印度':'India','德国':'Germany','法国':'France','荷兰':'Netherlands','澳大利亚':'Australia',
+'加拿大':'Canada','巴西':'Brazil','俄罗斯':'Russia','土耳其':'Turkey','越南':'Vietnam','泰国':'Thailand',
+'菲律宾':'Philippines','马来西亚':'Malaysia','印度尼西亚':'Indonesia','西班牙':'Spain','意大利':'Italy',
+'瑞士':'Switzerland','瑞典':'Sweden','希腊':'Greece','以色列':'Israel','沙特':'Saudi Arabia','阿联酋':'UAE',
+'南非':'South Africa','墨西哥':'Mexico','阿根廷':'Argentina','智利':'Chile','哥伦比亚':'Colombia','尼日利亚':'Nigeria',
+'US 美国':'US United States','JP 日本':'JP Japan','SG 新加坡':'SG Singapore','HK 香港':'HK Hong Kong','TW 台湾':'TW Taiwan',
+'KR 韩国':'KR South Korea','GB 英国':'GB United Kingdom','IN 印度':'IN India','DE 德国':'DE Germany',
+'已保存':'Saved','已删除':'Deleted','已复制':'Copied','已更新':'Updated','保存失败':'Save failed','删除失败':'Delete failed',
+'修改失败':'Update failed','添加失败':'Add failed','新建失败':'Create failed','更新失败':'Update failed','操作失败':'Operation failed',
+'密码已修改':'Password changed','已恢复默认':'Restored to default','已全部恢复默认':'All restored to default','已生效':'Applied',
+'已更新，构建后生效':'Updated, takes effect after build','策略组已更新':'Policy groups updated','分组已保存':'Group saved',
+'国家分组已保存':'Country groups saved','规则已保存':'Rule saved','订阅列表已保存':'Subscriptions saved',
+'已移出全部策略组':'Removed from all policy groups','构建发布成功':'Build & publish succeeded','构建出错':'Build error',
+'正在拉取并构建订阅，请稍候...':'Fetching & building, please wait...','正在执行 publish.py --force ...':'Running publish.py --force ...',
+'原密码不正确':'Current password is incorrect','两次输入的新密码不一致':'New passwords do not match','两次输入的密码不一致':'Passwords do not match',
+'新密码至少 6 位':'New password must be at least 6 characters','密码至少 6 位':'Password must be at least 6 characters',
+'请填写组名':'Please enter a group name','请填写匹配内容':'Please enter a match value','请填写名称和订阅地址':'Please enter name and subscription URL',
+'请粘贴一条 V2Ray 链接':'Please paste a V2Ray link','请至少选择一个策略组':'Select at least one policy group',
+'至少要加入一个分组':'Join at least one group','至少要加入一个策略组':'Join at least one policy group','请输入密码':'Please enter password',
+'组名不能为空':'Group name cannot be empty','没有匹配的节点，换个关键字试试。':'No matching nodes, try another keyword.',
+'没有匹配的内置规则，换个关键字试试。':'No matching built-in rules, try another keyword.',
+'没有匹配的个人规则，换个关键字试试。':'No matching personal rules, try another keyword.','没有可更新的内容':'Nothing to update',
+'暂无注册账号':'No registered accounts','暂无注册码，点「生成注册码」或直接添加':'No reg codes yet. Click Generate Code or add one.',
+'（无成员列表）':'(no member list)','（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）':'(No build records yet. Click Build & Publish Now and your build log will be kept here.)',
+'确定删除该单节点？':'Delete this single node?','确定删除该订阅源？':'Delete this subscription source?',
+'确定把全部内置规则恢复默认吗？':'Reset all built-in rules to default?',
+'全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效':'All groups are editable. Public groups are auto-granted to new users; private groups are only visible to you. Click Build & Publish Now to apply.',
+'单节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。':'Single nodes are published with the full subscription. Policy groups decide which Clash groups a node joins (all by default). Click Build & Publish Now to apply.',
+'订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效':'Upstream nodes: search, disable, move groups. Click Build & Publish Now to apply.',
+'修改内置规则目标；同时生效于 Clash 与 Shadowrocket':'Change built-in rule targets; applies to both Clash and Shadowrocket.',
+'高优先级；同时生效于 Clash 与 Shadowrocket':'High priority; applies to both Clash and Shadowrocket.',
+'改目标后需点“立即构建并发布订阅”生效':'Click Build & Publish Now after changing targets.',
+'粘贴 V2Ray 链接，自动转成 Clash 节点，随订阅一起发布':'Paste a V2Ray link to auto-convert it to a Clash node, published with your subscription.',
+'他人凭注册码可在登录页注册账号；可生成多个注册码，分别限制允许注册数量（0 = 不限），用完或禁用后自动失效。当前状态：':'Others can register with a code on the login page. Multiple codes with per-code limits (0 = unlimited); exhausted or disabled codes stop working. Status: ',
+'分组已新建，刷新页面后可在各处勾选':'Group created. Refresh the page to select it everywhere.',
+'注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
+'用户名或密码错误':'Wrong username or password','尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+function i18nTranslate(root){
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p) return NodeFilter.FILTER_REJECT;
+      const tag = p.tagName;
+      if(tag==='SCRIPT'||tag==='STYLE'||tag==='TEXTAREA'||tag==='PRE'||tag==='CODE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue;
+    const key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  root.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+  root.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
+  });
+}
+function applyI18N(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = document.title.split(' · ').map(p=> I18N_EN[p.trim()] || p).join(' · ');
+  i18nTranslate(document.body);
+  let scheduled = false;
+  const obs = new MutationObserver(()=>{
+    if(scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(()=>{
+      scheduled = false;
+      obs.disconnect();
+      i18nTranslate(document.body);
+      obs.observe(document.body, {childList:true, subtree:true, characterData:true});
+    });
+  });
+  obs.observe(document.body, {childList:true, subtree:true, characterData:true});
+}
+applyI18N();
+// ---- /i18n ----
+
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
     document.getElementById('tab-' + t).classList.toggle('active', t === name);
-    document.querySelector('[data-tab="' + t + '"]').classList.toggle('active', t === name);
+    const navEl = document.querySelector('[data-tab="' + t + '"]'); if(navEl) navEl.classList.toggle('active', t === name);
+  });
+  document.querySelectorAll('.panel-link[data-group]').forEach(btn=>{
+    btn.classList.toggle('active', btn.dataset.group.split(',').includes(name));
   });
   try{ localStorage.setItem('panel-tab', name); }catch(e){}
   if(name === 'upnodes') loadUpnodes();
   if(name === 'groups') loadGroups();
 }
 
-const SUB_TABS = ['builtin', 'personal'];
-function showSubTab(name){
-  if(!SUB_TABS.includes(name)) name = 'builtin';
-  SUB_TABS.forEach(t=>{
-    document.getElementById('sub-' + t).classList.toggle('active', t === name);
-    document.querySelector('[data-subtab="' + t + '"]').classList.toggle('active', t === name);
-  });
-  try{ localStorage.setItem('panel-rule-sub', name); }catch(e){}
-}
 function rowMatches(tr, kw, cellIdx){
   if(!kw) return true;
   const text = cellIdx.map(i=>tr.cells[i] ? tr.cells[i].textContent : '').join(' ').toLowerCase();
@@ -712,19 +1270,167 @@ async function modalSave(){
 function confirmModal(msg, onOk){
   openModal('确认', `<div>${esc(msg)}</div>`, async ()=>{ await onOk(); }, '确定');
 }
+function openChangePwModal(){
+  const body = `<div class="mb-3"><label class="form-label">原密码</label><input type="password" class="form-control" id="cpOld" autocomplete="current-password"></div>
+  <div class="mb-3"><label class="form-label">新密码（至少 6 位）</label><input type="password" class="form-control" id="cpNew" autocomplete="new-password"></div>
+  <div class="mb-1"><label class="form-label">再次输入新密码</label><input type="password" class="form-control" id="cpNew2" autocomplete="new-password"></div>`;
+  openModal('修改密码', body, async ()=>{
+    const old_password = document.getElementById('cpOld').value;
+    const new_password = document.getElementById('cpNew').value;
+    const new_password2 = document.getElementById('cpNew2').value;
+    if(new_password.length < 6){ toast('新密码至少 6 位', true); return false; }
+    if(new_password !== new_password2){ toast('两次输入的新密码不一致', true); return false; }
+    const r = await api('/api/change_password', {old_password, new_password, new_password2});
+    if(r && r.ok){ toast('密码已修改'); return true; }
+    toast(r?.error || '修改失败', true); return false;
+  }, '保存');
+}
+function collapseCountry(list){
+  // 国家组齐全时合并显示为一个「国家分组」
+  if(!COUNTRY_GROUPS.length || !COUNTRY_GROUPS.every(g=>list.includes(g))) return list;
+  const out = [];
+  let done = false;
+  list.forEach(g=>{
+    if(COUNTRY_GROUPS.includes(g)){
+      if(!done){ out.push('国家分组'); done = true; }
+    } else out.push(g);
+  });
+  return out;
+}
 function pgCheckboxes(cls, checkedList){
-  return `<div class="d-flex flex-wrap gap-2">${PGROUPS.map(g=>`<div class="form-check"><input class="form-check-input ${cls}" type="checkbox" value="${g}" id="pg-${cls}-${g}" ${checkedList.includes(g)?'checked':''}><label class="form-check-label" for="pg-${cls}-${g}">${g}</label></div>`).join('')}</div>
+  const hasCountry = COUNTRY_GROUPS.length && COUNTRY_GROUPS.every(g=>checkedList.includes(g));
+  const items = [];
+  PGROUPS.forEach(g=>{
+    if(COUNTRY_GROUPS.includes(g)){
+      if(!items.includes('__COUNTRY__')) items.push('__COUNTRY__');
+    } else items.push(g);
+  });
+  const boxes = items.map(g=>{
+    const isC = g === '__COUNTRY__';
+    const checked = isC ? hasCountry : checkedList.includes(g);
+    return `<div class="form-check"><input class="form-check-input ${cls}" type="checkbox" value="${g}" id="pg-${cls}-${g}" ${checked?'checked':''}><label class="form-check-label" for="pg-${cls}-${g}">${isC ? '国家分组' : g}</label></div>`;
+  }).join('');
+  return `<div class="d-flex flex-wrap gap-2">${boxes}</div>
   <div class="mt-2"><button class="btn btn-outline-secondary btn-sm" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=true)">全选</button>
   <button class="btn btn-outline-secondary btn-sm" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=false)">清空</button></div>`;
 }
 function checkedValues(cls){
-  return [...document.querySelectorAll('.' + cls)].filter(c=>c.checked).map(c=>c.value);
+  const out = [];
+  document.querySelectorAll('.' + cls).forEach(c=>{
+    if(!c.checked) return;
+    if(c.value === '__COUNTRY__') out.push(...COUNTRY_GROUPS);
+    else out.push(c.value);
+  });
+  return out;
 }
 
 function initSelects(){
   document.getElementById('subLinks').innerHTML = SUBS.map(([label, url])=>
     `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${label}</strong><br><code class="text-break">${url}</code></span><button class="btn btn-outline-secondary btn-sm text-nowrap" onclick="navigator.clipboard.writeText('${url}');toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
   ).join('');
+  showClients('ios');
+}
+
+// apps: [名称, 官网/GitHub 链接, 图标文件名（/static/ 下）]
+const CLIENTS = {
+  ios: {label:'iOS', icon:'bi-apple', bg:'#e3f0ff', color:'#0b84ff', apps:[
+    ['Shadowrocket','https://apps.apple.com/app/shadowrocket/id932747118','client-shadowrocket.png'],
+    ['Clash','https://apps.apple.com/app/clash-rule-based-proxy/id6794257189','client-clash.png'],
+    ['Clash Mi','https://apps.apple.com/app/clash-mi/id6744321968','client-clashmi.png'],
+    ['Stash','https://stash.ws','client-stash.png'],
+    ['Surge','https://nssurge.com','client-surge.png'],
+    ['Quantumult X','https://apps.apple.com/app/quantumult-x/id1443988620','client-quantumultx.png'],
+    ['Loon','https://apps.apple.com/app/loon/id1373567447','client-loon.png'],
+    ['Egern','https://apps.apple.com/app/egern/id1616105820','client-egern.png'],
+    ['Karing','https://apps.apple.com/app/karing/id6472431552','client-karing.png'],
+    ['Streisand','https://apps.apple.com/app/streisand/id6450534064','client-streisand.png'],
+    ['Happ','https://apps.apple.com/app/happ-proxy-utility/id6504287215','client-happ.png'],
+    ['Hiddify','https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532','client-hiddify.png'],
+    ['V2Box','https://apps.apple.com/app/v2box-v2ray-client/id6446814690','client-v2box.png'],
+  ]},
+  android: {label:'Android', icon:'bi-android2', bg:'#e2f6e9', color:'#1faa59', apps:[
+    ['Clash Meta for Android','https://github.com/MetaCubeX/ClashMetaForAndroid','client-cmfa.png'],
+    ['Clash Mi','https://github.com/KaringX/clashmi','client-clashmi.png'],
+    ['FlClash','https://github.com/chen08209/FlClash','client-flclash.png'],
+    ['Karing','https://github.com/KaringX/karing','client-karing.png'],
+    ['v2rayNG','https://github.com/2dust/v2rayNG','client-v2rayng.png'],
+    ['NekoBox','https://github.com/MatsuriDayo/NekoBoxForAndroid','client-nekobox.png'],
+    ['Surfboard','https://github.com/getsurfboard/surfboard','client-surfboard.png'],
+    ['Hiddify','https://github.com/hiddify/hiddify-app','client-hiddify.png'],
+    ['sing-box','https://github.com/SagerNet/sing-box','client-singbox.png'],
+    ['Happ','https://happ.su','client-happ.png'],
+  ]},
+  macos: {label:'MacOS', icon:'bi-laptop', bg:'#eeeeee', color:'#555555', apps:[
+    ['Clash Verge Rev','https://github.com/clash-verge-rev/clash-verge-rev','client-clashverge.png'],
+    ['Clash Party（原 Mihomo Party）','https://github.com/mihomo-party-org/clash-party','client-clashparty.png'],
+    ['Clash Mi','https://github.com/KaringX/clashmi','client-clashmi.png'],
+    ['FlClash','https://github.com/chen08209/FlClash','client-flclash.png'],
+    ['Karing','https://github.com/KaringX/karing','client-karing.png'],
+    ['Stash','https://stash.ws','client-stash.png'],
+    ['Surge','https://nssurge.com','client-surge.png'],
+    ['Hiddify','https://github.com/hiddify/hiddify-app','client-hiddify.png'],
+    ['v2rayN','https://github.com/2dust/v2rayN','client-v2rayn.png'],
+    ['sing-box','https://github.com/SagerNet/sing-box','client-singbox.png'],
+  ]},
+  windows: {label:'Windows', icon:'bi-windows', bg:'#e3f0ff', color:'#0b84ff', apps:[
+    ['Clash Verge Rev','https://github.com/clash-verge-rev/clash-verge-rev','client-clashverge.png'],
+    ['v2rayN','https://github.com/2dust/v2rayN','client-v2rayn.png'],
+    ['Clash Party（原 Mihomo Party）','https://github.com/mihomo-party-org/clash-party','client-clashparty.png'],
+    ['Clash Mi','https://github.com/KaringX/clashmi','client-clashmi.png'],
+    ['FlClash','https://github.com/chen08209/FlClash','client-flclash.png'],
+    ['Karing','https://github.com/KaringX/karing','client-karing.png'],
+    ['Hiddify','https://github.com/hiddify/hiddify-app','client-hiddify.png'],
+    ['sing-box','https://github.com/SagerNet/sing-box','client-singbox.png'],
+    ['GUI.for.Clash','https://github.com/GUI-for-Cores/GUI.for.Clash','client-guiforclash.png'],
+    ['Happ','https://happ.su','client-happ.png'],
+  ]},
+  linux: {label:'Linux', icon:'bi-terminal', bg:'#fdeee2', color:'#e06c00', apps:[
+    ['Clash Verge Rev','https://github.com/clash-verge-rev/clash-verge-rev','client-clashverge.png'],
+    ['Clash Party（原 Mihomo Party）','https://github.com/mihomo-party-org/clash-party','client-clashparty.png'],
+    ['Clash Mi','https://github.com/KaringX/clashmi','client-clashmi.png'],
+    ['FlClash','https://github.com/chen08209/FlClash','client-flclash.png'],
+    ['Karing','https://github.com/KaringX/karing','client-karing.png'],
+    ['Hiddify','https://github.com/hiddify/hiddify-app','client-hiddify.png'],
+    ['v2rayN','https://github.com/2dust/v2rayN','client-v2rayn.png'],
+    ['v2rayA','https://github.com/v2rayA/v2rayA','client-v2raya.png'],
+    ['sing-box','https://github.com/SagerNet/sing-box','client-singbox.png'],
+  ]},
+  openwrt: {label:'OpenWrt', icon:'bi-router', bg:'#e3f0ff', color:'#0b84ff', apps:[
+    ['OpenClash','https://github.com/vernesong/OpenClash','client-openclash.png'],
+    ['Nikki','https://github.com/nikkinikki-org/OpenWrt-nikki','client-nikki.png'],
+    ['PassWall','https://github.com/Openwrt-Passwall/openwrt-passwall','client-passwall.png'],
+    ['PassWall2','https://github.com/Openwrt-Passwall/openwrt-passwall2','client-passwall.png'],
+    ['HomeProxy','https://github.com/immortalwrt/homeproxy','client-homeproxy.png'],
+    ['SSR-Plus','https://github.com/fw876/helloworld','client-ssrplus.png'],
+  ]},
+};
+let clientPlatform = 'ios';
+function renderClientPlatforms(){
+  const el = document.getElementById('clientPlatforms');
+  if(!el) return;
+  el.innerHTML = Object.entries(CLIENTS).map(([k,v])=>
+    `<div class="col-4 col-md-2"><button type="button" class="w-100 border rounded p-3 text-center ${k===clientPlatform?'border-primary bg-primary-subtle':'bg-transparent'}" onclick="showClients('${k}')">
+      <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width:52px;height:52px;background:${v.bg};color:${v.color};font-size:24px"><i class="bi ${v.icon}"></i></span>
+      <span class="d-block mt-2">${v.label}</span></button></div>`).join('');
+}
+function showClients(k){
+  clientPlatform = k;
+  renderClientPlatforms();
+  const title = document.getElementById('clientListTitle');
+  if(title) title.textContent = CLIENTS[k].label + ' 客户端';
+  const el = document.getElementById('clientList');
+  if(!el) return;
+  el.innerHTML = '<div class="d-flex flex-wrap gap-2">' + CLIENTS[k].apps.map(([name, url, icon])=>
+    `<a class="d-block border rounded p-2 text-center text-decoration-none text-body" style="width:144px" href="${url}" target="_blank" rel="noopener">
+      <img src="${P}/static/${icon}" width="48" height="48" class="rounded" alt="" loading="lazy" onerror="this.style.display='none'">
+      <span class="d-block mt-1 small">${name}</span></a>`
+  ).join('') + '</div>';
+}
+function renderSubsExtras(){
+  const el = document.getElementById('noSourceAlert');
+  if(!el || !state) return;
+  const own = (state.sources||[]).filter(s=>!s.owner||s.owner===ME);
+  el.style.display = own.length ? 'none' : '';
 }
 
 async function api(path, body=null){
@@ -739,6 +1445,102 @@ async function load(){
   if(!d) return;
   state = d;
   render();
+  renderUsers();
+  renderSubsExtras();
+}
+
+function renderUsers(){
+  const codes = sortRows(state.reg_codes || [], 'reg', {
+    code: c=>c.code || '', max_uses: c=>c.max_uses ? c.max_uses : 1e9, used: c=>c.used || 0,
+    status: c=>!c.enabled ? 2 : (c.max_uses && c.used >= c.max_uses ? 1 : 0),
+    note: c=>c.note || '', created: c=>c.created || '',
+  });
+  const openCount = codes.filter(c=>c.enabled && (!c.max_uses || c.used < c.max_uses)).length;
+  const el = document.getElementById('regCodeState');
+  if(el) el.textContent = openCount ? `注册开放（${openCount} 个可用注册码）` : '注册关闭（无可用注册码）';
+  const rtb = document.getElementById('regCodesBody');
+  if(rtb){
+    rtb.innerHTML = codes.length ? codes.map(c=>{
+      const exhausted = c.max_uses && c.used >= c.max_uses;
+      const status = !c.enabled ? '<span class="badge text-bg-secondary">已禁用</span>'
+        : exhausted ? '<span class="badge text-bg-danger">已用完</span>'
+        : '<span class="badge text-bg-success">可用</span>';
+      return `<tr>
+      <td><code>${esc(c.code)}</code> <button class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText('${esc(c.code)}');toast('已复制')"><i class="bi bi-clipboard"></i></button></td>
+      <td>${c.max_uses ? c.max_uses : '不限'}</td>
+      <td>${c.used}</td>
+      <td>${status}</td>
+      <td class="text-secondary">${esc(c.note)}</td>
+      <td>${esc((c.created||'').replace('T',' ').slice(0,19))}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-sm ${c.enabled?'btn-outline-warning':'btn-outline-success'}" onclick="toggleRegCode('${esc(c.code)}', ${!c.enabled})">${c.enabled?'禁用':'启用'}</button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="editRegCodeModal('${esc(c.code)}')"><i class="bi bi-pencil"></i> 编辑</button>
+        <button class="btn btn-sm btn-outline-danger" onclick="delRegCode('${esc(c.code)}')"><i class="bi bi-trash"></i> 删除</button>
+      </td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="text-secondary">暂无注册码，点「生成注册码」或直接添加</td></tr>';
+  }
+  const tb = document.getElementById('usersBody');
+  if(!tb) return;
+  const users = sortRows(state.users || [], 'users', {
+    username: u=>u.username || '', created: u=>u.created || '',
+  });
+  tb.innerHTML = users.length ? users.map(u=>`<tr>
+    <td>${esc(u.username)}</td><td>${esc((u.created||'').replace('T',' ').slice(0,19))}</td>
+    <td><button class="btn btn-sm btn-outline-danger" onclick="delUser('${esc(u.username)}')"><i class="bi bi-trash"></i> 删除</button></td></tr>`).join('')
+    : '<tr><td colspan="3" class="text-secondary">暂无注册账号</td></tr>';
+}
+
+function genRegCode(){
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const buf = new Uint32Array(10);
+  crypto.getRandomValues(buf);
+  document.getElementById('regCodeInput').value = [...buf].map(n=>alphabet[n % alphabet.length]).join('');
+}
+
+async function addRegCode(){
+  const code = document.getElementById('regCodeInput').value.trim();
+  const maxv = document.getElementById('regCodeMax').value.trim();
+  const note = document.getElementById('regCodeNote').value.trim();
+  const r = await api('/api/regcodes/add', {code, max_uses: maxv === '' ? 0 : Number(maxv), note});
+  if(r && r.ok){
+    document.getElementById('regCodeInput').value='';
+    document.getElementById('regCodeMax').value='';
+    document.getElementById('regCodeNote').value='';
+    toast('注册码已添加：' + r.code);
+    load();
+  } else toast(r?.error || '添加失败', true);
+}
+
+async function toggleRegCode(code, enabled){
+  const r = await api('/api/regcodes/toggle', {code, enabled});
+  if(r && r.ok){ toast(enabled ? '已启用' : '已禁用'); load(); } else toast(r?.error || '操作失败', true);
+}
+
+function editRegCodeModal(code){
+  const c = (state.reg_codes || []).find(x=>x.code === code);
+  if(!c) return;
+  openModal('编辑注册码 — ' + code,
+    `<div class="mb-3"><label class="form-label">允许注册数量（0 = 不限，已用 ${c.used}）</label><input type="number" class="form-control" id="m_rc_max" min="0" value="${c.max_uses || 0}"></div>
+     <div class="mb-3"><label class="form-label">备注</label><input type="text" class="form-control" id="m_rc_note" value="${esc(c.note)}"></div>`,
+    async ()=>{
+      const maxv = document.getElementById('m_rc_max').value.trim();
+      const r = await api('/api/regcodes/update', {code, max_uses: maxv === '' ? 0 : Number(maxv), note: document.getElementById('m_rc_note').value.trim()});
+      if(r && r.ok){ toast('已保存'); load(); } else { toast(r?.error || '保存失败', true); return false; }
+    });
+}
+
+function delRegCode(code){
+  confirmModal('确定删除注册码「' + code + '」？删除后该码立即失效。', async ()=>{
+    const r = await api('/api/regcodes/delete', {code});
+    if(r && r.ok){ toast('已删除'); load(); } else toast(r?.error || '删除失败', true);
+  });
+}
+
+function delUser(name){
+  confirmModal('确定删除账号「' + name + '」？', async ()=>{
+    const r = await api('/api/users/delete', {username: name});
+    if(r && r.ok){ toast('已删除'); load(); } else toast(r?.error || '删除失败', true);
+  });
 }
 
 function esc(s){ return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -754,11 +1556,18 @@ function applyThemeMode(){
   [['themeAuto','auto'],['themeLight','light'],['themeDark','dark']].forEach(([id,m])=>{
     const el=document.getElementById(id); if(el) el.classList.toggle('active', m===mode);
   });
+  const ti=document.getElementById('themeCycleIcon');
+  if(ti) ti.innerHTML = mode==='auto' ? 'A' : mode==='light' ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
 }
 function setThemeMode(mode){ localStorage.setItem('panelTheme', mode); applyThemeMode(); }
+function cycleTheme(){
+  const modes=['auto','light','dark'];
+  const cur=localStorage.getItem('panelTheme')||'auto';
+  setThemeMode(modes[(modes.indexOf(cur)+1)%3]);
+}
 
 // 分组徽标：每个策略组一种颜色（自定义组按名字哈希取色）
-const GROUP_COLORS = {'自动选择':'#6c757d','专线自动选择':'#0d6efd','纯净专线':'#198754','Google':'#3367d6','Meta':'#0068c9','Claude':'#c15f3c','Apple':'#555555','YouTube':'#e62117','Telegram':'#1b87c9','漏网之鱼':'#6f42c1','故障转移':'#d96c06'};
+const GROUP_COLORS = {'自动选择':'#6c757d','专线自动选择':'#0d6efd','纯净专线':'#198754','Google':'#3367d6','Meta':'#0068c9','Claude':'#c15f3c','Apple':'#555555','YouTube':'#e62117','Telegram':'#1b87c9','漏网之鱼':'#6f42c1','故障转移':'#d96c06','国家分组':'#0aa2c0'};
 const CUSTOM_COLORS = ['#20c997','#6610f2','#d63384','#0aa2c0','#b8860b','#795548','#607d8b','#e91e63'];
 function groupColor(g){
   if(GROUP_COLORS[g]) return GROUP_COLORS[g];
@@ -771,69 +1580,91 @@ function pgBadge(g){ return `<span class="badge me-1" style="background-color:${
 const COUNTRY_ZH = {'JP':'日本','SG':'新加坡','US':'美国','HK':'香港','TW':'台湾','KR':'韩国','GB':'英国','IN':'印度','DE':'德国','FR':'法国','BR':'巴西','MX':'墨西哥','AE':'阿联酋','CA':'加拿大','AU':'澳大利亚','SA':'沙特','IL':'以色列','IT':'意大利','ES':'西班牙','SE':'瑞典','ZA':'南非','VN':'越南','TH':'泰国','MY':'马来西亚','RU':'俄罗斯','PH':'菲律宾','NG':'尼日利亚','TR':'土耳其','AR':'阿根廷','NL':'荷兰','CL':'智利','CH':'瑞士','CO':'哥伦比亚','ID':'印度尼西亚','GR':'希腊'};
 function countryLabel(c){ return c==='NONE' ? '全量' : c + (COUNTRY_ZH[c] || ''); }
 
+function isMine(o){ return !o || o === ME; }
+function ownerBadge(o){ return (o && o !== ME) ? ` <span class="badge text-bg-warning" title="所属用户">${esc(o)}</span>` : ''; }
 function render(){
-  document.getElementById('builtinBody').innerHTML = state.builtin.map((b)=>`<tr>
-    <td><strong>${esc(b.label)}</strong>${b.modified?' <span class="badge text-bg-success">已修改</span>':''}</td>
-    <td><code>${esc(b.match)}</code></td>
+  const brows = state.builtin.map((b, i)=>({...b, _i: i}));
+  if(builtinSort.key){
+    const k = builtinSort.key;
+    brows.sort((a, b)=>{
+      const va = k === 'idx' ? a._i : String(a[k] || '');
+      const vb = k === 'idx' ? b._i : String(b[k] || '');
+      return (typeof va === 'number' ? va - vb : va.localeCompare(vb, 'zh')) * builtinSort.dir;
+    });
+  }
+  document.getElementById('builtinBody').innerHTML = brows.map((b, i)=>`<tr>
+    <td>${i+1}</td>
+    <td><strong>${esc(b.label)}</strong></td>
+    <td><code>${esc(b.match)}</code> ${b.source==='link'?'<span class="badge text-bg-primary">链接</span>':b.source==='builtin'?'<span class="badge text-bg-light text-secondary">内置</span>':'<span class="badge text-bg-secondary">内联</span>'}${b.count?` <span class="text-secondary">${b.count} 条</span>`:''}</td>
     <td>${esc(b.default)}</td>
-    <td><select class="form-select form-select-sm" onchange="setOverride('${esc(b.key)}', this.value)">${TARGETS.map(t=>`<option value="${t}" ${t===b.effective?'selected':''}>${t}</option>`).join('')}</select></td>
-    <td>${b.live ? esc(b.live) + (b.live!==b.effective?' <span class="text-warning">待构建</span>':'') : '<span class="text-secondary">—</span>'}</td>
-    <td>${b.modified?`<button class="btn btn-outline-secondary btn-sm" onclick="resetOverride('${esc(b.key)}')"><i class="bi bi-arrow-counterclockwise"></i> 重置</button>`:''}</td>
+    <td>${esc(b.effective)}${b.modified?' <span class="badge text-bg-info">自定义</span>':''}${b.live && b.live!==b.effective?' <span class="text-warning">待构建</span>':''}</td>
+    <td><button class="btn btn-outline-primary btn-sm" onclick="openBuiltinModal('${esc(b.key)}')">修改</button></td>
   </tr>`).join('');
   applyBuiltinFilter();
 
-  document.getElementById('nodeBody').innerHTML = state.nodes.map((n)=>{
-    const pgBadges = n.pgroups.length ? n.pgroups.map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+  document.getElementById('nodeBody').innerHTML = sortRows(state.nodes, 'node', {
+    enabled: n=>n.enabled ? 1 : 0, name: n=>n.name || '', groups: n=>(n.pgroups||[]).join(','),
+  }).map((n)=>{
+    const pgBadges = n.pgroups.length ? collapseCountry(n.pgroups).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const mine = isMine(n.owner);
     return `<tr>
-    <td><span class="badge badge-toggle ${n.enabled?'text-bg-success':'text-bg-secondary'}" onclick="toggleNode('${n.id}', ${!n.enabled})">${n.enabled?'启用':'停用'}</span></td>
-    <td><strong>${esc(n.name)}</strong></td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleNode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
+    <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}</td>
     <td>${pgBadges}</td>
-    <td style="white-space:nowrap">
+    <td style="white-space:nowrap">${mine?`
       <button class="btn btn-outline-secondary btn-sm" onclick="openEditNodeModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button>
-      <button class="btn btn-outline-danger btn-sm" onclick="delNode('${n.id}')"><i class="bi bi-trash"></i> 删除</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="delNode('${n.id}')"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
   </tr>`;
   }).join('');
 
-  document.getElementById('srcBody').innerHTML = state.sources.map((s,i)=>{
-    const eff = Array.isArray(s.pgroups) ? s.pgroups : BUILTIN_PGROUPS;
-    // 与构建逻辑一致：专线/纯净/Google/Meta/Claude/Apple 需 ai 且选入该组，其余组只需选入
-    const AI_GATED = ['专线自动选择','纯净专线','Google','Meta','Claude','Apple'];
-    const member = g => eff.includes(g) && (!AI_GATED.includes(g) || s.ai);
-    const ordered = [...BUILTIN_PGROUPS, ...eff.filter(g=>!BUILTIN_PGROUPS.includes(g))];
-    const shown = ordered.filter(member);
-    const pgBadges = shown.length ? shown.map(pgBadge).join('') : '<span class="text-secondary">—</span>';
-    const fm = (state.fetch_meta || {})[s.id];
+  document.getElementById('srcBody').innerHTML = sortRows(state.sources.map((s,i)=>({s, i})), 'src', {
+    idx: p=>p.i, enabled: p=>p.s.enabled ? 1 : 0, name: p=>p.s.name || '',
+    groups: p=>(Array.isArray(p.s.pgroups) ? p.s.pgroups : PUBLIC_PGROUPS).join(','),
+    count: p=>{ const fm = (state.fetch_meta || {})[(p.s.owner||ME)+':'+p.s.id]; return fm && fm.count != null ? fm.count : -1; },
+    time: p=>{ const fm = (state.fetch_meta || {})[(p.s.owner||ME)+':'+p.s.id]; return (fm && fm.time) || ''; },
+  }).map(({s, i})=>{
+    const eff = Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
+    const ordered = [...PUBLIC_PGROUPS, ...eff.filter(g=>!PUBLIC_PGROUPS.includes(g))];
+    const shown = ordered.filter(g=>eff.includes(g));
+    const pgBadges = shown.length ? collapseCountry(shown).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const fm = (state.fetch_meta || {})[(s.owner||ME)+':'+s.id];
     const cntCell = fm && fm.count != null ? fm.count : '—';
     const timeCell = fm ? fmtFetchTime(fm.time) + (fm.ok === false ? ` <span class="text-danger" title="${esc(fm.error||'')}">失败</span>` : '') : '—';
+    const mine = isMine(s.owner);
     return `<tr>
     <td>${i+1}</td>
-    <td><span class="badge badge-toggle ${s.enabled?'text-bg-success':'text-bg-secondary'}" onclick="toggleSrc(${i})">${s.enabled?'启用':'停用'}</span></td>
-    <td><strong>${esc(s.name)}</strong></td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${s.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleSrc(${i})"`:''}>${s.enabled?'启用':'停用'}</span></td>
+    <td><strong>${esc(s.name)}</strong>${ownerBadge(s.owner)}</td>
     <td>${pgBadges}</td>
     <td>${cntCell}</td>
     <td style="white-space:nowrap">${timeCell}</td>
     <td style="white-space:nowrap">
-      <button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取最新</button>
+      ${mine?`<button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取最新</button>`:''}
       <button class="btn btn-outline-info btn-sm" onclick="window.open(P+'/airport?id='+encodeURIComponent(state.sources[${i}].id),'_blank')"><i class="bi bi-eye"></i> 查看节点</button>
-      <button class="btn btn-outline-secondary btn-sm" onclick="openEditSrcModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
-      <button class="btn btn-outline-danger btn-sm" onclick="delSrc(${i})"><i class="bi bi-trash"></i> 删除</button>
+      ${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditSrcModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="delSrc(${i})"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
   </tr>`;
   }).join('');
 
-  document.getElementById('ruleBody').innerHTML = state.rules.map((r,i)=>`<tr>
-    <td><span class="badge badge-toggle ${r.enabled?'text-bg-success':'text-bg-secondary'}" onclick="toggleRule(${i})">${r.enabled?'启用':'停用'}</span></td>
+  document.getElementById('ruleBody').innerHTML = sortRows(state.rules.map((r,i)=>({r, i})), 'rule', {
+    enabled: p=>p.r.enabled ? 1 : 0, type: p=>p.r.type || '', value: p=>p.r.value || '',
+    target: p=>p.r.target || '', comment: p=>p.r.comment || '',
+  }).map(({r, i})=>{
+    const mine = isMine(r.owner);
+    return `<tr>
+    <td><span class="badge ${mine?'badge-toggle ':''}${r.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleRule(${i})"`:''}>${r.enabled?'启用':'停用'}</span></td>
     <td><code>${esc(r.type)}</code></td>
-    <td><code>${esc(r.value)}</code></td>
+    <td><code>${esc(r.value)}</code>${ownerBadge(r.owner)}</td>
     <td><strong>${esc(r.target)}</strong></td>
     <td class="text-secondary">${esc(r.comment)}</td>
-    <td style="white-space:nowrap">
+    <td style="white-space:nowrap">${mine?`
       <button class="btn btn-outline-secondary btn-sm" onclick="moveRule(${i},-1)"><i class="bi bi-arrow-up"></i></button>
       <button class="btn btn-outline-secondary btn-sm" onclick="moveRule(${i},1)"><i class="bi bi-arrow-down"></i></button>
-      <button class="btn btn-outline-danger btn-sm" onclick="delRule(${i})"><i class="bi bi-trash"></i> 删除</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="delRule(${i})"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
-  </tr>`).join('');
+  </tr>`;}).join('');
   applyPersonalFilter();
 }
 
@@ -858,7 +1689,7 @@ async function fetchSource(i, btn){
 }
 async function saveSources(){
   const r = await api('/api/sources', {sources: state.sources});
-  if(r && r.ok){ toast('机场列表已保存'); render(); } else toast(r?.error||'保存失败', true);
+  if(r && r.ok){ toast('订阅列表已保存'); render(); } else toast(r?.error||'保存失败', true);
 }
 async function saveRules(){
   const r = await api('/api/rules', {rules: state.rules});
@@ -867,8 +1698,8 @@ async function saveRules(){
 
 function srcFormHTML(s){
   s = s || {};
-  const eff = Array.isArray(s.pgroups) ? s.pgroups : BUILTIN_PGROUPS;
-  return `<div class="mb-3"><label class="form-label">机场名称</label><input type="text" class="form-control" id="m_s_name" value="${esc(s.name||'')}" placeholder="如: 新机场"></div>
+  const eff = Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
+  return `<div class="mb-3"><label class="form-label">订阅名称</label><input type="text" class="form-control" id="m_s_name" value="${esc(s.name||'')}" placeholder="如: 新订阅"></div>
   <div class="mb-3"><label class="form-label">订阅链接</label><input type="text" class="form-control" id="m_s_url" value="${esc(s.url||'')}" placeholder="https://..."></div>
   <div class="mb-3"><div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_enabled" ${s.enabled!==false?'checked':''}><label class="form-check-label" for="m_s_enabled">启用该订阅源</label></div>
   <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_ins" ${s.insecure?'checked':''}><label class="form-check-label" for="m_s_ins">跳过证书</label></div></div>
@@ -883,11 +1714,11 @@ function readSrcForm(){
 }
 function normSrcPgroups(rec, pg){
   // 恰为全部内置组时不写 pgroups（=缺省全部），与后端保存规则一致
-  if(pg.length === BUILTIN_PGROUPS.length && BUILTIN_PGROUPS.every(g=>pg.includes(g))) delete rec.pgroups;
+  if(pg.length === PUBLIC_PGROUPS.length && PUBLIC_PGROUPS.every(g=>pg.includes(g))) delete rec.pgroups;
   else rec.pgroups = pg;
 }
 function openAddSourceModal(){
-  openModal('添加机场订阅源', srcFormHTML(null), async ()=>{
+  openModal('添加订阅源', srcFormHTML(null), async ()=>{
     const f = readSrcForm();
     if(!f.name || !f.url){ toast('请填写名称和订阅地址', true); return false; }
     const rec = {id:'sub_'+Date.now(), name:f.name, url:f.url, ai:false, insecure:f.insecure, enabled:f.enabled};
@@ -897,7 +1728,7 @@ function openAddSourceModal(){
   }, '添加');
 }
 function openEditSrcModal(i){
-  openModal('编辑机场订阅源', srcFormHTML(state.sources[i]), async ()=>{
+  openModal('编辑订阅源', srcFormHTML(state.sources[i]), async ()=>{
     const f = readSrcForm();
     if(!f.name || !f.url){ toast('请填写名称和订阅地址', true); return false; }
     const rec = state.sources[i];
@@ -908,10 +1739,10 @@ function openEditSrcModal(i){
 }
 function toggleSrc(i){ state.sources[i].enabled = !state.sources[i].enabled; saveSources(); }
 function delSrc(i){
-  confirmModal('确定删除该机场订阅源？', async ()=>{ state.sources.splice(i,1); saveSources(); });
+  confirmModal('确定删除该订阅源？', async ()=>{ state.sources.splice(i,1); saveSources(); });
 }
 
-let groupState = {builtin: [], custom: [], counts: {}};
+let groupState = {groups: []};
 async function loadGroups(){
   const d = await api('/api/groups');
   if(!d) return;
@@ -919,68 +1750,163 @@ async function loadGroups(){
   renderGroups();
 }
 function srcEffPgroups(s){
-  return Array.isArray(s.pgroups) ? s.pgroups : BUILTIN_PGROUPS;
+  return Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
 }
 function renderGroups(){
-  const counts = groupState.counts || {};
+  const all = sortRows((groupState.groups || []).map((g,i)=>({...g, _i: i})), 'group', {
+    idx: g=>g._i, name: g=>COUNTRY_GROUPS.includes(g.name) ? '国家分组' : (g.name || ''),
+    type: g=>g.type || '', visibility: g=>g.visibility || '',
+  });
   const rows = [];
-  const mkRow = (name, type, isCustom)=>{
-    const srcCount = state.sources.filter(s=>srcEffPgroups(s).includes(name)).length;
-    return `<tr>
-      <td><strong>${esc(name)}</strong>${isCustom?' <span class="badge text-bg-success">自定义</span>':''}</td>
-      <td><code>${esc(type)}</code></td>
-      <td>${counts[name] ?? '—'}</td>
-      <td><button class="btn btn-outline-secondary btn-sm" onclick="openGroupSrcModal('${esc(name)}')"><i class="bi bi-collection"></i> 订阅源（${srcCount}/${state.sources.length}）</button></td>
-      <td>${isCustom?`<button class="btn btn-outline-danger btn-sm" onclick="delGroup('${esc(name)}')"><i class="bi bi-trash"></i> 删除</button>`:''}</td>
-    </tr>`;
-  };
-  (groupState.builtin||[]).forEach(n=>rows.push(mkRow(n, '内置', false)));
-  (groupState.custom||[]).forEach(g=>rows.push(mkRow(g.name, g.type, true)));
+  const countrySeen = new Set();
+  let seq = 0;
+  const visBadge = v => v === 'public'
+    ? '<span class="badge text-bg-primary">公共</span>'
+    : '<span class="badge text-bg-secondary">私有</span>';
+  all.forEach(g=>{
+    if(COUNTRY_GROUPS.includes(g.name)){
+      const key = g.owner || ME;
+      if(countrySeen.has(key)) return;
+      countrySeen.add(key);
+      seq++;
+      const cgs = all.filter(x=>COUNTRY_GROUPS.includes(x.name) && (x.owner || ME) === key);
+      const allPublic = cgs.every(x=>x.visibility === 'public');
+      const types = [...new Set(cgs.map(x=>x.type))];
+      const mine = isMine(g.owner);
+      const ops = mine
+        ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditCountryModal()"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delCountryGroups()"><i class="bi bi-trash"></i> 删除</button>`
+        : '';
+      rows.push(`<tr>
+        <td>${seq}</td>
+        <td><strong>国家分组</strong>${ownerBadge(g.owner)}</td>
+        <td><code>${esc(types.length === 1 ? types[0] : '多种')}</code></td>
+        <td>${visBadge(allPublic ? 'public' : 'private')}</td>
+        <td>${ops}</td>
+      </tr>`);
+      return;
+    }
+    seq++;
+    const mine = isMine(g.owner);
+    const ops = mine
+      ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditGroupModal('${esc(g.name)}')"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delGroup('${esc(g.name)}')"><i class="bi bi-trash"></i> 删除</button>`
+      : '';
+    rows.push(`<tr>
+      <td>${seq}</td>
+      <td><strong>${esc(g.name)}</strong>${ownerBadge(g.owner)}</td>
+      <td><code>${esc(g.type)}</code></td>
+      <td>${visBadge(g.visibility)}</td>
+      <td>${ops}</td>
+    </tr>`);
+  });
   document.getElementById('groupBody').innerHTML = rows.join('');
 }
-function openGroupSrcModal(name){
-  const checks = state.sources.map((s,i)=>{
-    const on = srcEffPgroups(s).includes(name);
-    return `<div class="form-check"><input class="form-check-input m-gsrc" type="checkbox" id="gsrc-${i}" data-si="${i}" ${on?'checked':''}><label class="form-check-label" for="gsrc-${i}">${esc(s.name)}</label></div>`;
-  }).join('');
-  openModal('订阅源归属 — ' + name,
-    `<div class="small text-secondary mb-2">勾选后该订阅源的节点默认加入「${esc(name)}」：</div><div class="d-flex flex-wrap gap-2">${checks}</div>`,
+function myCountryGroups(){
+  return (groupState.groups||[]).filter(g=>COUNTRY_GROUPS.includes(g.name) && isMine(g.owner));
+}
+function openEditCountryModal(){
+  const cgs = myCountryGroups();
+  if(!cgs.length){ toast('国家分组不存在', true); return; }
+  const g0 = cgs[0];
+  const visField = IS_ADMIN
+    ? `<div class="mb-3"><label class="form-label">属性</label><select class="form-select" id="m_c_vis">
+         <option value="private" ${g0.visibility !== 'public' ? 'selected' : ''}>私有（只有自己）</option>
+         <option value="public" ${g0.visibility === 'public' ? 'selected' : ''}>公共（新用户注册时自动获得）</option></select></div>`
+    : '';
+  openModal('编辑国家分组（共 ' + cgs.length + ' 个国家组，统一设置）',
+    `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_c_type">
+       <option value="select" ${g0.type === 'select' ? 'selected' : ''}>select（手动选）</option>
+       <option value="url-test" ${g0.type === 'url-test' ? 'selected' : ''}>url-test（自动测速）</option>
+       <option value="fallback" ${g0.type === 'fallback' ? 'selected' : ''}>fallback（故障转移）</option></select></div>
+     ${visField}
+     <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="text" class="form-control" id="m_c_interval" value="${g0.interval ? g0.interval : ''}" placeholder="默认 180 / 300"></div>
+     <div class="mb-3"><label class="form-label">容差（可选，url-test）</label><input type="text" class="form-control" id="m_c_tolerance" value="${g0.tolerance ? g0.tolerance : ''}" placeholder="默认 25"></div>
+     <div class="small text-secondary">每个国家组的地区过滤保持不变；这里只统一修改类型、测速参数${IS_ADMIN ? '与属性' : ''}。</div>`,
     async ()=>{
-      document.querySelectorAll('.m-gsrc').forEach(c=>{
-        const s = state.sources[Number(c.dataset.si)];
-        let eff = srcEffPgroups(s).slice();
-        if(c.checked && !eff.includes(name)) eff.push(name);
-        if(!c.checked) eff = eff.filter(g=>g!==name);
-        s.pgroups = eff;
-      });
-      saveSources();
-      renderGroups();
-    });
+      const type = document.getElementById('m_c_type').value;
+      const interval = document.getElementById('m_c_interval').value.trim();
+      const tolerance = document.getElementById('m_c_tolerance').value.trim();
+      const visEl = document.getElementById('m_c_vis');
+      for(const g of cgs){
+        const body = {old_name: g.name, name: g.name, type, region: g.region || '',
+          prefix: (g.prefix||[]).join(','), include_country: g.include_country || '',
+          suffix: (g.suffix||[]).join(','), wide: !!g.wide};
+        if(visEl) body.visibility = visEl.value;
+        else if(g.visibility) body.visibility = g.visibility;
+        if(interval) body.interval = interval;
+        if(tolerance) body.tolerance = tolerance;
+        const r = await api('/api/groups/update', body);
+        if(!r || !r.ok){ toast((r && r.error) || '保存失败', true); return false; }
+      }
+      toast('国家分组已保存'); load(); loadGroups();
+    }, '保存');
+}
+function delCountryGroups(){
+  const cgs = myCountryGroups();
+  confirmModal('确定删除全部 ' + cgs.length + ' 个国家分组？相关订阅源与单节点的国家组归属会一并清除。', async ()=>{
+    for(const g of cgs){
+      const r = await api('/api/groups/delete', {name: g.name});
+      if(!r || !r.ok){ toast((r && r.error) || '删除失败', true); return; }
+    }
+    toast('已删除'); load(); loadGroups();
+  });
+}
+function groupModalHtml(g){
+  const visField = IS_ADMIN
+    ? `<div class="mb-3"><label class="form-label">属性</label><select class="form-select" id="m_g_vis">
+         <option value="private" ${!g || g.visibility !== 'public' ? 'selected' : ''}>私有（只有自己）</option>
+         <option value="public" ${g && g.visibility === 'public' ? 'selected' : ''}>公共（新用户注册时自动获得）</option></select></div>`
+    : '';
+  return `<div class="mb-3"><label class="form-label">组名</label><input type="text" class="form-control" id="m_g_name" value="${g ? esc(g.name) : ''}" placeholder="如: 游戏加速"></div>
+     <div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_g_type">
+       <option value="select" ${!g || g.type === 'select' ? 'selected' : ''}>select（手动选）</option>
+       <option value="url-test" ${g && g.type === 'url-test' ? 'selected' : ''}>url-test（自动测速）</option>
+       <option value="fallback" ${g && g.type === 'fallback' ? 'selected' : ''}>fallback（故障转移）</option></select></div>
+     ${visField}
+     <div class="mb-3 form-check"><input type="checkbox" class="form-check-input" id="m_g_inc_country" ${!g || g.include_country !== 'none' ? 'checked' : ''}><label class="form-check-label" for="m_g_inc_country">包含国家分组（成员后引用全部国家分组）</label></div>
+     <div class="mb-3"><label class="form-label">前置引用（逗号分隔，可填组名/DIRECT/REJECT，如: 专线自动选择，故障转移）</label><input type="text" class="form-control" id="m_g_prefix" value="${g ? esc((g.prefix||[]).join(',')) : ''}"></div>
+     <div class="mb-3"><label class="form-label">后置引用（逗号分隔，如: DIRECT）</label><input type="text" class="form-control" id="m_g_suffix" value="${g ? esc((g.suffix||[]).join(',')) : ''}"></div>
+     <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="text" class="form-control" id="m_g_interval" value="${g && g.interval ? g.interval : ''}" placeholder="默认 180 / 300"></div>
+     <div class="mb-3"><label class="form-label">容差（可选，url-test）</label><input type="text" class="form-control" id="m_g_tolerance" value="${g && g.tolerance ? g.tolerance : ''}" placeholder="默认 25"></div>`;
+}
+function groupModalBody(g){
+  const body = {name: document.getElementById('m_g_name').value.trim(),
+    type: document.getElementById('m_g_type').value,
+    region: g ? (g.region || '') : '',
+    prefix: document.getElementById('m_g_prefix').value,
+    include_country: document.getElementById('m_g_inc_country').checked ? '' : 'none',
+    suffix: document.getElementById('m_g_suffix').value,
+    wide: false};
+  const vis = document.getElementById('m_g_vis');
+  if(vis) body.visibility = vis.value;
+  const interval = document.getElementById('m_g_interval').value.trim();
+  const tolerance = document.getElementById('m_g_tolerance').value.trim();
+  if(interval) body.interval = interval;
+  if(tolerance) body.tolerance = tolerance;
+  return body;
 }
 function openAddGroupModal(){
-  openModal('新建自定义组',
-    `<div class="mb-3"><label class="form-label">组名</label><input type="text" class="form-control" id="m_g_name" placeholder="如: 游戏加速"></div>
-     <div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_g_type">
-       <option value="select">select（手动选）</option>
-       <option value="url-test">url-test（自动测速）</option>
-       <option value="fallback">fallback（故障转移）</option></select></div>
-     <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="text" class="form-control" id="m_g_interval" placeholder="默认 180 / 300"></div>
-     <div class="mb-3"><label class="form-label">容差（可选，url-test）</label><input type="text" class="form-control" id="m_g_tolerance" placeholder="默认 25"></div>`,
-    async ()=>{
-      const name=document.getElementById('m_g_name').value.trim();
-      if(!name){ toast('请填写组名', true); return false; }
-      const body={name, type:document.getElementById('m_g_type').value};
-      const interval=document.getElementById('m_g_interval').value.trim();
-      const tolerance=document.getElementById('m_g_tolerance').value.trim();
-      if(interval) body.interval=interval;
-      if(tolerance) body.tolerance=tolerance;
-      const r = await api('/api/groups/add', body);
-      if(r && r.ok){ toast('自定义组已新建，刷新页面后可在各处勾选'); loadGroups(); }
-      else { toast(r?.error||'新建失败', true); return false; }
-    }, '新建');
+  openModal('新建分组', groupModalHtml(null), async ()=>{
+    const body = groupModalBody(null);
+    if(!body.name){ toast('请填写组名', true); return false; }
+    const r = await api('/api/groups/add', body);
+    if(r && r.ok){ toast('分组已新建，刷新页面后可在各处勾选'); loadGroups(); }
+    else { toast(r?.error||'新建失败', true); return false; }
+  }, '新建');
+}
+function openEditGroupModal(name){
+  const g = (groupState.groups||[]).find(x=>x.name === name && isMine(x.owner));
+  if(!g){ toast('分组不存在', true); return; }
+  openModal('编辑分组 — ' + name, groupModalHtml(g), async ()=>{
+    const body = groupModalBody(g);
+    if(!body.name){ toast('请填写组名', true); return false; }
+    body.old_name = name;
+    const r = await api('/api/groups/update', body);
+    if(r && r.ok){ toast('分组已保存'); load(); loadGroups(); }
+    else { toast(r?.error||'保存失败', true); return false; }
+  }, '保存');
 }
 function delGroup(name){
-  confirmModal('确定删除自定义组「'+name+'」？相关订阅源与单节点的该组归属会一并清除。', async ()=>{
+  confirmModal('确定删除分组「'+name+'」？相关订阅源与单节点的该组归属会一并清除，指向它的规则构建时会自动改走漏网之鱼。', async ()=>{
     const r = await api('/api/groups/delete', {name});
     if(r && r.ok){ toast('已删除'); load(); loadGroups(); } else toast(r?.error||'删除失败', true);
   });
@@ -990,7 +1916,7 @@ function openAddNodeModal(){
   openModal('添加单节点',
     `<div class="mb-3"><label class="form-label">节点链接</label><input type="text" class="form-control font-monospace" id="m_n_link" placeholder="粘贴 vless:// / vmess:// / trojan:// / ss:// / hysteria2:// 链接"></div>
      <div class="mb-3"><label class="form-label">名称（留空用链接里的名字）</label><input type="text" class="form-control" id="m_n_name"></div>
-     <div class="mb-3"><label class="form-label">加入的策略组</label>${pgCheckboxes('m-n-pg', BUILTIN_PGROUPS)}</div>`,
+     <div class="mb-3"><label class="form-label">加入的策略组</label>${pgCheckboxes('m-n-pg', PUBLIC_PGROUPS)}</div>`,
     async ()=>{
       const link=document.getElementById('m_n_link').value.trim();
       const name=document.getElementById('m_n_name').value.trim();
@@ -1022,13 +1948,30 @@ function openEditNodeModal(id){
       if(r && r.ok){ toast('已更新'); load(); } else { toast(r?.error||'更新失败', true); return false; }
     });
 }
-async function setOverride(key, target){
-  const r = await api('/api/overrides/set', {key, target});
-  if(r && r.ok){ toast('已更新，构建后生效'); load(); } else { toast(r?.error||'更新失败', true); load(); }
-}
-async function resetOverride(key){
-  const r = await api('/api/overrides/reset', {key});
-  if(r && r.ok){ toast('已恢复默认'); load(); } else { toast(r?.error||'操作失败', true); load(); }
+function openBuiltinModal(key){
+  const b = (state.builtin||[]).find(x=>x.key===key);
+  if(!b){ toast('规则不存在', true); return; }
+  const opts = sel => TARGETS.map(t=>`<option value="${t}" ${t===sel?'selected':''}>${t}</option>`).join('');
+  const defField = IS_ADMIN
+    ? `<div class="mb-3"><label class="form-label">默认分组（管理员）</label><select class="form-select" id="m_b_default">${opts(b.default)}</select><div class="form-text">改默认分组对全部用户生效。</div></div>`
+    : '';
+  openModal('修改内置规则 — ' + b.label,
+    `<div class="mb-3"><label class="form-label">规则</label><div><strong>${esc(b.label)}</strong> <code>${esc(b.match)}</code></div></div>
+     <div class="mb-3"><label class="form-label">当前分组</label><select class="form-select" id="m_b_target">${opts(b.effective)}</select></div>
+     ${defField}`,
+    async ()=>{
+      const target = document.getElementById('m_b_target').value;
+      if(target !== b.effective){
+        const r = await api('/api/overrides/set', {key, target});
+        if(!r || !r.ok){ toast((r && r.error) || '保存失败', true); return false; }
+      }
+      const defEl = document.getElementById('m_b_default');
+      if(defEl && defEl.value !== b.default){
+        const r2 = await api('/api/overrides/default', {key, target: defEl.value});
+        if(!r2 || !r2.ok){ toast((r2 && r2.error) || '保存默认分组失败', true); return false; }
+      }
+      toast('已保存，构建后生效'); load();
+    }, '保存');
 }
 function resetAllOverrides(){
   confirmModal('确定把全部内置规则恢复默认吗？', async ()=>{
@@ -1077,17 +2020,23 @@ function upDisplayRegion(n){
   return n.region || '全量';
 }
 function renderUpnodes(){
+  upnodes = sortRows(upnodes, 'up', {
+    enabled: n=>n.enabled ? 1 : 0, name: n=>n.name || '', type: n=>n.type || '',
+    server: n=>n.server || '', port: n=>Number(n.port) || 0,
+    region: n=>upDisplayRegion(n), groups: n=>(n.pgroups||[]).join(','),
+  });
   document.getElementById('upBody').innerHTML = upnodes.map((n)=>{
-    const pgBadges = n.pgroups.length ? n.pgroups.map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const pgBadges = n.pgroups.length ? collapseCountry(n.pgroups).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const mine = isMine(n.owner);
     return `<tr class="up-row">
-    <td><span class="badge badge-toggle ${n.enabled?'text-bg-success':'text-bg-secondary'}" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'启用':'停用'}</span></td>
-    <td><strong>${esc(n.name)}</strong>${n.overridden?' <span class="badge text-bg-success">已改</span>':''}</td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleUpnode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
+    <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}${n.overridden?' <span class="badge text-bg-success">已改</span>':''}</td>
     <td><code>${esc(n.type)}</code></td>
     <td class="url-cell" title="${esc(n.server)}">${esc(n.server)}</td>
     <td>${esc(n.port)}</td>
     <td>${esc(upDisplayRegion(n))}${n.overridden && n.auto_region ? ` <span class="text-secondary small">(自动:${esc(n.auto_region)})</span>` : ''}</td>
     <td>${pgBadges}</td>
-    <td style="white-space:nowrap"><button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button> ${n.overridden?`<button class="btn btn-outline-secondary btn-sm" onclick="resetUpnode('${n.id}')"><i class="bi bi-arrow-counterclockwise"></i> 重置</button>`:''}</td>
+    <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button> ${n.overridden?`<button class="btn btn-outline-secondary btn-sm" onclick="resetUpnode('${n.id}')"><i class="bi bi-arrow-counterclockwise"></i> 重置</button>`:''}`:''}</td>
   </tr>`;
   }).join('');
   applyUpFilter();
@@ -1155,19 +2104,63 @@ function moveRule(i, d){
 }
 function delRule(i){ state.rules.splice(i,1); saveRules(); }
 
+let buildRecords = [];
+async function loadBuildLog(){
+  const r = await api('/api/build_log');
+  buildRecords = (r && r.records) || [];
+  const tb = document.getElementById('buildRecordsBody');
+  const empty = document.getElementById('buildRecordsEmpty');
+  if(!tb) return;
+  const today = new Date(); const pad = n=>String(n).padStart(2,'0');
+  const dayStr = d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const todayS = dayStr(today), yestS = dayStr(new Date(today - 86400000));
+  const counts = {};
+  buildRecords.forEach(rec=>{ const d = rec.time.slice(0,10); counts[d] = (counts[d]||0) + 1; });
+  let lastDay = '';
+  tb.innerHTML = buildRecords.map((rec, i)=>{
+    const day = rec.time.slice(0,10);
+    let head = '';
+    if(day !== lastDay){
+      lastDay = day;
+      const label = day === todayS ? '今天' : day === yestS ? '昨天' : day;
+      head = `<tr class="table-secondary"><td colspan="3"><strong>${label}</strong> <span class="text-secondary">（${counts[day]} 次构建）</span></td></tr>`;
+    }
+    const badge = rec.trigger === 'manual' ? '<span class="badge text-bg-primary">手动构建</span>'
+      : rec.trigger === 'auto' ? '<span class="badge text-bg-secondary">自动构建</span>'
+      : '<span class="badge text-bg-light text-secondary">—</span>';
+    return head + `<tr data-i="${i}" onclick="selectBuildRecord(${i})" style="cursor:pointer"><td>${esc(rec.time.slice(11))}</td><td>${badge}</td><td>${esc(rec.summary||'')}</td></tr>`;
+  }).join('');
+  if(empty) empty.style.display = buildRecords.length ? 'none' : '';
+  selectBuildRecord(0);
+}
+function selectBuildRecord(i){
+  const el = document.getElementById('buildLog');
+  if(!el) return;
+  document.querySelectorAll('#buildRecordsBody tr').forEach(tr=>tr.classList.toggle('table-active', +tr.dataset.i === i));
+  const rec = buildRecords[i];
+  el.textContent = rec ? rec.text : '（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）';
+  el.scrollTop = 0;
+}
 async function rebuild(){
+  if(ACTIVE_TAB !== 'log'){ location.href = P + '/log?rebuild=1'; return; }
   toast('正在拉取并构建订阅，请稍候...');
-  showTab('log');
   document.getElementById('buildLog').textContent='正在执行 publish.py --force ...';
   const r = await api('/api/rebuild', {});
   if(r){
-    document.getElementById('buildLog').textContent = (r.output||'') + (r.ok ? '\n[完成] 订阅已更新！' : '\n[失败] 退出码: '+r.code);
     toast(r.ok ? '构建发布成功' : '构建出错', !r.ok);
+    if(r.ok){ await loadBuildLog(); }
+    else { document.getElementById('buildLog').textContent = (r.output||'') + '\n[失败] 退出码: '+r.code; }
   }
 }
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
-initSelects(); showTab(localStorage.getItem('panel-tab') || 'sources'); showSubTab(localStorage.getItem('panel-rule-sub') || 'builtin'); load();
+{ const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+initSelects(); showTab(ACTIVE_TAB); load();
+if(ACTIVE_TAB === 'log') loadBuildLog();
+if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
+  history.replaceState(null, '', P + '/log'); rebuild();
+}
 </script></body></html>"""
 
 
@@ -1175,9 +2168,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def client_ip(self):
         return self.headers.get('X-Real-IP') or self.client_address[0]
 
-    def is_authed(self):
+    def current_user(self):
         c = http.cookies.SimpleCookie(self.headers.get('Cookie'))
-        return 'adm_sess' in c and verify_session(c['adm_sess'].value)
+        if 'adm_sess' not in c:
+            return None
+        return session_user(c['adm_sess'].value)
+
+    def is_authed(self):
+        return self.current_user() is not None
 
     def send_html(self, code, html, cookies=None):
         data = html.encode('utf-8')
@@ -1198,28 +2196,111 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_app(self, tab):
+        me = self.current_user() or admin_username()
+        is_admin = is_admin_user(me)
+        domain = CFG.get('domain', 'example.com')
+        subs = []
+        token = panel_db.get_user_token(BASE, me)
+        if token:
+            subs += [
+                ("我的 Clash 订阅", f"https://{domain}/sub/{token}/clash"),
+                ("我的 V2Ray/Shadowrocket 订阅", f"https://{domain}/sub/{token}/v2ray"),
+                ("我的 Shadowrocket 原生规则 (.conf)", f"https://{domain}/sub/{token}/sr/rules"),
+            ]
+        # 只展示按用户生成的订阅链接；旧链接/自建链接不再展示（服务端仍可用，避免现有客户端断订）
+        html = (APP_HTML.replace('__PREFIX__', PREFIX)
+                .replace('__ACTIVE_TAB__', tab)
+                .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '订阅管理'))
+                .replace('__ME__', json.dumps(me, ensure_ascii=False))
+                .replace('__IS_ADMIN__', 'true' if is_admin else 'false')
+                .replace('__RULE_TYPES__', json.dumps(VALID_RULE_TYPES))
+                .replace('__TARGETS__', json.dumps(valid_targets_list(me), ensure_ascii=False))
+                .replace('__SUBS__', json.dumps(subs, ensure_ascii=False))
+                .replace('__PGROUPS__', json.dumps(valid_pgroups_list(me), ensure_ascii=False))
+                .replace('__PUBLIC_PGROUPS__', json.dumps(public_pgroups_list(me), ensure_ascii=False))
+                .replace('__COUNTRY_GROUPS__', json.dumps([g['name'] for g in load_custom_groups(BASE, me) if (g.get('region') or '') in COUNTRY_GROUP_CODES or g.get('region') == 'OTHER'], ensure_ascii=False)))
+        return self.send_html(200, html)
+
+    def send_user_sub(self, token, kind):
+        """按用户 token 提供订阅文件（公开，无需登录；token 即凭证）。"""
+        user = panel_db.get_user_by_token(BASE, token)
+        files = {'clash': ('merged.yaml', 'text/yaml; charset=utf-8'),
+                 'v2ray': ('v2ray.txt', 'text/plain; charset=utf-8'),
+                 'sr/rules': ('shadowrocket_rules.conf', 'text/plain; charset=utf-8')}
+        if not user or kind not in files:
+            return self.send_error(404)
+        fname, ctype = files[kind]
+        ext = {'clash': 'yaml', 'v2ray': 'txt', 'sr/rules': 'conf'}[kind]
+        for cand in (USERS_PUB / user / fname,
+                     BASE / 'users_out' / user / fname):
+            if cand.exists():
+                data = cand.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Disposition', f'attachment; filename="{user}.{ext}"')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+        return self.send_error(404)
+
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        sub_path = path[len(PREFIX):] if PREFIX and path.startswith(PREFIX + '/') else path
+        if sub_path.startswith('/sub/'):
+            parts = sub_path.split('/')
+            if len(parts) >= 4:
+                return self.send_user_sub(parts[2], '/'.join(parts[3:]))
+            return self.send_error(404)
+        if sub_path.startswith('/static/'):
+            name = sub_path[len('/static/'):]
+            if not name or '/' in name or '\\' in name or name.startswith('.'):
+                return self.send_error(404)
+            f = BASE / 'static' / name
+            if not f.is_file():
+                return self.send_error(404)
+            ctype = {'.mp4': 'video/mp4', '.webp': 'image/webp', '.png': 'image/png',
+                     '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.css': 'text/css',
+                     '.js': 'text/javascript'}.get(f.suffix.lower(), 'application/octet-stream')
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ('', '/'):
             if not self.is_authed():
                 return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
-            subs = [
-                ("Clash 融合全量", f"https://{CFG.get('domain', 'example.com')}/sub/{CFG['airport_token']}/clash"),
-                ("V2Ray/Shadowrocket 全量", f"https://{CFG.get('domain', 'example.com')}/sub/{CFG['airport_token']}/v2ray"),
-                ("Shadowrocket 原生规则 (.conf)", f"https://{CFG.get('domain', 'example.com')}/sub/{CFG['airport_token']}/sr/rules"),
-                ("仅自建 VPS Clash", f"https://{CFG.get('domain', 'example.com')}/sub/{CFG['self_token']}"),
-                ("仅自建 VPS V2Ray/Shadowrocket", f"https://{CFG.get('domain', 'example.com')}/sub/{CFG['self_token']}/v2ray"),
-            ]
-            html = (APP_HTML.replace('__PREFIX__', PREFIX)
-                    .replace('__RULE_TYPES__', json.dumps(VALID_RULE_TYPES))
-                    .replace('__TARGETS__', json.dumps(valid_targets_list(), ensure_ascii=False))
-                    .replace('__SUBS__', json.dumps(subs, ensure_ascii=False))
-                    .replace('__PGROUPS__', json.dumps(valid_pgroups_list(), ensure_ascii=False))
-                    .replace('__BUILTIN_PGROUPS__', json.dumps(VALID_PGROUPS, ensure_ascii=False)))
-            return self.send_html(200, html)
+            return self.send_app('subs')
+        tab = path.lstrip('/')
+        if tab == 'rules':
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dest = '/rules-personal' if (qs.get('sub') or [''])[0] == 'personal' else '/rules-builtin'
+            self.send_response(302)
+            self.send_header('Location', PREFIX + dest)
+            self.end_headers()
+            return
+        if tab in TAB_TITLES:
+            if not self.is_authed():
+                self.send_response(302)
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            return self.send_app(tab)
+        if path == '/register':
+            if self.is_authed():
+                self.send_response(302)
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            form = REGISTER_FORM if reg_open() else '<div class="alert alert-secondary py-2">注册未开放，请联系管理员</div>'
+            return self.send_html(200, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '').replace('__FORM__', form))
         if path == '/logout':
             self.send_response(302)
-            self.send_header('Set-Cookie', f'adm_sess=; Path={PREFIX}; HttpOnly; Secure; SameSite=Strict; Max-Age=0')
+            self.send_header('Set-Cookie', f'adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0')
             self.send_header('Location', PREFIX + '/')
             self.end_headers()
             return
@@ -1230,26 +2311,78 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            return self.send_html(200, airport_page_html((qs.get('id') or [''])[0]))
+            me = self.current_user()
+            return self.send_html(200, airport_page_html((qs.get('id') or [''])[0],
+                                                         None if is_admin_user(me) else me))
+        if path == '/api/build_log':
+            me = self.current_user()
+            if not me:
+                return self.send_json(401, {'error': 'unauthorized'})
+            logf = BASE / 'users_out' / me / 'build.log'
+            text = ''
+            records = []
+            if logf.is_file():
+                text = logf.read_text(encoding='utf-8', errors='replace')
+                pat = re.compile(r'^===== (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) 构建（用户 (.+?)）=====$', re.M)
+                parts = pat.split(text)
+                for i in range(1, len(parts) - 2, 3):
+                    t, who, body = parts[i], parts[i + 1], parts[i + 2]
+                    trigger = ''
+                    if who.endswith(' · 手动'):
+                        trigger = 'manual'
+                    elif who.endswith(' · 自动'):
+                        trigger = 'auto'
+                    summary = ''
+                    m = re.search(r'merged\.yaml: 节点 (\d+)', body)
+                    if m:
+                        summary = f"节点 {m.group(1)}"
+                    if '[无变化]' in body:
+                        summary = '无变化'
+                    fails = body.count('[拉取失败]')
+                    if fails:
+                        summary = (summary + ' · ' if summary else '') + f"{fails} 个源拉取失败"
+                    records.append({'time': t, 'trigger': trigger, 'summary': summary,
+                                    'text': body.strip('\n')})
+                records.reverse()
+                cutoff = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
+                records = [r for r in records if r['time'] >= cutoff][:300]
+            return self.send_json(200, {'ok': True, 'log': text[-65536:], 'records': records})
         if path == '/api/state':
-            if not self.is_authed():
+            me = self.current_user()
+            if not me:
                 return self.send_json(401, {'error': 'unauthorized'})
-            sources = panel_db.load_sources_list(BASE)
-            rules = panel_db.load_custom_rules_list(BASE)
-            nodes = [public_node(it) for it in load_nodes()]
+            is_admin = is_admin_user(me)
+            scope = None if is_admin else me  # 管理员查看全部（只读），普通用户只看自己
+            sources = panel_db.load_sources_list(BASE, scope)
+            rules = panel_db.load_custom_rules_list(BASE, scope)
+            nodes = [public_node(it) for it in load_nodes(scope)]
             return self.send_json(200, {'sources': sources, 'rules': rules, 'nodes': nodes,
-                                        'overrides': load_overrides(), 'builtin': builtin_rules(),
-                                        'fetch_meta': fetch_meta_all(sources)})
+                                        'overrides': load_overrides(scope), 'builtin': builtin_rules(me),
+                                        'fetch_meta': fetch_meta_all(sources),
+                                        'users': panel_db.load_users_list(BASE) if is_admin else [],
+                                        'reg_codes': panel_db.load_reg_codes_list(BASE) if is_admin else [],
+                                        'me': me, 'is_admin': is_admin})
         if path == '/api/upstream_nodes':
-            if not self.is_authed():
+            me = self.current_user()
+            if not me:
                 return self.send_json(401, {'error': 'unauthorized'})
-            nodes, stats = load_upstream_nodes(BASE)
+            if is_admin_user(me):
+                all_nodes, stats = [], {'snapshots': 0, 'raw': 0, 'badword': 0, 'hk': 0, 'dup': 0, 'shown': 0}
+                _adm = admin_username()
+                for owner in [_adm] + [u for u in panel_db.list_usernames(BASE) if u != _adm]:
+                    ns, st = load_upstream_nodes(BASE, owner)
+                    all_nodes += ns
+                    for k in stats:
+                        stats[k] += st.get(k, 0)
+                return self.send_json(200, {'nodes': [public_upstream(n) for n in all_nodes], 'stats': stats})
+            nodes, stats = load_upstream_nodes(BASE, me)
             return self.send_json(200, {'nodes': [public_upstream(n) for n in nodes], 'stats': stats})
         if path == '/api/groups':
-            if not self.is_authed():
+            me = self.current_user()
+            if not me:
                 return self.send_json(401, {'error': 'unauthorized'})
-            return self.send_json(200, {'builtin': list(VALID_PGROUPS), 'custom': load_groups(),
-                                        'counts': group_member_counts()})
+            scope = None if is_admin_user(me) else me
+            return self.send_json(200, {'groups': load_groups(scope)})
         self.send_error(404)
 
     def do_POST(self):
@@ -1266,9 +2399,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_html(429, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
             form = urllib.parse.parse_qs(raw)
             pw = (form.get('password') or [''])[0]
-            if verify_password(pw):
+            username = (form.get('username') or [''])[0].strip()
+            ok = verify_user_password(username, pw) if username else verify_password(pw)
+            if ok:
                 FAILED_LOGINS.pop(ip, None)
-                ck = f"adm_sess={make_session()}; Path={PREFIX}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
+                sess_user = canonical_username(username) if username else admin_username()
+                ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
                 self.send_response(302)
                 self.send_header('Set-Cookie', ck)
                 self.send_header('Location', PREFIX + '/')
@@ -1279,9 +2415,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rec[1] = time.time() + 900
                 rec[0] = 0
             FAILED_LOGINS[ip] = rec
-            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">密码错误</div>'))
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
 
-        if not self.is_authed():
+        if path == '/register':
+            ip = self.client_ip()
+            rec = FAILED_REGS.get(ip, [0, 0])
+            def reg_page(err, code=200):
+                form = REGISTER_FORM if reg_open() else '<div class="alert alert-secondary py-2">注册未开放，请联系管理员</div>'
+                return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', form))
+            if rec[1] > time.time():
+                return reg_page('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>', 429)
+            def reg_fail(msg):
+                rec[0] += 1
+                if rec[0] >= 5:
+                    rec[1] = time.time() + 900
+                    rec[0] = 0
+                FAILED_REGS[ip] = rec
+                return reg_page(f'<div class="alert alert-danger py-2">{msg}</div>')
+            form = urllib.parse.parse_qs(raw)
+            username = (form.get('username') or [''])[0].strip()
+            pw = (form.get('password') or [''])[0]
+            pw2 = (form.get('password2') or [''])[0]
+            code = (form.get('reg_code') or [''])[0]
+            if not reg_open():
+                return reg_fail('注册未开放')
+            if not verify_reg_code(code):
+                return reg_fail('注册码不正确')
+            if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username) or username.lower() == 'admin':
+                return reg_fail('用户名需为 3-32 位字母、数字或 ._-，且不能为 admin')
+            if len(pw) < 6:
+                return reg_fail('密码至少 6 位')
+            if pw != pw2:
+                return reg_fail('两次输入的密码不一致')
+            from datetime import datetime, timezone
+            created = datetime.now(timezone.utc).isoformat()
+            if not panel_db.create_user(BASE, username, hash_password(pw), created):
+                return reg_fail('用户名已存在')
+            panel_db.use_reg_code(BASE, code)
+            panel_db.copy_public_groups(BASE, username)
+            FAILED_REGS.pop(ip, None)
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">注册成功，请登录</div>'))
+
+        me = self.current_user()
+        if not me:
             return self.send_json(401, {'error': 'unauthorized'})
 
         try:
@@ -1289,8 +2465,104 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             return self.send_json(400, {'error': 'invalid json'})
 
+        if path == '/api/change_password':
+            old_pw = str(data.get('old_password') or '')
+            new_pw = str(data.get('new_password') or '')
+            new_pw2 = str(data.get('new_password2') or '')
+            if len(new_pw) < 6:
+                return self.send_json(400, {'error': '新密码至少 6 位'})
+            if new_pw != new_pw2:
+                return self.send_json(400, {'error': '两次输入的新密码不一致'})
+            ok = verify_user_password(me, old_pw)
+            if not ok and is_admin_user(me):
+                ok = verify_password(old_pw)
+            if not ok:
+                return self.send_json(400, {'error': '原密码不正确'})
+            new_hash = hash_password(new_pw)
+            if panel_db.get_user_hash(BASE, me):
+                panel_db.set_user_hash(BASE, me, new_hash)
+            else:
+                panel_db.create_user(BASE, me, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'))
+            if is_admin_user(me):
+                CFG['pass_hash'] = new_hash
+                panel_db.save_config(BASE, CFG)
+            return self.send_json(200, {'ok': True})
+        if path == '/api/regcodes/add':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            code = str(data.get('code') or '').strip()
+            if code and not re.fullmatch(r'[A-Za-z0-9_-]{4,64}', code):
+                return self.send_json(400, {'error': '注册码需为 4-64 位字母、数字或 -_'})
+            if not code:
+                code = gen_reg_code()
+            try:
+                max_uses = int(data.get('max_uses') or 0)
+            except (TypeError, ValueError):
+                return self.send_json(400, {'error': '允许数量必须是数字'})
+            if max_uses < 0:
+                return self.send_json(400, {'error': '允许数量不能为负数'})
+            note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
+            from datetime import datetime, timezone
+            created = datetime.now(timezone.utc).isoformat()
+            if not panel_db.add_reg_code(BASE, code, max_uses, note, created):
+                return self.send_json(200, {'ok': False, 'error': '注册码已存在'})
+            return self.send_json(200, {'ok': True, 'code': code})
+
+        if path == '/api/regcodes/update':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            code = str(data.get('code') or '').strip()
+            try:
+                max_uses = int(data.get('max_uses') or 0)
+            except (TypeError, ValueError):
+                return self.send_json(400, {'error': '允许数量必须是数字'})
+            if max_uses < 0:
+                return self.send_json(400, {'error': '允许数量不能为负数'})
+            note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
+            if not panel_db.update_reg_code(BASE, code, max_uses, note):
+                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
+            return self.send_json(200, {'ok': True})
+
+        if path == '/api/regcodes/toggle':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            code = str(data.get('code') or '').strip()
+            if not panel_db.set_reg_code_enabled(BASE, code, bool(data.get('enabled'))):
+                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
+            return self.send_json(200, {'ok': True})
+
+        if path == '/api/regcodes/delete':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            code = str(data.get('code') or '').strip()
+            if not panel_db.delete_reg_code(BASE, code):
+                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
+            return self.send_json(200, {'ok': True})
+
+        if path == '/api/users/delete':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以删除账号'})
+            name = str(data.get('username') or '').strip()
+            if panel_db.is_admin(BASE, name):
+                return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
+            if not name or not panel_db.delete_user(BASE, name):
+                return self.send_json(200, {'ok': False, 'error': '账号不存在'})
+            panel_db.delete_user_data(BASE, name)
+            for f in (BASE / '_subs').glob(f'{name}__*.yaml'):
+                try:
+                    f.unlink()
+                except Exception:
+                    pass
+            for d in (BASE / 'users_out' / name, USERS_PUB / name):
+                try:
+                    import shutil as _shutil
+                    _shutil.rmtree(d, ignore_errors=True)
+                except Exception:
+                    pass
+            return self.send_json(200, {'ok': True})
+
         if path == '/api/sources/fetch':
-            ok, res = fetch_one_source(data.get('id', ''))
+            ok, res = fetch_one_source(data.get('id', ''), me)
             if ok:
                 return self.send_json(200, {'ok': True, 'count': res})
             return self.send_json(200, {'ok': False, 'error': res})
@@ -1298,6 +2570,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/sources':
             cleaned = []
             for s in data.get('sources', []):
+                if s.get('owner') not in (None, me):
+                    continue  # 管理员视图里别人的源只读，不写入
+
                 name = re.sub(r'[\r\n]', '', str(s.get('name', ''))).strip()
                 sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', ''))) or f"sub_{len(cleaned)+1}"
                 url = re.sub(r'[\r\n\s]', '', str(s.get('url', ''))).strip()
@@ -1308,25 +2583,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # 其余（含空列表=不加入任何组、含自定义组）原样保存。
                 pg = s.get('pgroups')
                 if isinstance(pg, list):
-                    valid = set(valid_pgroups_list())
+                    valid = set(valid_pgroups_list(me))
                     pg = [g for g in pg if g in valid]
-                    if set(pg) != set(VALID_PGROUPS):
+                    if set(pg) != set(public_pgroups_list(me)):
                         rec['pgroups'] = pg
                 cleaned.append(rec)
-            panel_db.save_sources_list(BASE, cleaned)
+            panel_db.save_sources_list(BASE, cleaned, me)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/rules':
             cleaned = []
             for r in data.get('rules', []):
+                if r.get('owner') not in (None, me):
+                    continue  # 管理员视图里别人的规则只读，不写入
                 rt = str(r.get('type', '')).strip()
                 val = re.sub(r'[\r\n,\s]', '', str(r.get('value', ''))).strip()
                 tgt = str(r.get('target', '')).strip()
                 cmt = re.sub(r'[\r\n]', '', str(r.get('comment', ''))).strip()
-                if rt not in VALID_RULE_TYPES or tgt not in valid_targets_list() or not val:
+                if rt not in VALID_RULE_TYPES or tgt not in valid_targets_list(me) or not val:
                     return self.send_json(400, {'error': f'无效的规则: {rt},{val},{tgt}'})
                 cleaned.append({'type': rt, 'value': val, 'target': tgt, 'comment': cmt, 'enabled': bool(r.get('enabled', True))})
-            panel_db.save_custom_rules_list(BASE, cleaned)
+            panel_db.save_custom_rules_list(BASE, cleaned, me)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/nodes/add':
@@ -1340,17 +2617,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(400, {'error': f'链接解析失败: {e}'})
             name = re.sub(r'[\r\n]', '', str(data.get('name', '') or pname)).strip()[:100] or pname
             clash['name'] = name
-            items = load_nodes()
+            items = load_nodes(me)
             sig = node_signature(clash)
             for it in items:
                 if node_signature(it.get('clash') or {}) == sig:
                     return self.send_json(400, {'error': f'该节点已存在: {it.get("name")}'})
             rec = {'id': f"node_{int(time.time() * 1000)}", 'name': name, 'link': link,
                    'clash': clash, 'groups': groups, 'region': region_for_groups(groups),
-                   'pgroups': clean_pgroups(data.get('pgroups')), 'enabled': True,
+                   'pgroups': clean_pgroups(data.get('pgroups'), me), 'enabled': True,
                    'created': time.strftime('%Y-%m-%d %H:%M:%S')}
             items.append(rec)
-            save_nodes(items)
+            save_nodes(items, me)
             preview = yaml.safe_dump([clash], allow_unicode=True, sort_keys=False)
             return self.send_json(200, {'ok': True, 'node': public_node(rec), 'yaml': preview})
 
@@ -1359,72 +2636,84 @@ class Handler(http.server.BaseHTTPRequestHandler):
             groups = [g for g in (data.get('groups') or []) if g in VALID_NODE_GROUPS]
             if not groups:
                 return self.send_json(400, {'error': '至少要加入一个分组'})
-            items = load_nodes()
+            items = load_nodes(me)
             for it in items:
                 if it.get('id') == nid:
                     it['groups'] = groups
                     it['region'] = region_for_groups(groups)
-                    save_nodes(items)
+                    save_nodes(items, me)
                     return self.send_json(200, {'ok': True, 'node': public_node(it)})
             return self.send_json(404, {'error': '节点不存在'})
 
         if path == '/api/nodes/pgroups':
             nid = str(data.get('id', ''))
-            valid = set(valid_pgroups_list())
+            valid = set(valid_pgroups_list(me))
             pgroups = [g for g in (data.get('pgroups') or []) if g in valid]
             if not pgroups:
                 return self.send_json(400, {'error': '至少要加入一个策略组'})
-            items = load_nodes()
+            items = load_nodes(me)
             for it in items:
                 if it.get('id') == nid:
                     it['pgroups'] = pgroups
-                    save_nodes(items)
+                    save_nodes(items, me)
                     return self.send_json(200, {'ok': True, 'node': public_node(it)})
             return self.send_json(404, {'error': '节点不存在'})
 
         if path == '/api/overrides/set':
             key = str(data.get('key', ''))
             target = str(data.get('target', '')).strip()
-            if key not in OVERRIDABLE_KEYS or target not in valid_targets_list():
+            if key not in OVERRIDABLE_KEYS or target not in valid_targets_list(me):
                 return self.send_json(400, {'error': '规则或目标无效'})
-            default = next(e['default'] for e in OVERRIDABLE_RULES if e['key'] == key)
-            items = [o for o in load_overrides() if o.get('key') != key]
+            _raw = panel_db.load_builtin_defaults(BASE).get(
+                key, next((e['default'] for e in panel_db.load_builtin_rules(BASE) if e['key'] == key), ''))
+            default = resolve_target_name(set(valid_targets_list(me)), _raw)
+            items = [o for o in load_overrides(me) if o.get('key') != key]
             if target != default:
                 items.append({'key': key, 'target': target, 'enabled': True})
-            save_overrides(items)
+            save_overrides(items, me)
+            return self.send_json(200, {'ok': True})
+
+        if path == '/api/overrides/default':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '仅管理员可改默认分组'})
+            key = str(data.get('key', ''))
+            target = str(data.get('target', '')).strip()
+            if key not in OVERRIDABLE_KEYS or (target and target not in valid_targets_list(me)):
+                return self.send_json(400, {'error': '规则或目标无效'})
+            panel_db.save_builtin_default(BASE, key, target)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/overrides/reset':
             if data.get('all'):
-                save_overrides([])
+                save_overrides([], me)
                 return self.send_json(200, {'ok': True})
             key = str(data.get('key', ''))
-            save_overrides([o for o in load_overrides() if o.get('key') != key])
+            save_overrides([o for o in load_overrides(me) if o.get('key') != key], me)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/nodes/toggle':
             nid = str(data.get('id', ''))
-            items = load_nodes()
+            items = load_nodes(me)
             for it in items:
                 if it.get('id') == nid:
                     it['enabled'] = bool(data.get('enabled', True))
-                    save_nodes(items)
+                    save_nodes(items, me)
                     return self.send_json(200, {'ok': True})
             return self.send_json(404, {'error': '节点不存在'})
 
         if path == '/api/nodes/delete':
             nid = str(data.get('id', ''))
-            items = [it for it in load_nodes() if it.get('id') != nid]
-            save_nodes(items)
+            items = [it for it in load_nodes(me) if it.get('id') != nid]
+            save_nodes(items, me)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/upstream_nodes/set':
             nid = str(data.get('id', ''))
-            nodes, _stats = load_upstream_nodes(BASE)
+            nodes, _stats = load_upstream_nodes(BASE, me)
             target = next((n for n in nodes if n.get('id') == nid), None)
             if target is None:
                 return self.send_json(404, {'error': '节点不存在'})
-            ov = dict(load_node_overrides(BASE).get(nid) or {})
+            ov = dict(load_node_overrides(BASE, me).get(nid) or {})
             changed = False
             if 'enabled' in data:
                 ov['enabled'] = bool(data.get('enabled', True))
@@ -1438,9 +2727,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     ov['groups'] = groups
                 changed = True
             if 'pgroups' in data:
-                valid = set(valid_pgroups_list())
+                valid = set(valid_pgroups_list(me))
                 pgs = [g for g in (data.get('pgroups') or []) if g in valid]
-                if set(pgs) == set(VALID_PGROUPS):
+                if set(pgs) == set(public_pgroups_list(me)):
                     ov.pop('pgroups', None)
                 else:
                     # An empty list is an explicit "in no policy group" override.
@@ -1448,7 +2737,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 changed = True
             if not changed:
                 return self.send_json(400, {'error': '没有可更新的内容'})
-            items = load_node_overrides(BASE)
+            items = load_node_overrides(BASE, me)
             if ov.get('enabled', True) is True and ov.get('groups') is None and ov.get('pgroups') is None:
                 items.pop(nid, None)
             else:
@@ -1457,32 +2746,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     items[nid]['groups'] = ov['groups']
                 if ov.get('pgroups') is not None:
                     items[nid]['pgroups'] = ov['pgroups']
-            save_node_overrides(BASE, items)
-            nodes, _stats = load_upstream_nodes(BASE)
+            save_node_overrides(BASE, items, me)
+            nodes, _stats = load_upstream_nodes(BASE, me)
             target = next((n for n in nodes if n.get('id') == nid), None)
             return self.send_json(200, {'ok': True, 'node': public_upstream(target)})
 
         if path == '/api/upstream_nodes/reset':
             if data.get('all'):
-                save_node_overrides(BASE, {})
+                save_node_overrides(BASE, {}, me)
                 return self.send_json(200, {'ok': True})
             nid = str(data.get('id', ''))
-            items = load_node_overrides(BASE)
+            items = load_node_overrides(BASE, me)
             if nid in items:
                 del items[nid]
-                save_node_overrides(BASE, items)
+                save_node_overrides(BASE, items, me)
             return self.send_json(200, {'ok': True})
 
-        if path == '/api/groups/add':
+        if path in ('/api/groups/add', '/api/groups/update'):
+            def _clean_refs(raw):
+                if isinstance(raw, str):
+                    raw = raw.split(',')
+                out = []
+                for x in (raw or []):
+                    x = re.sub(r'[\r\n,]', '', str(x)).strip()[:40]
+                    if x and x not in out:
+                        out.append(x)
+                return out[:10]
             name = re.sub(r'[\r\n,]', '', str(data.get('name', ''))).strip()[:40]
             gtype = str(data.get('type', 'select')).strip()
             if not name:
                 return self.send_json(400, {'error': '组名不能为空'})
             if gtype not in ('select', 'url-test', 'fallback'):
                 return self.send_json(400, {'error': '组类型无效'})
-            if name in valid_targets_list():
-                return self.send_json(400, {'error': f'组名已存在或与内置组冲突: {name}'})
-            rec = {'name': name, 'type': gtype}
+            region = str(data.get('region', '')).strip()
+            if region not in ('', 'US', 'JP', 'SG', 'TW', 'KR', 'HK', 'GB', 'IN', 'DE', 'OTHER', 'ASIA', 'NOT_HK', 'NONE'):
+                return self.send_json(400, {'error': '地区过滤无效'})
+            inc_country = str(data.get('include_country', '')).strip()
+            if inc_country not in ('', 'all', 'no_hk', 'asian', 'none'):
+                return self.send_json(400, {'error': '国家组引用无效'})
+            rec = {'name': name, 'type': gtype, 'region': region, 'include_country': inc_country,
+                   'prefix': _clean_refs(data.get('prefix')), 'suffix': _clean_refs(data.get('suffix')),
+                   'wide': bool(data.get('wide')),
+                   'visibility': 'public' if (is_admin_user(me) and str(data.get('visibility', '')) == 'public') else 'private'}
             if gtype in ('url-test', 'fallback'):
                 for k, lo, hi in (('interval', 30, 3600), ('tolerance', 0, 1000)):
                     v = data.get(k)
@@ -1491,44 +2796,106 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             rec[k] = max(lo, min(hi, int(v)))
                         except (TypeError, ValueError):
                             return self.send_json(400, {'error': f'{k} 必须是数字'})
-            items = load_groups()
-            items.append(rec)
-            save_groups(items)
+            items = load_groups(me)
+            names = [g['name'] for g in items]
+            if path == '/api/groups/add':
+                if name in names:
+                    return self.send_json(400, {'error': f'组名已存在: {name}'})
+                items.append(rec)
+                save_groups(items, me)
+                return self.send_json(200, {'ok': True, 'group': rec})
+            old_name = str(data.get('old_name', '')).strip()
+            if old_name not in names:
+                return self.send_json(404, {'error': '分组不存在'})
+            if name != old_name and name in names:
+                return self.send_json(400, {'error': f'组名已存在: {name}'})
+            items = [rec if g['name'] == old_name else g for g in items]
+            if name != old_name:  # 改名同步：其他组的前缀/后缀引用
+                for g in items:
+                    for k in ('prefix', 'suffix'):
+                        if g.get(k):
+                            g[k] = [name if x == old_name else x for x in g[k]]
+            save_groups(items, me)
+            if name != old_name:  # 改名同步：源/单节点/节点覆盖的 pgroups + 规则目标
+                try:
+                    srcs = panel_db.load_sources_list(BASE, me)
+                    ch = False
+                    for x in srcs:
+                        if isinstance(x.get('pgroups'), list) and old_name in x['pgroups']:
+                            x['pgroups'] = [name if g == old_name else g for g in x['pgroups']]
+                            ch = True
+                    if ch:
+                        panel_db.save_sources_list(BASE, srcs, me)
+                    singles = panel_db.load_single_nodes_list(BASE, me)
+                    ch = False
+                    for x in singles:
+                        if isinstance(x.get('pgroups'), list) and old_name in x['pgroups']:
+                            x['pgroups'] = [name if g == old_name else g for g in x['pgroups']]
+                            ch = True
+                    if ch:
+                        panel_db.save_single_nodes_list(BASE, singles, me)
+                    ovs = load_node_overrides(BASE, me)
+                    ch = False
+                    for x in ovs.values():
+                        if isinstance(x.get('pgroups'), list) and old_name in x['pgroups']:
+                            x['pgroups'] = [name if g == old_name else g for g in x['pgroups']]
+                            ch = True
+                    if ch:
+                        save_node_overrides(BASE, ovs, me)
+                    crs = panel_db.load_custom_rules_list(BASE, me)
+                    ch = False
+                    for x in crs:
+                        if x.get('target') == old_name:
+                            x['target'] = name
+                            ch = True
+                    if ch:
+                        panel_db.save_custom_rules_list(BASE, crs, me)
+                    ros = panel_db.load_rule_overrides_list(BASE, me)
+                    ch = False
+                    for x in ros:
+                        if x.get('target') == old_name:
+                            x['target'] = name
+                            ch = True
+                    if ch:
+                        panel_db.save_rule_overrides_list(BASE, ros, me)
+                except Exception:
+                    pass
             return self.send_json(200, {'ok': True, 'group': rec})
 
         if path == '/api/groups/delete':
             name = str(data.get('name', '')).strip()
-            items = load_groups()
+            items = load_groups(me)
             if name not in [g['name'] for g in items]:
                 return self.send_json(404, {'error': '自定义组不存在'})
-            save_groups([g for g in items if g['name'] != name])
+            save_groups([g for g in items if g['name'] != name], me)
             # 清理引用：订阅源与单节点的 pgroups 里去掉该组名
             try:
-                srcs = panel_db.load_sources_list(BASE)
+                srcs = panel_db.load_sources_list(BASE, me)
                 changed = False
                 for s in srcs:
                     if isinstance(s.get('pgroups'), list) and name in s['pgroups']:
                         s['pgroups'] = [g for g in s['pgroups'] if g != name]
                         changed = True
                 if changed:
-                    panel_db.save_sources_list(BASE, srcs)
+                    panel_db.save_sources_list(BASE, srcs, me)
             except Exception:
                 pass
             try:
-                nodes = load_nodes()
+                nodes = load_nodes(me)
                 changed = False
                 for it in nodes:
                     if name in (it.get('pgroups') or []):
-                        it['pgroups'] = [g for g in it['pgroups'] if g != name] or list(VALID_PGROUPS)
+                        it['pgroups'] = [g for g in it['pgroups'] if g != name] or public_pgroups_list(me)
                         changed = True
                 if changed:
-                    save_nodes(nodes)
+                    save_nodes(nodes, me)
             except Exception:
                 pass
             return self.send_json(200, {'ok': True})
 
         if path == '/api/rebuild':
-            p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=120)
+            env = dict(os.environ, BUILD_TRIGGER='manual')
+            p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=120, env=env)
             return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': p.stdout + p.stderr})
 
         self.send_error(404)
