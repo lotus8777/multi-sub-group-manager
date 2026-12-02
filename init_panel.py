@@ -56,6 +56,9 @@ def main():
     if not panel_db.create_user(root, username, pw_hash, created):
         print(f'创建管理员账号失败：用户名 {username} 已存在')
         return 1
+    admin_email = os.environ.get('PANEL_ADMIN_EMAIL', '').strip()
+    if admin_email:
+        panel_db.set_user_email(root, username, admin_email, True)
     panel_db.init_db(root)  # 管理员已存在 → 种子化公共分组（初始数据）
     db = panel_db.db_path(root)
     db.chmod(0o600)
