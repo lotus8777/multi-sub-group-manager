@@ -28,7 +28,16 @@ python3 admin.py             # 监听 127.0.0.1:8088
 
 浏览器打开 `http://127.0.0.1:8088/panel/`（路径前缀由 config 表 `path_prefix` 决定，默认 `/panel`，独立站点可设为空字符串），用初始化时设置的管理员用户名和密码登录。公共分组与内置规则已作为初始数据存入数据库，添加订阅源或单节点后点「立即构建并发布订阅」即可；其他用户由管理员到「注册码管理」生成注册码后自行注册。
 
-> 面板只监听本机，建议用 nginx 反向代理并启用 HTTPS。订阅由面板按用户 token 直接提供（`/sub/<token>/clash|v2ray|sr/rules`），也可运行 `publish.py` 把构建结果发布到静态目录（环境变量 `AIRPORT_PUB` / `AIRPORT_USERS_PUB`，可选 `SYNC_HOST` 同步到另一台服务器）。
+> 面板默认只监听本机（可用环境变量 `PANEL_BIND` / `PANEL_PORT` 改监听地址与端口），建议用 nginx 反向代理并启用 HTTPS。订阅由面板按用户 token 直接提供（`/sub/<token>/clash|v2ray|sr/rules`），也可运行 `publish.py` 把构建结果发布到静态目录（环境变量 `AIRPORT_PUB` / `AIRPORT_USERS_PUB`，可选 `SYNC_HOST` 同步到另一台服务器）。
+
+## Docker 部署
+
+```bash
+# 修改 docker-compose.yml 里的 PANEL_ADMIN_USER / PANEL_PASSWORD（首次启动创建管理员）
+docker compose up -d
+```
+
+浏览器打开 `http://<服务器>:8088/panel/` 登录。数据（`panel.db`、构建产物）保存在 `./data` 目录，升级镜像不丢数据；首次启动后可删掉 compose 里的密码环境变量。登录 Cookie 带 Secure 标记：通过 `http://localhost:8088` 访问没问题，局域网/公网访问建议在前面加一层 HTTPS 反向代理（如 Caddy / nginx）。
 
 ### config 表（panel.db）
 
