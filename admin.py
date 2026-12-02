@@ -8,7 +8,10 @@ import json
 import os
 import pathlib
 import re
+import smtplib
 import ssl
+from email.message import EmailMessage
+from email.utils import formataddr
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -113,6 +116,7 @@ def user_merged_path(owner):
 
 FAILED_LOGINS = {}  # ip -> [count, lock_until]
 FAILED_REGS = {}  # ip -> [count, lock_until]
+MAIL_REQS = {}  # key -> [count, window_start]（忘记密码/验证邮件限流：每小时 3 次）
 
 
 def hash_password(pw: str) -> str:
@@ -193,6 +197,85 @@ def captcha_svg(code: str) -> bytes:
         parts.append(f'<circle cx="{secrets.randbelow(120)}" cy="{secrets.randbelow(44)}" r="1" fill="{secrets.choice(colors)}" opacity="0.5"/>')
     parts.append('</svg>')
     return ''.join(parts).encode('utf-8')
+
+
+def mail_configured() -> bool:
+    return bool(str(CFG.get('smtp_host') or '').strip() and str(CFG.get('smtp_from') or '').strip())
+
+
+def send_mail(to_addr: str, subject: str, body: str):
+    """通过配置的 SMTP 发送纯文本邮件；返回 (ok, error)。"""
+    host = str(CFG.get('smtp_host') or '').strip()
+    from_addr = str(CFG.get('smtp_from') or '').strip()
+    if not host or not from_addr:
+        return False, '邮件发送未配置'
+    try:
+        port = int(CFG.get('smtp_port') or 587)
+    except (TypeError, ValueError):
+        port = 587
+    tls = str(CFG.get('smtp_tls') or 'starttls').lower()
+    user = str(CFG.get('smtp_user') or '').strip()
+    pw = str(CFG.get('smtp_pass') or '')
+    msg = EmailMessage()
+    msg['From'] = formataddr((str(CFG.get('mail_from_name') or '多订阅分组管理'), from_addr))
+    msg['To'] = to_addr
+    msg['Subject'] = subject
+    msg.set_content(body)
+    try:
+        if tls == 'ssl':
+            server = smtplib.SMTP_SSL(host, port, timeout=15)
+        else:
+            server = smtplib.SMTP(host, port, timeout=15)
+        with server:
+            if tls == 'starttls':
+                server.starttls()
+            if user:
+                server.login(user, pw)
+            server.send_message(msg)
+        return True, ''
+    except Exception as e:
+        return False, f'{type(e).__name__}: {e}'[:200]
+
+
+def _mail_link(path: str, token: str) -> str:
+    return f"https://{CFG.get('domain')}{PREFIX}{path}?token={token}"
+
+
+def valid_email(addr: str) -> bool:
+    return bool(re.fullmatch(r'[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}', str(addr or '').strip()))
+
+
+def send_verify_email(username: str, email: str):
+    token = panel_db.create_mail_token(BASE, 'verify', username, email, 86400)
+    link = _mail_link('/verify-email', token)
+    body = (f"你好，{username}：\n\n"
+            f"请点击下面的链接验证你的邮箱（24 小时内有效）：\n{link}\n\n"
+            f"验证后即可用邮箱找回密码。如果这不是你本人的操作，请忽略这封邮件。\n\n多订阅分组管理")
+    return send_mail(email, '验证你的邮箱 - 多订阅分组管理', body)
+
+
+def send_reset_email(username: str, email: str):
+    token = panel_db.create_mail_token(BASE, 'reset', username, email, 1800)
+    link = _mail_link('/reset', token)
+    body = (f"你好，{username}：\n\n"
+            f"你申请了重置密码，请点击下面的链接设置新密码（30 分钟内有效，只能用一次）：\n{link}\n\n"
+            f"如果这不是你本人的操作，请忽略这封邮件，你的密码不会被修改。\n\n多订阅分组管理")
+    return send_mail(email, '重置密码 - 多订阅分组管理', body)
+
+
+def mail_rate_ok(*keys) -> bool:
+    now = time.time()
+    for key in keys:
+        rec = MAIL_REQS.get(key)
+        if rec and now - rec[1] < 3600 and rec[0] >= 3:
+            return False
+    for key in keys:
+        rec = MAIL_REQS.get(key)
+        if not rec or now - rec[1] >= 3600:
+            MAIL_REQS[key] = [1, now]
+        else:
+            rec[0] += 1
+    return True
 
 
 def canonical_username(typed: str):
@@ -622,7 +705,7 @@ __ERR__
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
-<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
 </form>
 </div>
 </div>
@@ -631,7 +714,7 @@ __ERR__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -725,7 +808,7 @@ __FORM__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -776,9 +859,301 @@ REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-envelope"></i></span><input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-key"></i></span><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
 <button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
+
+
+FORGOT_HTML = """<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>忘记密码</title>
+<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
+.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
+.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
+.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
+.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
+.auth-card .input-group-text{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-right:none;color:#d9a92b;border-radius:12px 0 0 12px}
+html[data-bs-theme=light] .auth-card .input-group-text{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:12px;padding:.62rem .8rem}
+.auth-card .input-group .form-control{border-left:none;border-radius:0 12px 12px 0}
+html[data-bs-theme=light] .auth-card .form-control{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control::placeholder{color:inherit;opacity:.5}
+.auth-card .form-control:focus{background:rgba(255,255,255,.12);border-color:#d9a92b;box-shadow:0 0 0 .2rem rgba(217,169,43,.25);color:inherit}
+html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255,255,.8)}
+.auth-btn{background:linear-gradient(135deg,#d9a92b,#B8860B);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.12em;color:#fff;box-shadow:0 10px 22px rgba(184,134,11,.4)}
+.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#e3b63a,#a5790a);color:#fff}
+.auth-link{color:#d9a92b;text-decoration:none;font-size:.9rem}
+.auth-link:hover{color:#e8c35a;text-decoration:underline}
+.cap-img{height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.25);cursor:pointer;background:#f4f6fa}
+</style>
+</head><body class="d-flex align-items-center justify-content-center min-vh-100">
+<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
+<div class="auth-card">
+<div class="p-4 p-sm-5">
+<div class="text-center">
+<div class="auth-logo"><i class="bi bi-envelope"></i></div>
+<div class="auth-title">忘记密码</div>
+<div class="auth-sub">订阅融合与分流规则管理</div>
+</div>
+<form method="POST" action="__PREFIX__/forgot">
+__ERR__
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="account" placeholder="用户名或邮箱" autocomplete="username" autofocus required></div>
+<div class="d-flex gap-2 mb-3">
+<div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
+<img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
+</div>
+<button type="submit" class="btn auth-btn w-100">发送重置链接</button>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
+</form>
+</div>
+</div>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<script>
+const I18N_EN = {
+'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
+'如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'请求太频繁，请稍后再试':'Too many requests. Please try again later.',
+'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
+'邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
+'验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
+'提示':'Notice','返回登录':'Back to Login','返回首页':'Home'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = I18N_EN[document.title.trim()] || document.title;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue, key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  document.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+  document.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
+  });
+})();
+</script>
+</body></html>"""
+
+
+RESET_HTML = """<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>重置密码</title>
+<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
+.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
+.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
+.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
+.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
+.auth-card .input-group-text{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-right:none;color:#d9a92b;border-radius:12px 0 0 12px}
+html[data-bs-theme=light] .auth-card .input-group-text{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:12px;padding:.62rem .8rem}
+.auth-card .input-group .form-control{border-left:none;border-radius:0 12px 12px 0}
+html[data-bs-theme=light] .auth-card .form-control{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control::placeholder{color:inherit;opacity:.5}
+.auth-card .form-control:focus{background:rgba(255,255,255,.12);border-color:#d9a92b;box-shadow:0 0 0 .2rem rgba(217,169,43,.25);color:inherit}
+html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255,255,.8)}
+.auth-btn{background:linear-gradient(135deg,#d9a92b,#B8860B);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.12em;color:#fff;box-shadow:0 10px 22px rgba(184,134,11,.4)}
+.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#e3b63a,#a5790a);color:#fff}
+.auth-link{color:#d9a92b;text-decoration:none;font-size:.9rem}
+.auth-link:hover{color:#e8c35a;text-decoration:underline}
+.cap-img{height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.25);cursor:pointer;background:#f4f6fa}
+</style>
+</head><body class="d-flex align-items-center justify-content-center min-vh-100">
+<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
+<div class="auth-card">
+<div class="p-4 p-sm-5">
+<div class="text-center">
+<div class="auth-logo"><i class="bi bi-key"></i></div>
+<div class="auth-title">重置密码</div>
+<div class="auth-sub">订阅融合与分流规则管理</div>
+</div>
+<form method="POST" action="__PREFIX__/reset">
+__ERR__
+<input type="hidden" name="token" value="__TOKEN__">
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" required autofocus></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入新密码" autocomplete="new-password" required></div>
+<button type="submit" class="btn auth-btn w-100">确认重置</button>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
+</form>
+</div>
+</div>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<script>
+const I18N_EN = {
+'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
+'如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'请求太频繁，请稍后再试':'Too many requests. Please try again later.',
+'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
+'邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
+'验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
+'提示':'Notice','返回登录':'Back to Login','返回首页':'Home'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = I18N_EN[document.title.trim()] || document.title;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue, key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  document.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+  document.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
+  });
+})();
+</script>
+</body></html>"""
+
+
+MSG_HTML = """<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>提示</title>
+<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
+.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
+.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
+.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
+.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
+.auth-card .input-group-text{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-right:none;color:#d9a92b;border-radius:12px 0 0 12px}
+html[data-bs-theme=light] .auth-card .input-group-text{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:12px;padding:.62rem .8rem}
+.auth-card .input-group .form-control{border-left:none;border-radius:0 12px 12px 0}
+html[data-bs-theme=light] .auth-card .form-control{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control::placeholder{color:inherit;opacity:.5}
+.auth-card .form-control:focus{background:rgba(255,255,255,.12);border-color:#d9a92b;box-shadow:0 0 0 .2rem rgba(217,169,43,.25);color:inherit}
+html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255,255,.8)}
+.auth-btn{background:linear-gradient(135deg,#d9a92b,#B8860B);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.12em;color:#fff;box-shadow:0 10px 22px rgba(184,134,11,.4)}
+.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#e3b63a,#a5790a);color:#fff}
+.auth-link{color:#d9a92b;text-decoration:none;font-size:.9rem}
+.auth-link:hover{color:#e8c35a;text-decoration:underline}
+.cap-img{height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.25);cursor:pointer;background:#f4f6fa}
+</style>
+</head><body class="d-flex align-items-center justify-content-center min-vh-100">
+<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
+<div class="auth-card">
+<div class="p-4 p-sm-5 text-center">
+<div class="auth-logo"><i class="bi bi-info-circle"></i></div>
+<div class="auth-title">提示</div>
+<div class="auth-sub">订阅融合与分流规则管理</div>
+__MSG__
+<div class="mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
+</div>
+</div>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<script>
+const I18N_EN = {
+'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
+'如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'请求太频繁，请稍后再试':'Too many requests. Please try again later.',
+'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
+'邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
+'验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
+'提示':'Notice','返回登录':'Back to Login','返回首页':'Home'
+};
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.title = I18N_EN[document.title.trim()] || document.title;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentElement;
+      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const n of nodes){
+    const raw = n.nodeValue, key = raw.trim();
+    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
+  }
+  document.querySelectorAll('[placeholder]').forEach(el=>{
+    const v = el.getAttribute('placeholder');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+  document.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
+  });
+})();
+</script>
+</body></html>"""
 
 
 GUIDE_HTML = """<!DOCTYPE html>
@@ -817,7 +1192,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> 快速开始（5 步）</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码和注册码。</li>
+<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码、邮箱和注册码（邮箱用于找回密码，注册后会收到一封验证邮件）。</li>
 <li><span class="step-num">2</span><b>添加订阅</b>：进入「订阅管理」，点「添加订阅」，粘贴你的机场订阅链接并保存。</li>
 <li><span class="step-num">3</span><b>构建</b>：回到「主页」，点「立即构建并发布订阅」，等构建完成（可在「构建日志」看进度）。</li>
 <li><span class="step-num">4</span><b>复制链接</b>：在主页的「HTTPS 订阅地址」里点击对应格式的链接即可复制。</li>
@@ -837,7 +1212,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
 <li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
-<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户、生成注册码。</li>
+<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户与邮箱、配置邮件发送（SMTP）、生成注册码。</li>
 </ul>
 </div></div>
 
@@ -867,7 +1242,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>改了设置没生效</b>：先点「立即构建并发布订阅」，再在客户端更新订阅；两者缺一不可。</li>
 <li><b>某个节点超时</b>：在客户端里对分组做一次测速，换一个节点；自动选择/故障转移组会自动避开坏节点。机场节点本身失效时，等下次自动拉取或联系机场。</li>
 <li><b>某个网站打不开</b>：在「个人规则」里给它加一条规则（指定走某个组或直连），构建后更新订阅再试。</li>
-<li><b>忘记密码</b>：登录页没有自助找回，请联系管理员重置。</li>
+<li><b>忘记密码</b>：在登录页点「忘记密码」，输入用户名或邮箱，重置链接会发到你绑定的邮箱（30 分钟有效）；没绑定邮箱或收不到邮件时联系管理员。邮箱可在右上角用户菜单「绑定邮箱」里设置。</li>
 <li><b>注册提示未开放</b>：注册需要管理员发放的注册码，没有注册码时无法注册。</li>
 </ul>
 </div></div>
@@ -882,7 +1257,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> Quick start (5 steps)</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password and the code.</li>
+<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password, email and the code (the email is for password recovery; a verification email follows).</li>
 <li><span class="step-num">2</span><b>Add a subscription</b>: go to “Subscriptions”, click “Add Subscription”, paste your airport subscription URL and save.</li>
 <li><span class="step-num">3</span><b>Build</b>: back on “Home”, click “Build &amp; Publish Now” and wait for the build (see “Build Log” for progress).</li>
 <li><span class="step-num">4</span><b>Copy the link</b>: click a link under “HTTPS Subscription URLs” on Home to copy it.</li>
@@ -902,7 +1277,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
 <li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
 <li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
-<li><b>Accounts / Reg Codes</b> (admin only): view users and generate registration codes.</li>
+<li><b>Accounts / Reg Codes</b> (admin only): view users and their emails, configure outgoing mail (SMTP), and generate registration codes.</li>
 </ul>
 </div></div>
 
@@ -932,7 +1307,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Changes have no effect</b>: you need both steps — “Build &amp; Publish Now”, then update the subscription in your client.</li>
 <li><b>A node times out</b>: run a latency test in your client and switch nodes; auto-select/fallback groups avoid dead nodes automatically.</li>
 <li><b>A website won’t load</b>: add a Personal Rule for it (a specific group or DIRECT), rebuild, update, retry.</li>
-<li><b>Forgot password</b>: there is no self-service reset; contact the admin.</li>
+<li><b>Forgot password</b>: click “Forgot Password” on the login page and enter your username or email — a reset link is sent to your bound email (valid 30 minutes). No bound email or no mail received? Contact the admin. Bind your email under the user menu (top right) → “Bind Email”.</li>
 <li><b>Registration closed</b>: registration requires a code from the admin.</li>
 </ul>
 </div></div>
@@ -1040,6 +1415,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
         <li id="menuAdminRegcodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
         <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
+        <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
         <li><a class="dropdown-item" href="__PREFIX__/logout"><i class="bi bi-box-arrow-right"></i> 退出登录</a></li>
       </ul>
@@ -1196,9 +1572,28 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <thead><tr>
         <th onclick="sortBy('users','username')" style="cursor:pointer">用户名 <span data-sort-arrow="users:username"></span></th>
         <th onclick="sortBy('users','created')" style="cursor:pointer">注册时间 <span data-sort-arrow="users:created"></span></th>
+        <th onclick="sortBy('users','email')" style="cursor:pointer">邮箱 <span data-sort-arrow="users:email"></span></th>
         <th style="width:90px">操作</th></tr></thead>
       <tbody id="usersBody"></tbody>
     </table></div>
+  </div></div>
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">邮件发送设置（SMTP）</h2>
+    <p class="text-secondary small mb-3">用于发送邮箱验证和密码重置邮件。Brevo 示例：服务器 <code>smtp-relay.brevo.com</code>，端口 <code>587</code>，加密 STARTTLS，账号为 Brevo 登录邮箱，密码为 Brevo 的 SMTP 密钥。</p>
+    <div class="row g-2">
+      <div class="col-md-4"><label class="form-label">SMTP 服务器</label><input type="text" class="form-control" id="smtpHost" placeholder="smtp-relay.brevo.com"></div>
+      <div class="col-md-2"><label class="form-label">端口</label><input type="text" class="form-control" id="smtpPort" placeholder="587"></div>
+      <div class="col-md-3"><label class="form-label">加密方式</label><select class="form-select" id="smtpTls"><option value="starttls">STARTTLS</option><option value="ssl">SSL</option><option value="none">无</option></select></div>
+      <div class="col-md-3"><label class="form-label">发件人名称</label><input type="text" class="form-control" id="smtpFromName" placeholder="多订阅分组管理"></div>
+      <div class="col-md-4"><label class="form-label">账号</label><input type="text" class="form-control" id="smtpUser" autocomplete="off"></div>
+      <div class="col-md-4"><label class="form-label">密码 / 密钥</label><input type="password" class="form-control" id="smtpPass" autocomplete="new-password" placeholder="留空不修改"></div>
+      <div class="col-md-4"><label class="form-label">发件人邮箱</label><input type="email" class="form-control" id="smtpFrom" placeholder="you@example.com"></div>
+    </div>
+    <div class="d-flex gap-2 flex-wrap align-items-center mt-3">
+      <button class="btn btn-primary" onclick="saveSmtp()"><i class="bi bi-save"></i> 保存设置</button>
+      <input type="email" class="form-control" id="smtpTestTo" placeholder="测试收件邮箱（留空发给自己）" style="max-width:260px">
+      <button class="btn btn-outline-secondary" onclick="testSmtp()"><i class="bi bi-send"></i> 发送测试邮件</button>
+    </div>
   </div></div>
   </div>
 
@@ -1354,7 +1749,7 @@ const I18N_EN = {
 '保存':'Save','取消':'Cancel','确定':'OK','确认':'Confirm','删除':'Delete','编辑':'Edit','添加':'Add','新建':'New',
 '复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取最新':'Fetch Latest','拉取中':'Fetching','查看节点':'View Nodes',
 '重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
-'全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','生成注册码':'Generate Code',
+'全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','绑定邮箱':'Bind Email','邮箱':'Email','已验证':'Verified','未验证':'Unverified','未绑定':'Not bound','当前邮箱':'Current Email','新邮箱（找回密码用）':'New Email (for password recovery)','保存后会向新邮箱发送验证邮件，点击邮件中的链接完成验证。':'A verification email will be sent to the new address; click the link in it to verify.','请输入邮箱':'Please enter an email','验证邮件已发送，请到邮箱点击链接完成验证':'Verification email sent — click the link in your email to verify.','邮箱已保存':'Email saved','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','请求太频繁，请稍后再试':'Too many requests. Please try again later.','邮件发送设置（SMTP）':'Mail (SMTP) Settings','SMTP 服务器':'SMTP Host','端口':'Port','加密方式':'Encryption','发件人名称':'From Name','账号':'Username','密码 / 密钥':'Password / Key','发件人邮箱':'From Email','留空不修改':'Leave blank to keep','已保存（留空不修改）':'Saved (leave blank to keep)','保存设置':'Save Settings','发送测试邮件':'Send Test Email','测试邮件已发送':'Test email sent','发送失败':'Send failed','保存失败':'Save failed','测试收件邮箱（留空发给自己）':'Test recipient (blank = yourself)','收件邮箱格式不正确':'Invalid recipient email','端口必须是数字':'Port must be a number','只有管理员可以修改邮件设置':'Only the admin can change mail settings','验证邮件发送失败：':'Failed to send verification email: ','生成注册码':'Generate Code',
 '添加注册码':'Add Code','添加订阅':'Add Subscription','添加单节点':'Add Single Node','添加规则':'Add Rule',
 '添加个人规则':'Add Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
 '登录':'Log In','注册':'Register','编辑订阅源':'Edit Subscription','添加订阅源':'Add Subscription',
@@ -1574,6 +1969,21 @@ function openChangePwModal(){
     toast(r?.error || '修改失败', true); return false;
   }, '保存');
 }
+function openEmailModal(){
+  const cur = state.my_email || '';
+  const badge = !cur ? '<span class="badge text-bg-secondary">未绑定</span>'
+    : state.my_email_verified ? '<span class="badge text-bg-success">已验证</span>' : '<span class="badge text-bg-warning">未验证</span>';
+  const body = `<div class="mb-3"><label class="form-label">当前邮箱 ${badge}</label><input type="text" class="form-control" value="${esc(cur)}" disabled></div>
+  <div class="mb-1"><label class="form-label">新邮箱（找回密码用）</label><input type="email" class="form-control" id="bindEmail" autocomplete="email" placeholder="you@example.com"></div>
+  <div class="form-text">保存后会向新邮箱发送验证邮件，点击邮件中的链接完成验证。</div>`;
+  openModal('绑定邮箱', body, async ()=>{
+    const email = document.getElementById('bindEmail').value.trim();
+    if(!email){ toast('请输入邮箱', true); return false; }
+    const r = await api('/api/email/bind', {email});
+    if(r && r.ok){ toast(r.verified ? '邮箱已保存' : '验证邮件已发送，请到邮箱点击链接完成验证'); load(); return true; }
+    toast(r?.error || '保存失败', true); return false;
+  }, '保存');
+}
 function collapseCountry(list){
   // 国家组齐全时合并显示为一个「国家分组」
   if(!COUNTRY_GROUPS.length || !COUNTRY_GROUPS.every(g=>list.includes(g))) return list;
@@ -1771,14 +2181,43 @@ function renderUsers(){
   const tb = document.getElementById('usersBody');
   if(!tb) return;
   const users = sortRows(state.users || [], 'users', {
-    username: u=>u.username || '', created: u=>u.created || '',
+    username: u=>u.username || '', created: u=>u.created || '', email: u=>u.email || '',
   });
   tb.innerHTML = users.length ? users.map(u=>`<tr>
     <td>${esc(u.username)}</td><td>${esc((u.created||'').replace('T',' ').slice(0,19))}</td>
+    <td>${u.email ? esc(u.email) + ' ' + (u.email_verified ? '<span class="badge text-bg-success">已验证</span>' : '<span class="badge text-bg-warning">未验证</span>') : '<span class="text-secondary">未绑定</span>'}</td>
     <td><button class="btn btn-sm btn-outline-danger" onclick="delUser('${esc(u.username)}')"><i class="bi bi-trash"></i> 删除</button></td></tr>`).join('')
-    : '<tr><td colspan="3" class="text-secondary">暂无注册账号</td></tr>';
+    : '<tr><td colspan="4" class="text-secondary">暂无注册账号</td></tr>';
+  fillSmtp();
 }
 
+function fillSmtp(){
+  const sm = state.smtp; if(!sm) return;
+  const set = (id, v)=>{ const el = document.getElementById(id); if(el && document.activeElement !== el) el.value = v || ''; };
+  set('smtpHost', sm.host); set('smtpPort', sm.port); set('smtpUser', sm.user);
+  set('smtpFrom', sm.from); set('smtpFromName', sm.from_name);
+  const tls = document.getElementById('smtpTls'); if(tls) tls.value = sm.tls || 'starttls';
+  const pw = document.getElementById('smtpPass'); if(pw) pw.placeholder = sm.has_pass ? '已保存（留空不修改）' : 'SMTP 密钥';
+}
+async function saveSmtp(){
+  const r = await api('/api/smtp/save', {
+    host: document.getElementById('smtpHost').value.trim(),
+    port: document.getElementById('smtpPort').value.trim(),
+    tls: document.getElementById('smtpTls').value,
+    user: document.getElementById('smtpUser').value.trim(),
+    pass: document.getElementById('smtpPass').value,
+    from: document.getElementById('smtpFrom').value.trim(),
+    from_name: document.getElementById('smtpFromName').value.trim(),
+  });
+  if(r && r.ok){ toast('已保存'); document.getElementById('smtpPass').value=''; load(); }
+  else toast(r?.error || '保存失败', true);
+}
+async function testSmtp(){
+  const to = document.getElementById('smtpTestTo').value.trim();
+  const r = await api('/api/smtp/test', {to});
+  if(r && r.ok) toast('测试邮件已发送');
+  else toast(r?.error || '发送失败', true);
+}
 function genRegCode(){
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const buf = new Uint32Array(10);
@@ -2563,6 +3002,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == '/forgot':
+            if self.is_authed():
+                self.send_response(302)
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            return self.send_html(200, FORGOT_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
+        if path == '/reset':
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            token = (qs.get('token') or [''])[0]
+            if not panel_db.peek_mail_token(BASE, 'reset', token):
+                return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
+            return self.send_html(200, RESET_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '').replace('__TOKEN__', html.escape(token, quote=True)))
+        if path == '/verify-email':
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            token = (qs.get('token') or [''])[0]
+            got = panel_db.consume_mail_token(BASE, 'verify', token)
+            if got:
+                panel_db.set_user_email(BASE, got[0], got[1], True)
+                msg = '<div class="alert alert-success py-2">邮箱验证成功，现在可以用邮箱找回密码了</div>'
+            else:
+                msg = '<div class="alert alert-danger py-2">验证链接无效或已过期，请登录后重新绑定邮箱</div>'
+            return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', msg))
         if path == '/guide':
             return self.send_html(200, GUIDE_HTML.replace('__PREFIX__', PREFIX))
         if path == '/captcha':
@@ -2666,7 +3128,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         'fetch_meta': fetch_meta_all(sources),
                                         'users': panel_db.load_users_list(BASE) if is_admin else [],
                                         'reg_codes': panel_db.load_reg_codes_list(BASE) if is_admin else [],
-                                        'me': me, 'is_admin': is_admin})
+                                        'me': me, 'is_admin': is_admin,
+                                        'my_email': panel_db.get_user_email(BASE, me)[0] or '',
+                                        'my_email_verified': panel_db.get_user_email(BASE, me)[1],
+                                        'mail_configured': mail_configured(),
+                                        'smtp': {'host': CFG.get('smtp_host', ''), 'port': CFG.get('smtp_port', '587'),
+                                                 'user': CFG.get('smtp_user', ''), 'from': CFG.get('smtp_from', ''),
+                                                 'from_name': CFG.get('mail_from_name', ''), 'tls': CFG.get('smtp_tls', 'starttls'),
+                                                 'has_pass': bool(CFG.get('smtp_pass'))} if is_admin else None})
         if path == '/api/upstream_nodes':
             me = self.current_user()
             if not me:
@@ -2738,6 +3207,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
             FAILED_LOGINS[ip] = rec
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
 
+        if path == '/forgot':
+            def forgot_page(err, code=200):
+                return self.send_html(code, FORGOT_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err))
+            form = urllib.parse.parse_qs(raw)
+            cap_cookie = ''
+            for _part in (self.headers.get('Cookie') or '').split(';'):
+                _part = _part.strip()
+                if _part.startswith('cap='):
+                    cap_cookie = _part[4:]
+            if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
+                return forgot_page('<div class="alert alert-danger py-2">验证码不正确</div>')
+            account = (form.get('account') or [''])[0].strip()
+            ip = self.client_ip()
+            if not mail_rate_ok(f'forgot-ip:{ip}', f'forgot-acct:{account.lower()}'):
+                return forgot_page('<div class="alert alert-danger py-2">请求太频繁，请稍后再试</div>', 429)
+            username = panel_db.get_user_by_email(BASE, account) if '@' in account else canonical_username(account)
+            if username:
+                email, verified = panel_db.get_user_email(BASE, username)
+                if email and verified and mail_configured():
+                    send_reset_email(username, email)
+            return forgot_page('<div class="alert alert-success py-2">如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）</div>')
+        if path == '/reset':
+            form = urllib.parse.parse_qs(raw)
+            token = (form.get('token') or [''])[0]
+            pw = (form.get('password') or [''])[0]
+            pw2 = (form.get('password2') or [''])[0]
+            def reset_page(err):
+                return self.send_html(200, RESET_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__TOKEN__', html.escape(token, quote=True)))
+            if not panel_db.peek_mail_token(BASE, 'reset', token):
+                return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
+            if len(pw) < 6:
+                return reset_page('<div class="alert alert-danger py-2">新密码至少 6 位</div>')
+            if pw != pw2:
+                return reset_page('<div class="alert alert-danger py-2">两次输入的新密码不一致</div>')
+            got = panel_db.consume_mail_token(BASE, 'reset', token)
+            if not got:
+                return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
+            username = got[0]
+            new_hash = hash_password(pw)
+            if panel_db.get_user_hash(BASE, username):
+                panel_db.set_user_hash(BASE, username, new_hash)
+            else:
+                panel_db.create_user(BASE, username, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'))
+            if is_admin_user(username):
+                CFG['pass_hash'] = new_hash
+                panel_db.save_config(BASE, CFG)
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
         if path == '/register':
             ip = self.client_ip()
             rec = FAILED_REGS.get(ip, [0, 0])
@@ -2757,6 +3273,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             username = (form.get('username') or [''])[0].strip()
             pw = (form.get('password') or [''])[0]
             pw2 = (form.get('password2') or [''])[0]
+            email = (form.get('email') or [''])[0].strip()
             code = (form.get('reg_code') or [''])[0]
             if not reg_open():
                 return reg_fail('注册未开放')
@@ -2768,6 +3285,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return reg_fail('密码至少 6 位')
             if pw != pw2:
                 return reg_fail('两次输入的密码不一致')
+            if not valid_email(email):
+                return reg_fail('邮箱格式不正确')
+            if panel_db.get_user_by_email(BASE, email):
+                return reg_fail('邮箱已被使用')
             from datetime import datetime, timezone
             created = datetime.now(timezone.utc).isoformat()
             if not panel_db.create_user(BASE, username, hash_password(pw), created):
@@ -2775,7 +3296,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             panel_db.use_reg_code(BASE, code)
             panel_db.copy_public_groups(BASE, username)
             FAILED_REGS.pop(ip, None)
-            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">注册成功，请登录</div>'))
+            if mail_configured():
+                panel_db.set_user_email(BASE, username, email, False)
+                send_verify_email(username, email)
+                ok_msg = '注册成功，验证邮件已发送，请查收并点击链接完成验证'
+            else:
+                panel_db.set_user_email(BASE, username, email, True)
+                ok_msg = '注册成功，请登录'
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', f'<div class="alert alert-success py-2">{ok_msg}</div>'))
 
         me = self.current_user()
         if not me:
@@ -2807,6 +3335,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if is_admin_user(me):
                 CFG['pass_hash'] = new_hash
                 panel_db.save_config(BASE, CFG)
+            return self.send_json(200, {'ok': True})
+        if path == '/api/email/bind':
+            email = str(data.get('email') or '').strip()
+            if not valid_email(email):
+                return self.send_json(400, {'error': '邮箱格式不正确'})
+            other = panel_db.get_user_by_email(BASE, email)
+            if other and other.lower() != me.lower():
+                return self.send_json(400, {'error': '邮箱已被使用'})
+            if not mail_rate_ok(f'bind:{me}'):
+                return self.send_json(429, {'error': '请求太频繁，请稍后再试'})
+            if mail_configured():
+                panel_db.set_user_email(BASE, me, email, False)
+                ok, err = send_verify_email(me, email)
+                if not ok:
+                    return self.send_json(200, {'ok': False, 'error': f'验证邮件发送失败：{err}'})
+                return self.send_json(200, {'ok': True, 'verified': False})
+            panel_db.set_user_email(BASE, me, email, True)
+            return self.send_json(200, {'ok': True, 'verified': True})
+        if path == '/api/smtp/save':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以修改邮件设置'})
+            CFG['smtp_host'] = str(data.get('host') or '').strip()[:200]
+            CFG['smtp_from'] = str(data.get('from') or '').strip()[:200]
+            CFG['smtp_user'] = str(data.get('user') or '').strip()[:200]
+            CFG['mail_from_name'] = str(data.get('from_name') or '').strip()[:100] or '多订阅分组管理'
+            tls = str(data.get('tls') or 'starttls').lower()
+            CFG['smtp_tls'] = tls if tls in ('starttls', 'ssl', 'none') else 'starttls'
+            try:
+                CFG['smtp_port'] = str(int(data.get('port') or 587))
+            except (TypeError, ValueError):
+                return self.send_json(400, {'error': '端口必须是数字'})
+            if str(data.get('pass') or ''):
+                CFG['smtp_pass'] = str(data.get('pass'))
+            panel_db.save_config(BASE, CFG)
+            return self.send_json(200, {'ok': True})
+        if path == '/api/smtp/test':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以修改邮件设置'})
+            to_addr = str(data.get('to') or '').strip()
+            if not to_addr:
+                to_addr = panel_db.get_user_email(BASE, me)[0] or ''
+            if not valid_email(to_addr):
+                return self.send_json(400, {'error': '收件邮箱格式不正确'})
+            ok, err = send_mail(to_addr, '测试邮件 - 多订阅分组管理',
+                                '这是一封来自多订阅分组管理的测试邮件，说明邮件发送设置正常。')
+            if not ok:
+                return self.send_json(200, {'ok': False, 'error': err})
             return self.send_json(200, {'ok': True})
         if path == '/api/regcodes/add':
             if not is_admin_user(me):
