@@ -622,7 +622,7 @@ __ERR__
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
-<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
 </form>
 </div>
 </div>
@@ -631,7 +631,7 @@ __ERR__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -725,7 +725,7 @@ __FORM__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -779,6 +779,184 @@ REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-key"></i></span><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
 <button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
+
+
+GUIDE_HTML = """<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>使用说明 · 多订阅分组管理</title>
+<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+.btn-primary{--bs-btn-bg:#B8860B;--bs-btn-border-color:#B8860B;--bs-btn-hover-bg:#a5790a;--bs-btn-hover-border-color:#a5790a;--bs-btn-active-bg:#96700a;--bs-btn-active-border-color:#96700a}
+html[data-bs-theme=light] body{background:linear-gradient(135deg,#F8FAF7 0%,#EFF6FF 55%,#F3EFFF 100%);background-attachment:fixed}
+.guide-wrap{max-width:880px;margin:0 auto;padding:1.5rem 1rem 3rem}
+.guide-wrap .card{border-radius:16px}
+.guide-wrap h2{font-size:1.15rem;font-weight:700;color:#B8860B;margin-bottom:.6rem}
+html[data-bs-theme=dark] .guide-wrap h2{color:#d9a92b}
+.guide-wrap ol,.guide-wrap ul{margin-bottom:.4rem}
+.step-num{display:inline-flex;width:1.5rem;height:1.5rem;border-radius:50%;background:#B8860B;color:#fff;align-items:center;justify-content:center;font-size:.85rem;font-weight:700;margin-right:.4rem}
+code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
+</style>
+</head><body>
+<div class="guide-wrap">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+<h1 class="h4 mb-0"><i class="bi bi-book text-warning"></i> <span class="lang-zh">多订阅分组管理 · 使用说明</span><span class="lang-en" style="display:none">Multi-Subscription Group Manager · User Guide</span></h1>
+<div class="d-flex gap-2">
+<button type="button" class="btn btn-outline-secondary btn-sm rounded-pill" onclick="toggleLang()"><span id="langBtnLabel">EN</span></button>
+<a class="btn btn-primary btn-sm rounded-pill" href="__PREFIX__/"><i class="bi bi-house"></i> <span class="lang-zh">返回首页</span><span class="lang-en" style="display:none">Home</span></a>
+</div>
+</div>
+
+<div class="lang-zh">
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-info-circle"></i> 这是什么</h2>
+<p class="mb-1">把多个机场订阅和零散的单节点合并成<b>一份</b>订阅，统一分组和分流规则，生成 Clash、V2Ray、Shadowrocket 三种格式。客户端只需要导入一份链接，就能用到全部节点，并按服务（Google、Meta、Claude、Apple、AI、YouTube 等）自动分流。</p>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-rocket-takeoff"></i> 快速开始（5 步）</h2>
+<ol class="mb-1">
+<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码和注册码。</li>
+<li><span class="step-num">2</span><b>添加订阅</b>：进入「订阅管理」，点「添加订阅」，粘贴你的机场订阅链接并保存。</li>
+<li><span class="step-num">3</span><b>构建</b>：回到「主页」，点「立即构建并发布订阅」，等构建完成（可在「构建日志」看进度）。</li>
+<li><span class="step-num">4</span><b>复制链接</b>：在主页的「HTTPS 订阅地址」里点击对应格式的链接即可复制。</li>
+<li><span class="step-num">5</span><b>导入客户端</b>：把链接粘贴到 Clash / Shadowrocket 等客户端的订阅（配置）里并更新，选好节点即可使用。</li>
+</ol>
+<p class="small text-secondary mb-0">没有机场订阅也可以只用「单节点」：粘贴节点分享链接（ss://、vmess://、vless://、trojan://、hysteria2://、anytls:// 等）添加，然后构建。</p>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-grid"></i> 各页面说明</h2>
+<ul>
+<li><b>主页</b>：你的三条订阅链接（Clash / V2Ray / Shadowrocket，点击复制）、构建按钮、推荐客户端列表。</li>
+<li><b>订阅管理</b>：管理机场订阅源——添加、编辑、启用/停用；「拉取最新」可立即重新拉取该订阅的节点；编辑时可勾选该订阅的节点加入哪些策略组（默认加入全部公共组）。</li>
+<li><b>单节点</b>：粘贴分享链接添加零散节点，可改名、停用、设置加入的策略组。</li>
+<li><b>节点管理</b>：查看全部节点，按来源/国家/状态筛选和搜索；可改名、停用某个节点、调整它加入的策略组。改完记得重新构建。</li>
+<li><b>分组管理</b>：策略组就是客户端里选节点的列表。类型有手动选择、自动选择（测速选最快）、故障转移（坏了自动换）。<b>公共组</b>是模板，新用户注册时自动获得一份；<b>私有组</b>只有自己可见。所有国家的组在界面上合并显示为一个「国家分组」。组里的「包含国家分组」勾上后，该组可直接选某个国家组。</li>
+<li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
+<li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
+<li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
+<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户、生成注册码。</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-phone"></i> 客户端导入</h2>
+<ul>
+<li><b>Clash 系列</b>（Clash Verge、FlClash、Clash Meta 等）：配置 → 新建 → 粘贴 Clash 订阅链接 → 更新。</li>
+<li><b>Shadowrocket（小火箭）</b>：首页右上角 + → 类型选 Subscribe → 粘贴 Shadowrocket 链接。</li>
+<li><b>V2Ray 系列</b>（v2rayNG、v2rayN 等）：订阅 → 添加订阅链接 → 更新订阅。</li>
+<li>下载的订阅文件名是你的用户名（如 <code>alice.yaml</code>），方便区分。</li>
+<li>主页的「推荐客户端」卡片按平台列出了常用客户端及官网链接。</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-arrow-repeat"></i> 更新机制</h2>
+<ul>
+<li>系统每 6 小时自动拉取全部订阅并重新构建，你的订阅链接不变，客户端更新订阅即可拿到最新节点。</li>
+<li>你手动改了订阅、节点、分组或规则后，需要点「立即构建并发布订阅」才会生效，之后在客户端更新一次订阅。</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-question-circle"></i> 常见问题</h2>
+<ul>
+<li><b>订阅里没有节点</b>：检查是否已添加订阅链接（主页会有提醒），以及是否构建成功（看构建日志）。</li>
+<li><b>改了设置没生效</b>：先点「立即构建并发布订阅」，再在客户端更新订阅；两者缺一不可。</li>
+<li><b>某个节点超时</b>：在客户端里对分组做一次测速，换一个节点；自动选择/故障转移组会自动避开坏节点。机场节点本身失效时，等下次自动拉取或联系机场。</li>
+<li><b>某个网站打不开</b>：在「个人规则」里给它加一条规则（指定走某个组或直连），构建后更新订阅再试。</li>
+<li><b>忘记密码</b>：登录页没有自助找回，请联系管理员重置。</li>
+<li><b>注册提示未开放</b>：注册需要管理员发放的注册码，没有注册码时无法注册。</li>
+</ul>
+</div></div>
+</div>
+
+<div class="lang-en" style="display:none">
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-info-circle"></i> What is this</h2>
+<p class="mb-1">Merge multiple airport subscriptions and loose single nodes into <b>one</b> subscription with unified groups and routing rules, generated in Clash, V2Ray and Shadowrocket formats. Import a single link in your client and route traffic per service (Google, Meta, Claude, Apple, AI, YouTube, …) automatically.</p>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-rocket-takeoff"></i> Quick start (5 steps)</h2>
+<ol class="mb-1">
+<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password and the code.</li>
+<li><span class="step-num">2</span><b>Add a subscription</b>: go to “Subscriptions”, click “Add Subscription”, paste your airport subscription URL and save.</li>
+<li><span class="step-num">3</span><b>Build</b>: back on “Home”, click “Build &amp; Publish Now” and wait for the build (see “Build Log” for progress).</li>
+<li><span class="step-num">4</span><b>Copy the link</b>: click a link under “HTTPS Subscription URLs” on Home to copy it.</li>
+<li><span class="step-num">5</span><b>Import into your client</b>: paste the link into Clash / Shadowrocket etc. as a subscription/profile and update.</li>
+</ol>
+<p class="small text-secondary mb-0">No airport subscription? Use “Single Nodes” instead: paste node share links (ss://, vmess://, vless://, trojan://, hysteria2://, anytls://, …), then build.</p>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-grid"></i> Pages</h2>
+<ul>
+<li><b>Home</b>: your three subscription links (Clash / V2Ray / Shadowrocket, click to copy), the build button, and recommended clients.</li>
+<li><b>Subscriptions</b>: manage airport sources — add, edit, enable/disable; “Fetch Latest” re-pulls a source immediately; when editing, choose which groups its nodes join (all public groups by default).</li>
+<li><b>Single Nodes</b>: add loose nodes by share link; rename, disable, or set their groups.</li>
+<li><b>Nodes</b>: browse all nodes, filter by source/country/status, search; rename, disable, or change group membership. Rebuild after changes.</li>
+<li><b>Groups</b>: policy groups are the node lists you pick from in the client — manual select, auto-select (fastest by latency), or fallback. <b>Public groups</b> are templates copied to new users at registration; <b>private groups</b> are visible only to you. All country groups appear as one “Country Groups” entry. “Include Country Groups” lets a group reference the country groups.</li>
+<li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
+<li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
+<li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
+<li><b>Accounts / Reg Codes</b> (admin only): view users and generate registration codes.</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-phone"></i> Importing into clients</h2>
+<ul>
+<li><b>Clash family</b> (Clash Verge, FlClash, Clash Meta, …): Profiles → New → paste the Clash link → update.</li>
+<li><b>Shadowrocket</b>: + (top right) → type Subscribe → paste the Shadowrocket link.</li>
+<li><b>V2Ray family</b> (v2rayNG, v2rayN, …): Subscriptions → add the V2Ray link → update.</li>
+<li>Downloaded subscription files are named after your username (e.g. <code>alice.yaml</code>).</li>
+<li>The “Recommended Clients” card on Home lists popular clients per platform with official links.</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-arrow-repeat"></i> Updates</h2>
+<ul>
+<li>The system re-fetches all sources and rebuilds every 6 hours; your links stay the same — just update the subscription in your client.</li>
+<li>After changing subscriptions, nodes, groups or rules, click “Build &amp; Publish Now”, then update the subscription in your client.</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-question-circle"></i> FAQ</h2>
+<ul>
+<li><b>No nodes in the subscription</b>: make sure you added a subscription source (Home warns you) and the build succeeded (check the Build Log).</li>
+<li><b>Changes have no effect</b>: you need both steps — “Build &amp; Publish Now”, then update the subscription in your client.</li>
+<li><b>A node times out</b>: run a latency test in your client and switch nodes; auto-select/fallback groups avoid dead nodes automatically.</li>
+<li><b>A website won’t load</b>: add a Personal Rule for it (a specific group or DIRECT), rebuild, update, retry.</li>
+<li><b>Forgot password</b>: there is no self-service reset; contact the admin.</li>
+<li><b>Registration closed</b>: registration requires a code from the admin.</li>
+</ul>
+</div></div>
+</div>
+
+</div>
+<script>
+let PANEL_LANG = 'zh';
+try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
+function toggleLang(){
+  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
+  try{ localStorage.setItem('panelLang', next); }catch(e){}
+  location.reload();
+}
+(function(){
+  if(PANEL_LANG !== 'en') return;
+  document.title = 'User Guide · Multi-Subscription Group Manager';
+  const lbl = document.getElementById('langBtnLabel');
+  if(lbl) lbl.textContent = '中';
+  document.querySelectorAll('.lang-zh').forEach(el=>el.style.display='none');
+  document.querySelectorAll('.lang-en').forEach(el=>el.style.display='');
+})();
+</script>
+</body></html>"""
 
 
 APP_HTML = r"""<!DOCTYPE html>
@@ -1068,7 +1246,10 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <h2 class="card-title h5 mb-0">HTTPS 订阅地址（点击复制）</h2>
+      <div class="d-flex gap-2">
+      <a class="btn btn-outline-primary" href="__PREFIX__/guide" target="_blank"><i class="bi bi-book"></i> 使用说明</a>
       <button class="btn btn-primary" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
+      </div>
     </div>
     <div id="noSourceAlert" class="alert alert-warning mt-3 mb-0" style="display:none">
       <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接，构建出的订阅将没有节点。请至少添加一个订阅链接。
@@ -1173,7 +1354,7 @@ const I18N_EN = {
 '保存':'Save','取消':'Cancel','确定':'OK','确认':'Confirm','删除':'Delete','编辑':'Edit','添加':'Add','新建':'New',
 '复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取最新':'Fetch Latest','拉取中':'Fetching','查看节点':'View Nodes',
 '重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
-'全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','生成注册码':'Generate Code',
+'全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','生成注册码':'Generate Code',
 '添加注册码':'Add Code','添加订阅':'Add Subscription','添加单节点':'Add Single Node','添加规则':'Add Rule',
 '添加个人规则':'Add Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
 '登录':'Log In','注册':'Register','编辑订阅源':'Edit Subscription','添加订阅源':'Add Subscription',
@@ -2382,6 +2563,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == '/guide':
+            return self.send_html(200, GUIDE_HTML.replace('__PREFIX__', PREFIX))
         if path == '/captcha':
             code, cap = make_captcha()
             data = captcha_svg(code)
