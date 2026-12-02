@@ -1,0 +1,13 @@
+# 运行时数据，绝不入库
+panel.db
+panel.db-wal
+panel.db-shm
+_subs/
+_archive/
+published/
+merged_*.yaml
+shadowrocket_*.txt
+shadowrocket_*.conf
+v2ray*.txt
+*.tmp
+__pycache__/
