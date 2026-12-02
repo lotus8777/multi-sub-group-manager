@@ -151,6 +151,50 @@ def make_session(username: str = None) -> str:
     return f"{payload}.{sig}"
 
 
+CAPTCHA_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+
+
+def make_captcha():
+    """生成验证码：返回 (code, cookie 值)。cookie 为 exp.hmac，无状态校验，5 分钟有效。"""
+    code = ''.join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(4))
+    exp = str(int(time.time()) + 300)
+    sig = hmac.new(CFG['session_secret'].encode(), f'{code.lower()}|{exp}'.encode(), hashlib.sha256).hexdigest()
+    return code, f'{exp}.{sig}'
+
+
+def verify_captcha(cookie_val: str, answer: str) -> bool:
+    try:
+        exp_s, sig = str(cookie_val or '').split('.', 1)
+        if int(exp_s) < time.time():
+            return False
+        expect = hmac.new(CFG['session_secret'].encode(),
+                          f'{str(answer or "").strip().lower()}|{exp_s}'.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expect, sig)
+    except Exception:
+        return False
+
+
+def captcha_svg(code: str) -> bytes:
+    """把验证码渲染成带干扰线与旋转字符的 SVG（纯标准库，无图片依赖）。"""
+    colors = ['#B8860B', '#2563eb', '#dc2626', '#059669', '#7c3aed', '#334155']
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="120" height="44" viewBox="0 0 120 44">',
+             '<rect width="120" height="44" fill="#f4f6fa"/>']
+    for _ in range(4):
+        x1, y1 = secrets.randbelow(120), secrets.randbelow(44)
+        x2, y2 = secrets.randbelow(120), secrets.randbelow(44)
+        parts.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{secrets.choice(colors)}" stroke-width="1" opacity="0.45"/>')
+    for i, ch in enumerate(code):
+        x = 14 + i * 26
+        y = 30 + secrets.randbelow(7) - 3
+        rot = secrets.randbelow(41) - 20
+        parts.append(f'<text x="{x}" y="{y}" font-family="monospace" font-size="24" font-weight="bold" '
+                     f'fill="{secrets.choice(colors)}" transform="rotate({rot} {x} {y})">{ch}</text>')
+    for _ in range(24):
+        parts.append(f'<circle cx="{secrets.randbelow(120)}" cy="{secrets.randbelow(44)}" r="1" fill="{secrets.choice(colors)}" opacity="0.5"/>')
+    parts.append('</svg>')
+    return ''.join(parts).encode('utf-8')
+
+
 def canonical_username(typed: str):
     """按大小写不敏感匹配返回数据库中的标准用户名；不存在返回 None。"""
     t = str(typed or '').strip().lower()
@@ -534,30 +578,60 @@ def verify_session(token: str) -> bool:
 
 LOGIN_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>订阅与规则管理登录</title>
+<title>多订阅分组管理登录</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<style>.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}.bg-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:-1}</style>
+<style>
+.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
+.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
+.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
+.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
+.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
+.auth-card .input-group-text{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-right:none;color:#d9a92b;border-radius:12px 0 0 12px}
+html[data-bs-theme=light] .auth-card .input-group-text{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:12px;padding:.62rem .8rem}
+.auth-card .input-group .form-control{border-left:none;border-radius:0 12px 12px 0}
+html[data-bs-theme=light] .auth-card .form-control{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control::placeholder{color:inherit;opacity:.5}
+.auth-card .form-control:focus{background:rgba(255,255,255,.12);border-color:#d9a92b;box-shadow:0 0 0 .2rem rgba(217,169,43,.25);color:inherit}
+html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255,255,.8)}
+.auth-btn{background:linear-gradient(135deg,#d9a92b,#B8860B);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.12em;color:#fff;box-shadow:0 10px 22px rgba(184,134,11,.4)}
+.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#e3b63a,#a5790a);color:#fff}
+.auth-link{color:#d9a92b;text-decoration:none;font-size:.9rem}
+.auth-link:hover{color:#e8c35a;text-decoration:underline}
+.cap-img{height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.25);cursor:pointer;background:#f4f6fa}
+</style>
 </head><body class="d-flex align-items-center justify-content-center min-vh-100">
 <video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
-<div class="card shadow" style="width:320px">
-<div class="card-body p-4">
+<div class="auth-card">
+<div class="p-4 p-sm-5">
+<div class="text-center">
+<div class="auth-logo"><i class="bi bi-globe2"></i></div>
+<div class="auth-title">多订阅分组管理</div>
+<div class="auth-sub">订阅融合与分流规则管理</div>
+</div>
 <form method="POST" action="__PREFIX__/login">
-<h2 class="h5 text-info mb-3"><i class="bi bi-shield-lock"></i> 节点与规则管理后台</h2>
 __ERR__
-<div class="mb-3"><input type="text" class="form-control" name="username" placeholder="用户名" autocomplete="username" autofocus></div>
-<div class="mb-3"><input type="password" class="form-control" name="password" placeholder="请输入密码" autocomplete="current-password" required></div>
-<button type="submit" class="btn btn-primary w-100">登录</button>
-<div class="text-center mt-2"><a href="__PREFIX__/register">注册账号</a></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名" autocomplete="username" autofocus></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="请输入密码" autocomplete="current-password" required></div>
+<div class="d-flex gap-2 mb-3">
+<div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
+<img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
+</div>
+<button type="submit" class="btn auth-btn w-100">登录</button>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a></div>
 </form>
 </div>
 </div>
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'订阅与规则管理登录':'Subscription & Rules Admin Login','节点与规则管理后台':'Node & Rules Admin','用户名':'Username',
+'多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -594,6 +668,10 @@ function toggleLang(){
   document.querySelectorAll('[placeholder]').forEach(el=>{
     const v = el.getAttribute('placeholder');
     if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
+  });
+  document.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
   });
 })();
 </script>
@@ -606,22 +684,48 @@ REGISTER_HTML = """<!DOCTYPE html>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<style>.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}.bg-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:-1}</style>
+<style>
+.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
+.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
+.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
+.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
+.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
+.auth-card .input-group-text{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-right:none;color:#d9a92b;border-radius:12px 0 0 12px}
+html[data-bs-theme=light] .auth-card .input-group-text{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:12px;padding:.62rem .8rem}
+.auth-card .input-group .form-control{border-left:none;border-radius:0 12px 12px 0}
+html[data-bs-theme=light] .auth-card .form-control{background:rgba(255,255,255,.55);border-color:rgba(30,40,60,.14)}
+.auth-card .form-control::placeholder{color:inherit;opacity:.5}
+.auth-card .form-control:focus{background:rgba(255,255,255,.12);border-color:#d9a92b;box-shadow:0 0 0 .2rem rgba(217,169,43,.25);color:inherit}
+html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255,255,.8)}
+.auth-btn{background:linear-gradient(135deg,#d9a92b,#B8860B);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.12em;color:#fff;box-shadow:0 10px 22px rgba(184,134,11,.4)}
+.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#e3b63a,#a5790a);color:#fff}
+.auth-link{color:#d9a92b;text-decoration:none;font-size:.9rem}
+.auth-link:hover{color:#e8c35a;text-decoration:underline}
+.cap-img{height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.25);cursor:pointer;background:#f4f6fa}
+</style>
 </head><body class="d-flex align-items-center justify-content-center min-vh-100">
 <video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
-<div class="card shadow" style="width:340px">
-<div class="card-body p-4">
-<h2 class="h5 text-info mb-3"><i class="bi bi-person-plus"></i> 注册账号</h2>
+<div class="auth-card">
+<div class="p-4 p-sm-5">
+<div class="text-center">
+<div class="auth-logo"><i class="bi bi-person-plus"></i></div>
+<div class="auth-title">注册账号</div>
+<div class="auth-sub">订阅融合与分流规则管理</div>
+</div>
 __ERR__
 __FORM__
-<div class="text-center mt-2"><a href="__PREFIX__/">返回登录</a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
 </div>
 </div>
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'订阅与规则管理登录':'Subscription & Rules Admin Login','节点与规则管理后台':'Node & Rules Admin','用户名':'Username',
+'多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -659,17 +763,21 @@ function toggleLang(){
     const v = el.getAttribute('placeholder');
     if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('placeholder', I18N_EN[v.trim()]);
   });
+  document.querySelectorAll('[title]').forEach(el=>{
+    const v = el.getAttribute('title');
+    if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
+  });
 })();
 </script>
 </body></html>"""
 
 
 REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
-<div class="mb-3"><input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus></div>
-<div class="mb-3"><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
-<div class="mb-3"><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
-<div class="mb-3"><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
-<button type="submit" class="btn btn-primary w-100">注册</button>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-key"></i></span><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
+<button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
 
 
@@ -2274,6 +2382,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == '/captcha':
+            code, cap = make_captcha()
+            data = captcha_svg(code)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/svg+xml')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Set-Cookie', f"cap={cap}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=300")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ('', '/'):
             if not self.is_authed():
                 return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
@@ -2405,6 +2524,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if rec[1] > time.time():
                 return self.send_html(429, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
             form = urllib.parse.parse_qs(raw)
+            cap_cookie = ''
+            for _part in (self.headers.get('Cookie') or '').split(';'):
+                _part = _part.strip()
+                if _part.startswith('cap='):
+                    cap_cookie = _part[4:]
+            if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
+                rec[0] += 1
+                if rec[0] >= 5:
+                    rec[1] = time.time() + 900
+                    rec[0] = 0
+                FAILED_LOGINS[ip] = rec
+                return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">验证码不正确</div>'))
             pw = (form.get('password') or [''])[0]
             username = (form.get('username') or [''])[0].strip()
             ok = verify_user_password(username, pw) if username else verify_password(pw)
