@@ -15,32 +15,86 @@ Nested values (pgroups lists, clash proxy dicts) are stored as JSON text in
 columns; NULL means "key absent" so the old absent-vs-empty semantics survive.
 """
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+
+ADMIN_USER = 'admin'  # fallback only: the real admin is the first registered user
+
+
+def get_admin_user(root):
+    """管理员用户名：is_admin 标记的用户；无标记时取最早注册的；都没有时回退常量。"""
+    try:
+        init_db(root)
+        with _conn(root) as con:
+            row = con.execute('SELECT username FROM users WHERE is_admin = 1 LIMIT 1').fetchone()
+            if row:
+                return row[0]
+            row = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
+            if row:
+                return row[0]
+    except Exception:
+        pass
+    return ADMIN_USER
+
+
+def is_admin(root, username):
+    """该用户是否为管理员（全系统只有一个）。"""
+    if not username:
+        return False
+    try:
+        init_db(root)
+        with _conn(root) as con:
+            row = con.execute('SELECT is_admin FROM users WHERE username = ? COLLATE NOCASE',
+                              (str(username),)).fetchone()
+            if row:
+                return bool(row[0])
+    except Exception:
+        pass
+    return str(username) == get_admin_user(root)
 
 DB_NAME = 'panel.db'
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS builtin_rules (
+    key TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '',
+    match TEXT NOT NULL DEFAULT '', default_target TEXT NOT NULL DEFAULT '',
+    sort INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sources (
-    id TEXT PRIMARY KEY, name TEXT, url TEXT, ai INTEGER, insecure INTEGER,
-    enabled INTEGER, pgroups TEXT, sort INTEGER);
+    owner TEXT NOT NULL DEFAULT 'admin', id TEXT, name TEXT, url TEXT, ai INTEGER,
+    insecure INTEGER, enabled INTEGER, pgroups TEXT, sort INTEGER,
+    PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS single_nodes (
-    id TEXT PRIMARY KEY, name TEXT, link TEXT, clash TEXT, enabled INTEGER,
-    groups_json TEXT, pgroups TEXT, region TEXT, created TEXT, sort INTEGER);
+    owner TEXT NOT NULL DEFAULT 'admin', id TEXT, name TEXT, link TEXT, clash TEXT,
+    enabled INTEGER, groups_json TEXT, pgroups TEXT, region TEXT, created TEXT,
+    sort INTEGER, PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS node_overrides (
-    id TEXT PRIMARY KEY, enabled INTEGER, groups_json TEXT, pgroups TEXT);
+    owner TEXT NOT NULL DEFAULT 'admin', id TEXT, enabled INTEGER, groups_json TEXT,
+    pgroups TEXT, PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS custom_rules (
-    rowid INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, value TEXT,
-    target TEXT, enabled INTEGER, comment TEXT, sort INTEGER);
+    rowid INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL DEFAULT 'admin',
+    type TEXT, value TEXT, target TEXT, enabled INTEGER, comment TEXT, sort INTEGER);
 CREATE TABLE IF NOT EXISTS rule_overrides (
-    key TEXT PRIMARY KEY, target TEXT, enabled INTEGER, sort INTEGER);
+    owner TEXT NOT NULL DEFAULT 'admin', key TEXT, target TEXT, enabled INTEGER,
+    sort INTEGER, PRIMARY KEY (owner, key));
 CREATE TABLE IF NOT EXISTS custom_groups (
-    name TEXT PRIMARY KEY, type TEXT, interval INTEGER, tolerance INTEGER,
-    url TEXT, sort INTEGER);
+    owner TEXT NOT NULL DEFAULT 'admin', name TEXT, type TEXT, interval INTEGER,
+    tolerance INTEGER, url TEXT, sort INTEGER,
+    visibility TEXT NOT NULL DEFAULT 'private', region TEXT NOT NULL DEFAULT '',
+    prefix TEXT, include_country TEXT NOT NULL DEFAULT '', suffix TEXT,
+    wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name));
 CREATE TABLE IF NOT EXISTS fetch_meta (
-    sid TEXT PRIMARY KEY, time TEXT, count INTEGER, ok INTEGER, error TEXT);
+    owner TEXT NOT NULL DEFAULT 'admin', sid TEXT, time TEXT, count INTEGER,
+    ok INTEGER, error TEXT, PRIMARY KEY (owner, sid));
+CREATE TABLE IF NOT EXISTS users (
+    username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
+    sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS reg_codes (
+    code TEXT PRIMARY KEY, max_uses INTEGER NOT NULL DEFAULT 0,
+    used INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT, created TEXT);
 """
 
 
@@ -60,9 +114,207 @@ def _conn(root):
         con.close()
 
 
+# tables that gained an owner column (multi-user isolation); existing rows
+# belong to the admin account.
+_OWNED_TABLES = {
+    'sources': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT, url TEXT,'
+                ' ai INTEGER, insecure INTEGER, enabled INTEGER, pgroups TEXT,'
+                ' sort INTEGER, PRIMARY KEY (owner, id))',
+                ['id', 'name', 'url', 'ai', 'insecure', 'enabled', 'pgroups', 'sort']),
+    'single_nodes': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT,'
+                     ' link TEXT, clash TEXT, enabled INTEGER, groups_json TEXT,'
+                     ' pgroups TEXT, region TEXT, created TEXT, sort INTEGER,'
+                     ' PRIMARY KEY (owner, id))',
+                     ['id', 'name', 'link', 'clash', 'enabled', 'groups_json',
+                      'pgroups', 'region', 'created', 'sort']),
+    'node_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT,'
+                       ' enabled INTEGER, groups_json TEXT, pgroups TEXT,'
+                       ' PRIMARY KEY (owner, id))',
+                       ['id', 'enabled', 'groups_json', 'pgroups']),
+    'rule_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', key TEXT,'
+                       ' target TEXT, enabled INTEGER, sort INTEGER,'
+                       ' PRIMARY KEY (owner, key))',
+                       ['key', 'target', 'enabled', 'sort']),
+    'custom_groups': ('(owner TEXT NOT NULL DEFAULT \'admin\', name TEXT, type TEXT,'
+                      ' interval INTEGER, tolerance INTEGER, url TEXT, sort INTEGER,'
+                      ' visibility TEXT NOT NULL DEFAULT \'private\', region TEXT NOT NULL DEFAULT \'\','
+                      ' prefix TEXT, include_country TEXT NOT NULL DEFAULT \'\', suffix TEXT,'
+                      ' wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name))',
+                      ['name', 'type', 'interval', 'tolerance', 'url', 'sort']),
+    'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'admin\', sid TEXT, time TEXT,'
+                   ' count INTEGER, ok INTEGER, error TEXT, PRIMARY KEY (owner, sid))',
+                   ['sid', 'time', 'count', 'ok', 'error']),
+}
+
+
+def _table_cols(con, table):
+    return [r[1] for r in con.execute(f'PRAGMA table_info({table})')]
+
+
+def _migrate(con):
+    for table, (ddl, cols) in _OWNED_TABLES.items():
+        if 'owner' in _table_cols(con, table):
+            continue
+        col_list = ', '.join(cols)
+        con.execute(f'CREATE TABLE {table}_new {ddl}')
+        con.execute(f"INSERT INTO {table}_new (owner, {col_list})"
+                    f" SELECT '{ADMIN_USER}', {col_list} FROM {table}")
+        con.execute(f'DROP TABLE {table}')
+        con.execute(f'ALTER TABLE {table}_new RENAME TO {table}')
+    # custom_rules keeps its rowid PK; just add the column
+    if 'owner' not in _table_cols(con, 'custom_rules'):
+        con.execute("ALTER TABLE custom_rules ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin'")
+    # custom_groups: unified group model (visibility/region/prefix/...)
+    _cg_cols = _table_cols(con, 'custom_groups')
+    for _col, _ddl in (('visibility', "TEXT NOT NULL DEFAULT 'private'"),
+                       ('region', "TEXT NOT NULL DEFAULT ''"),
+                       ('prefix', 'TEXT'),
+                       ('include_country', "TEXT NOT NULL DEFAULT ''"),
+                       ('suffix', 'TEXT'),
+                       ('wide', 'INTEGER NOT NULL DEFAULT 0')):
+        if _col not in _cg_cols:
+            con.execute(f'ALTER TABLE custom_groups ADD COLUMN {_col} {_ddl}')
+    # users: admin flag — the first registered user is the (only) admin
+    if 'is_admin' not in _table_cols(con, 'users'):
+        con.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+    if not con.execute('SELECT 1 FROM users WHERE is_admin = 1').fetchone():
+        first = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
+        if first:
+            con.execute('UPDATE users SET is_admin = 1 WHERE username = ?', (first[0],))
+    # users: per-user subscription token
+    if 'sub_token' not in _table_cols(con, 'users'):
+        con.execute('ALTER TABLE users ADD COLUMN sub_token TEXT')
+    for (username,) in con.execute(
+            'SELECT username FROM users WHERE sub_token IS NULL OR sub_token = \'\'').fetchall():
+        con.execute('UPDATE users SET sub_token = ? WHERE username = ?',
+                    (secrets.token_hex(16), username))
+
+
+# ---- unified groups: public templates seeded once, copied to each user ----
+# region: '' any / country code / 'OTHER' / 'ASIA' / 'NOT_HK' / 'NONE' (no node members)
+# prefix/suffix: proxy names (groups or DIRECT/REJECT) prepended/appended
+# include_country: '' / 'all' / 'no_hk' / 'asian' — insert emitted country groups
+SEED_GROUPS = [
+    {'name': '自动选择', 'type': 'url-test', 'interval': 180, 'tolerance': 25, 'include_country': 'no_hk', 'sort': 10},
+    {'name': '专线自动选择', 'type': 'url-test', 'interval': 300, 'tolerance': 50, 'sort': 20},
+    {'name': '纯净专线', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 30},
+    {'name': 'Meta', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 40},
+    {'name': 'Claude', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 50},
+    {'name': 'Apple', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 60},
+    {'name': 'Google', 'type': 'select', 'sort': 70},
+    {'name': 'YouTube', 'type': 'select', 'prefix': ['自动选择', '漏网之鱼', '故障转移', 'DIRECT'], 'include_country': 'all', 'sort': 80},
+    {'name': 'Telegram', 'type': 'select', 'prefix': ['自动选择', '漏网之鱼', '故障转移', 'DIRECT'], 'include_country': 'all', 'sort': 90},
+    {'name': '漏网之鱼', 'type': 'select', 'prefix': ['自动选择', '故障转移', 'DIRECT'], 'include_country': 'all', 'sort': 100},
+    {'name': '故障转移', 'type': 'fallback', 'interval': 300, 'suffix': ['DIRECT'], 'sort': 110},
+    {'name': '挖矿专用', 'type': 'url-test', 'interval': 180, 'tolerance': 25, 'sort': 120},
+    {'name': 'Rejected', 'type': 'select', 'region': 'NONE', 'prefix': ['REJECT', 'REJECT-DROP', 'DIRECT', '自动选择'], 'sort': 130},
+] + [
+    {'name': f'{c}自动选择', 'type': 'url-test', 'interval': 180, 'tolerance': 25,
+     'region': c, 'wide': 1 if c == 'HK' else 0, 'sort': 200 + i}
+    for i, c in enumerate(('US', 'JP', 'SG', 'TW', 'KR', 'HK', 'GB', 'IN', 'DE'))
+] + [
+    {'name': '其他国家自动选择', 'type': 'url-test', 'interval': 180, 'tolerance': 25, 'region': 'OTHER', 'sort': 290},
+]
+
+
+def _insert_group(con, owner, g):
+    con.execute(
+        'INSERT OR IGNORE INTO custom_groups (owner, name, type, interval, tolerance, url,'
+        ' sort, visibility, region, prefix, include_country, suffix, wide)'
+        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (owner, g['name'], g.get('type', 'select'), g.get('interval'), g.get('tolerance'),
+         g.get('url'), g.get('sort', 500), g.get('visibility', 'private'),
+         g.get('region', ''), _jdump(g.get('prefix')), g.get('include_country', ''),
+         _jdump(g.get('suffix')), 1 if g.get('wide') else 0))
+
+
+def copy_public_groups(root, username):
+    """把管理员的公共组模板复制一份到该用户名下（已有的同名组不覆盖）。"""
+    init_db(root)
+    admin_name = get_admin_user(root)
+    with _conn(root) as con:
+        rows = con.execute(
+            'SELECT name, type, interval, tolerance, url, sort, region, prefix,'
+            ' include_country, suffix, wide FROM custom_groups'
+            ' WHERE owner = ? AND visibility = ?', (admin_name, 'public')).fetchall()
+        for name, gtype, interval, tolerance, url, sort, region, prefix, inc, suffix, wide in rows:
+            _insert_group(con, username, {
+                'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance,
+                'url': url, 'sort': sort, 'visibility': 'public', 'region': region or '',
+                'prefix': _jload(prefix), 'include_country': inc or '',
+                'suffix': _jload(suffix), 'wide': wide})
+
+
+def _admin_name(con):
+    row = con.execute('SELECT username FROM users WHERE is_admin = 1 LIMIT 1').fetchone()
+    if row:
+        return row[0]
+    row = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
+    return row[0] if row else None
+
+
+def _seed_public_groups(con):
+    admin_name = _admin_name(con)
+    if not admin_name:
+        return  # 还没有注册用户，等第一个用户（管理员）注册后再种子化
+    flag = con.execute("SELECT value FROM config WHERE key = 'groups_v2_seeded'").fetchone()
+    if not flag:
+        n = con.execute('SELECT COUNT(*) FROM custom_groups WHERE owner = ? AND visibility = ?',
+                        (admin_name, 'public')).fetchone()[0]
+        if n == 0:
+            for g in SEED_GROUPS:
+                _insert_group(con, admin_name, {**g, 'visibility': 'public'})
+        con.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('groups_v2_seeded', '1')")
+        users = [r[0] for r in con.execute('SELECT username FROM users').fetchall()]
+        # copy templates to pre-existing users once (later deletions stick)
+        rows = con.execute(
+            'SELECT name, type, interval, tolerance, url, sort, region, prefix,'
+            ' include_country, suffix, wide FROM custom_groups'
+            ' WHERE owner = ? AND visibility = ?', (admin_name, 'public')).fetchall()
+        for username in users:
+            if username == admin_name:
+                continue
+            for name, gtype, interval, tolerance, url, sort, region, prefix, inc, suffix, wide in rows:
+                _insert_group(con, username, {
+                    'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance,
+                    'url': url, 'sort': sort, 'visibility': 'public', 'region': region or '',
+                    'prefix': _jload(prefix), 'include_country': inc or '',
+                    'suffix': _jload(suffix), 'wide': wide})
+
+
+def _seed_builtin_rules(con):
+    """内置分流规则定义作为初始数据存入 builtin_rules 表（只补缺失，已有行不覆盖）。"""
+    try:
+        from rule_overrides import OVERRIDABLE_RULES
+    except Exception:
+        return
+    for i, e in enumerate(OVERRIDABLE_RULES):
+        con.execute('INSERT OR IGNORE INTO builtin_rules (key, label, match, default_target, sort)'
+                    ' VALUES (?, ?, ?, ?, ?)',
+                    (e['key'], e.get('label', ''), e.get('match', ''), e.get('default', ''), i))
+    flag = con.execute("SELECT value FROM config WHERE key = 'builtin_rules_seeded'").fetchone()
+    if not flag:
+        # 一次性迁移：旧版 config.builtin_defaults（管理员改过的默认分组）并入表
+        row = con.execute("SELECT value FROM config WHERE key = 'builtin_defaults'").fetchone()
+        if row:
+            try:
+                d = json.loads(row[0] or '{}')
+                if isinstance(d, dict):
+                    for k, v in d.items():
+                        con.execute('UPDATE builtin_rules SET default_target = ? WHERE key = ?',
+                                    (str(v), str(k)))
+            except Exception:
+                pass
+            con.execute("DELETE FROM config WHERE key = 'builtin_defaults'")
+        con.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('builtin_rules_seeded', '1')")
+
+
 def init_db(root):
     with _conn(root) as con:
         con.executescript(_SCHEMA)
+        _migrate(con)
+        _seed_public_groups(con)
+        _seed_builtin_rules(con)
 
 
 def _jload(text):
@@ -89,25 +341,58 @@ def save_config(root, cfg):
                         [(str(k), str(v)) for k, v in cfg.items()])
 
 
+def load_builtin_rules(root):
+    """内置规则定义（DB 初始数据 builtin_rules 表；表为空时回退代码 OVERRIDABLE_RULES）。"""
+    init_db(root)
+    with _conn(root) as con:
+        rows = con.execute('SELECT key, label, match, default_target FROM builtin_rules'
+                           ' ORDER BY sort, key').fetchall()
+    if rows:
+        return [{'key': k, 'label': l, 'match': m, 'default': d} for k, l, m, d in rows]
+    from rule_overrides import OVERRIDABLE_RULES
+    return [dict(e) for e in OVERRIDABLE_RULES]
+
+
+def load_builtin_defaults(root):
+    """内置规则默认分组 {key: target}，存 builtin_rules 表。"""
+    return {e['key']: e['default'] for e in load_builtin_rules(root) if e.get('default')}
+
+
+def save_builtin_default(root, key, target):
+    """设置内置规则默认分组；target 为空时恢复为代码初始默认值。"""
+    init_db(root)
+    if not target:
+        from rule_overrides import OVERRIDABLE_RULES
+        target = next((e['default'] for e in OVERRIDABLE_RULES if e['key'] == key), '')
+    with _conn(root) as con:
+        con.execute('UPDATE builtin_rules SET default_target = ? WHERE key = ?',
+                    (str(target), str(key)))
+
+
 # ---------------- sources ----------------
 
-def load_sources_list(root):
+def load_sources_list(root, owner=None):
     init_db(root)
     out = []
     with _conn(root) as con:
-        rows = con.execute(
-            'SELECT id, name, url, ai, insecure, enabled, pgroups FROM sources ORDER BY sort, rowid')
-        for sid, name, url, ai, insecure, enabled, pg in rows:
+        q = ('SELECT owner, id, name, url, ai, insecure, enabled, pgroups FROM sources')
+        args = ()
+        if owner is not None:
+            q += ' WHERE owner = ?'
+            args = (owner,)
+        q += ' ORDER BY owner, sort, rowid'
+        for own, sid, name, url, ai, insecure, enabled, pg in con.execute(q, args):
             rec = {'id': sid, 'name': name, 'url': url, 'ai': bool(ai),
-                   'insecure': bool(insecure), 'enabled': bool(enabled)}
+                   'insecure': bool(insecure), 'enabled': bool(enabled), 'owner': own}
             if pg is not None:
                 rec['pgroups'] = _jload(pg)
             out.append(rec)
     return out
 
 
-def save_sources_list(root, items):
+def save_sources_list(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     seen = set()
     uniq = []
     for it in items:
@@ -118,12 +403,12 @@ def save_sources_list(root, items):
         uniq.append(it)
     items = uniq
     with _conn(root) as con:
-        con.execute('DELETE FROM sources')
+        con.execute('DELETE FROM sources WHERE owner = ?', (owner,))
         for i, it in enumerate(items):
             con.execute(
-                'INSERT INTO sources (id, name, url, ai, insecure, enabled, pgroups, sort)'
-                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (str(it.get('id', '')), str(it.get('name', '')), str(it.get('url', '')),
+                'INSERT INTO sources (owner, id, name, url, ai, insecure, enabled, pgroups, sort)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (owner, str(it.get('id', '')), str(it.get('name', '')), str(it.get('url', '')),
                  1 if it.get('ai') else 0, 1 if it.get('insecure') else 0,
                  1 if it.get('enabled', True) else 0,
                  _jdump(it['pgroups']) if 'pgroups' in it else None, i))
@@ -131,16 +416,20 @@ def save_sources_list(root, items):
 
 # ---------------- single nodes ----------------
 
-def load_single_nodes_list(root):
+def load_single_nodes_list(root, owner=None):
     init_db(root)
     out = []
     with _conn(root) as con:
-        rows = con.execute(
-            'SELECT id, name, link, clash, enabled, groups_json, pgroups, region, created'
-            ' FROM single_nodes ORDER BY sort, rowid')
-        for nid, name, link, clash, enabled, groups, pg, region, created in rows:
+        q = ('SELECT owner, id, name, link, clash, enabled, groups_json, pgroups, region, created'
+             ' FROM single_nodes')
+        args = ()
+        if owner is not None:
+            q += ' WHERE owner = ?'
+            args = (owner,)
+        q += ' ORDER BY owner, sort, rowid'
+        for own, nid, name, link, clash, enabled, groups, pg, region, created in con.execute(q, args):
             rec = {'id': nid, 'name': name, 'link': link, 'clash': _jload(clash) or {},
-                   'enabled': bool(enabled)}
+                   'enabled': bool(enabled), 'owner': own}
             if groups is not None:
                 rec['groups'] = _jload(groups)
             if pg is not None:
@@ -153,15 +442,16 @@ def load_single_nodes_list(root):
     return out
 
 
-def save_single_nodes_list(root, items):
+def save_single_nodes_list(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     with _conn(root) as con:
-        con.execute('DELETE FROM single_nodes')
+        con.execute('DELETE FROM single_nodes WHERE owner = ?', (owner,))
         for i, it in enumerate(items):
             con.execute(
-                'INSERT INTO single_nodes (id, name, link, clash, enabled, groups_json,'
-                ' pgroups, region, created, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (str(it.get('id', '')), str(it.get('name', '')), str(it.get('link', '')),
+                'INSERT INTO single_nodes (owner, id, name, link, clash, enabled, groups_json,'
+                ' pgroups, region, created, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (owner, str(it.get('id', '')), str(it.get('name', '')), str(it.get('link', '')),
                  _jdump(it.get('clash') or {}), 1 if it.get('enabled', True) else 0,
                  _jdump(it['groups']) if 'groups' in it else None,
                  _jdump(it['pgroups']) if 'pgroups' in it else None,
@@ -170,12 +460,14 @@ def save_single_nodes_list(root, items):
 
 # ---------------- node overrides ----------------
 
-def load_node_overrides(root):
+def load_node_overrides(root, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     out = {}
     with _conn(root) as con:
         for nid, enabled, groups, pg in con.execute(
-                'SELECT id, enabled, groups_json, pgroups FROM node_overrides'):
+                'SELECT id, enabled, groups_json, pgroups FROM node_overrides'
+                ' WHERE owner = ?', (owner,)):
             ov = {}
             if enabled is not None:
                 ov['enabled'] = bool(enabled)
@@ -188,17 +480,18 @@ def load_node_overrides(root):
     return out
 
 
-def save_node_overrides(root, items):
+def save_node_overrides(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     with _conn(root) as con:
-        con.execute('DELETE FROM node_overrides')
+        con.execute('DELETE FROM node_overrides WHERE owner = ?', (owner,))
         for nid, ov in (items or {}).items():
             if not isinstance(ov, dict) or not ov:
                 continue
             con.execute(
-                'INSERT INTO node_overrides (id, enabled, groups_json, pgroups)'
-                ' VALUES (?, ?, ?, ?)',
-                (str(nid),
+                'INSERT INTO node_overrides (owner, id, enabled, groups_json, pgroups)'
+                ' VALUES (?, ?, ?, ?, ?)',
+                (owner, str(nid),
                  (1 if ov['enabled'] else 0) if 'enabled' in ov else None,
                  _jdump(ov['groups']) if 'groups' in ov else None,
                  _jdump(ov['pgroups']) if 'pgroups' in ov else None))
@@ -206,71 +499,93 @@ def save_node_overrides(root, items):
 
 # ---------------- custom rules ----------------
 
-def load_custom_rules_list(root):
+def load_custom_rules_list(root, owner=None):
     init_db(root)
     with _conn(root) as con:
-        return [{'type': t, 'value': v, 'target': tg, 'enabled': bool(en), 'comment': c or ''}
-                for t, v, tg, en, c in con.execute(
-                    'SELECT type, value, target, enabled, comment FROM custom_rules'
-                    ' ORDER BY sort, rowid')]
+        q = 'SELECT owner, type, value, target, enabled, comment FROM custom_rules'
+        args = ()
+        if owner is not None:
+            q += ' WHERE owner = ?'
+            args = (owner,)
+        q += ' ORDER BY owner, sort, rowid'
+        return [{'type': t, 'value': v, 'target': tg, 'enabled': bool(en), 'comment': c or '',
+                 'owner': own}
+                for own, t, v, tg, en, c in con.execute(q, args)]
 
 
-def save_custom_rules_list(root, items):
+def save_custom_rules_list(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     with _conn(root) as con:
-        con.execute('DELETE FROM custom_rules')
+        con.execute('DELETE FROM custom_rules WHERE owner = ?', (owner,))
         for i, it in enumerate(items):
             con.execute(
-                'INSERT INTO custom_rules (type, value, target, enabled, comment, sort)'
-                ' VALUES (?, ?, ?, ?, ?, ?)',
-                (str(it.get('type', '')), str(it.get('value', '')), str(it.get('target', '')),
+                'INSERT INTO custom_rules (owner, type, value, target, enabled, comment, sort)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (owner, str(it.get('type', '')), str(it.get('value', '')), str(it.get('target', '')),
                  1 if it.get('enabled', True) else 0, str(it.get('comment', '')), i))
 
 
 # ---------------- rule overrides ----------------
 
-def load_rule_overrides_list(root):
+def load_rule_overrides_list(root, owner=None):
     init_db(root)
     with _conn(root) as con:
-        return [{'key': k, 'target': t, 'enabled': bool(en)}
-                for k, t, en in con.execute(
-                    'SELECT key, target, enabled FROM rule_overrides ORDER BY sort, rowid')]
+        q = 'SELECT owner, key, target, enabled FROM rule_overrides'
+        args = ()
+        if owner is not None:
+            q += ' WHERE owner = ?'
+            args = (owner,)
+        q += ' ORDER BY owner, sort, rowid'
+        return [{'key': k, 'target': t, 'enabled': bool(en), 'owner': own}
+                for own, k, t, en in con.execute(q, args)]
 
 
-def save_rule_overrides_list(root, items):
+def save_rule_overrides_list(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     # 同 key 多条时后者生效（与 apply_overrides 的覆盖顺序一致），只保留最后一条
     last = {}
     for it in items:
         last[str(it.get('key', ''))] = it
     items = list(last.values())
     with _conn(root) as con:
-        con.execute('DELETE FROM rule_overrides')
+        con.execute('DELETE FROM rule_overrides WHERE owner = ?', (owner,))
         for i, it in enumerate(items):
             con.execute(
-                'INSERT INTO rule_overrides (key, target, enabled, sort) VALUES (?, ?, ?, ?)',
-                (str(it.get('key', '')), str(it.get('target', '')),
+                'INSERT INTO rule_overrides (owner, key, target, enabled, sort)'
+                ' VALUES (?, ?, ?, ?, ?)',
+                (owner, str(it.get('key', '')), str(it.get('target', '')),
                  1 if it.get('enabled', True) else 0, i))
 
 
 # ---------------- custom groups ----------------
 
-def load_custom_groups_list(root):
+def load_custom_groups_list(root, owner=None):
     init_db(root)
     out = []
     with _conn(root) as con:
-        for name, gtype, interval, tolerance, url in con.execute(
-                'SELECT name, type, interval, tolerance, url FROM custom_groups'
-                ' ORDER BY sort, rowid'):
-            rec = {'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance}
+        q = ('SELECT owner, name, type, interval, tolerance, url, visibility, region,'
+             ' prefix, include_country, suffix, wide FROM custom_groups')
+        args = ()
+        if owner is not None:
+            q += ' WHERE owner = ?'
+            args = (owner,)
+        q += ' ORDER BY owner, sort, rowid'
+        for own, name, gtype, interval, tolerance, url, vis, region, prefix, inc, suffix, wide in con.execute(q, args):
+            rec = {'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance,
+                   'owner': own, 'visibility': vis or 'private', 'region': region or '',
+                   'prefix': _jload(prefix) or [], 'include_country': inc or '',
+                   'suffix': _jload(suffix) or [], 'wide': bool(wide)}
             if url is not None:
                 rec['url'] = url
             out.append(rec)
     return out
 
 
-def save_custom_groups_list(root, items):
+def save_custom_groups_list(root, items, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     seen = set()
     uniq = []
     for it in items:
@@ -281,23 +596,29 @@ def save_custom_groups_list(root, items):
         uniq.append(it)
     items = uniq
     with _conn(root) as con:
-        con.execute('DELETE FROM custom_groups')
+        con.execute('DELETE FROM custom_groups WHERE owner = ?', (owner,))
         for i, it in enumerate(items):
             con.execute(
-                'INSERT INTO custom_groups (name, type, interval, tolerance, url, sort)'
-                ' VALUES (?, ?, ?, ?, ?, ?)',
-                (str(it.get('name', '')), str(it.get('type', 'select')),
-                 it.get('interval'), it.get('tolerance'), it.get('url'), i))
+                'INSERT INTO custom_groups (owner, name, type, interval, tolerance, url, sort,'
+                ' visibility, region, prefix, include_country, suffix, wide)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (owner, str(it.get('name', '')), str(it.get('type', 'select')),
+                 it.get('interval'), it.get('tolerance'), it.get('url'), i,
+                 str(it.get('visibility') or 'private'), str(it.get('region') or ''),
+                 _jdump(it.get('prefix') or None), str(it.get('include_country') or ''),
+                 _jdump(it.get('suffix') or None), 1 if it.get('wide') else 0))
 
 
 # ---------------- fetch meta ----------------
 
-def load_fetch_meta(root):
+def load_fetch_meta(root, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     out = {}
     with _conn(root) as con:
         for sid, ts, count, ok, error in con.execute(
-                'SELECT sid, time, count, ok, error FROM fetch_meta'):
+                'SELECT sid, time, count, ok, error FROM fetch_meta WHERE owner = ?',
+                (owner,)):
             rec = {'time': ts, 'count': count, 'ok': bool(ok)}
             if error is not None:
                 rec['error'] = error
@@ -305,29 +626,195 @@ def load_fetch_meta(root):
     return out
 
 
-def save_fetch_meta(root, meta):
+def save_fetch_meta(root, meta, owner=None):
     init_db(root)
+    owner = owner or get_admin_user(root)
     with _conn(root) as con:
-        con.execute('DELETE FROM fetch_meta')
+        con.execute('DELETE FROM fetch_meta WHERE owner = ?', (owner,))
         for sid, rec in (meta or {}).items():
             con.execute(
-                'INSERT INTO fetch_meta (sid, time, count, ok, error) VALUES (?, ?, ?, ?, ?)',
-                (str(sid), rec.get('time'), rec.get('count'),
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
+                ' VALUES (?, ?, ?, ?, ?, ?)',
+                (owner, str(sid), rec.get('time'), rec.get('count'),
                  1 if rec.get('ok') else 0, rec.get('error')))
 
 
-def record_fetch(root, sid, ok, count=None, error=None):
+def record_fetch(root, sid, ok, count=None, error=None, owner=None):
     from datetime import datetime, timezone
     init_db(root)
+    owner = owner or get_admin_user(root)
     now = datetime.now(timezone.utc).isoformat()
     with _conn(root) as con:
         if ok:
             con.execute(
-                'INSERT INTO fetch_meta (sid, time, count, ok, error) VALUES (?, ?, ?, 1, NULL)'
-                ' ON CONFLICT(sid) DO UPDATE SET time=excluded.time, count=excluded.count,'
-                ' ok=1, error=NULL', (str(sid), now, count))
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
+                ' VALUES (?, ?, ?, ?, 1, NULL)'
+                ' ON CONFLICT(owner, sid) DO UPDATE SET time=excluded.time,'
+                ' count=excluded.count, ok=1, error=NULL', (owner, str(sid), now, count))
         else:
             con.execute(
-                'INSERT INTO fetch_meta (sid, time, count, ok, error) VALUES (?, ?, NULL, 0, ?)'
-                ' ON CONFLICT(sid) DO UPDATE SET time=excluded.time, ok=0, error=excluded.error',
-                (str(sid), now, str(error)[:200]))
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
+                ' VALUES (?, ?, ?, NULL, 0, ?)'
+                ' ON CONFLICT(owner, sid) DO UPDATE SET time=excluded.time, ok=0,'
+                ' error=excluded.error',
+                (owner, str(sid), now, str(error)[:200]))
+
+
+# ---------- users (registered accounts) ----------
+
+def load_users_list(root):
+    init_db(root)
+    with _conn(root) as con:
+        rows = con.execute('SELECT username, created FROM users ORDER BY username').fetchall()
+    return [{'username': r[0], 'created': r[1]} for r in rows]
+
+
+def list_usernames(root):
+    init_db(root)
+    with _conn(root) as con:
+        return [r[0] for r in con.execute('SELECT username FROM users ORDER BY username')]
+
+
+def get_user_token(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT sub_token FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    return row[0] if row else None
+
+
+def get_user_by_token(root, token):
+    if not token:
+        return None
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT username FROM users WHERE sub_token = ?',
+                          (str(token),)).fetchone()
+    return row[0] if row else None
+
+
+def get_user_hash(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT pw_hash FROM users WHERE username = ?', (str(username),)).fetchone()
+    return row[0] if row else None
+
+
+def set_user_hash(root, username, pw_hash):
+    init_db(root)
+    with _conn(root) as con:
+        con.execute('UPDATE users SET pw_hash = ? WHERE username = ?',
+                    (pw_hash, str(username)))
+
+
+def create_user(root, username, pw_hash, created, sub_token=None):
+    """Returns True if created, False if the username already exists."""
+    init_db(root)
+    with _conn(root) as con:
+        try:
+            first = not con.execute('SELECT 1 FROM users LIMIT 1').fetchone()
+            con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin)'
+                        ' VALUES (?, ?, ?, ?, ?)',
+                        (str(username), pw_hash, created,
+                         sub_token or secrets.token_hex(16), 1 if first else 0))
+        except sqlite3.IntegrityError:
+            return False
+    return True
+
+
+def delete_user(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute('DELETE FROM users WHERE username = ?', (str(username),))
+    return cur.rowcount > 0
+
+
+def delete_user_data(root, username):
+    """删除某用户的全部面板数据（订阅源/节点/规则/分组/拉取记录）。"""
+    init_db(root)
+    with _conn(root) as con:
+        for table in ('sources', 'single_nodes', 'node_overrides', 'custom_rules',
+                      'rule_overrides', 'custom_groups', 'fetch_meta'):
+            con.execute(f'DELETE FROM {table} WHERE owner = ?', (str(username),))
+
+
+# ---------- registration codes ----------
+
+def load_reg_codes_list(root):
+    init_db(root)
+    with _conn(root) as con:
+        rows = con.execute(
+            'SELECT code, max_uses, used, enabled, note, created FROM reg_codes'
+            ' ORDER BY created, code').fetchall()
+    return [{'code': r[0], 'max_uses': r[1], 'used': r[2], 'enabled': bool(r[3]),
+             'note': r[4] or '', 'created': r[5]} for r in rows]
+
+
+def add_reg_code(root, code, max_uses, note, created):
+    """Returns True if added, False if the code already exists."""
+    init_db(root)
+    with _conn(root) as con:
+        try:
+            con.execute('INSERT INTO reg_codes (code, max_uses, used, enabled, note, created)'
+                        ' VALUES (?, ?, 0, 1, ?, ?)',
+                        (str(code), int(max_uses or 0), str(note or ''), created))
+        except sqlite3.IntegrityError:
+            return False
+    return True
+
+
+def update_reg_code(root, code, max_uses, note):
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute('UPDATE reg_codes SET max_uses = ?, note = ? WHERE code = ?',
+                          (int(max_uses or 0), str(note or ''), str(code)))
+    return cur.rowcount > 0
+
+
+def set_reg_code_enabled(root, code, enabled):
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute('UPDATE reg_codes SET enabled = ? WHERE code = ?',
+                          (1 if enabled else 0, str(code)))
+    return cur.rowcount > 0
+
+
+def delete_reg_code(root, code):
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute('DELETE FROM reg_codes WHERE code = ?', (str(code),))
+    return cur.rowcount > 0
+
+
+def check_reg_code(root, code):
+    """注册码是否可用：存在、已启用、且未用完（max_uses=0 表示不限）。"""
+    if not code:
+        return False
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT max_uses, used, enabled FROM reg_codes WHERE code = ?',
+                          (str(code),)).fetchone()
+    if not row:
+        return False
+    max_uses, used, enabled = row
+    return bool(enabled) and (not max_uses or used < max_uses)
+
+
+def use_reg_code(root, code):
+    """消耗一次注册码（原子更新）；成功返回 True。"""
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute(
+            'UPDATE reg_codes SET used = used + 1 WHERE code = ? AND enabled = 1'
+            ' AND (max_uses = 0 OR used < max_uses)', (str(code),))
+    return cur.rowcount > 0
+
+
+def any_reg_code_open(root):
+    """是否存在可用的注册码（决定注册页是否开放）。"""
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute(
+            'SELECT 1 FROM reg_codes WHERE enabled = 1 AND (max_uses = 0 OR used < max_uses)'
+            ' LIMIT 1').fetchone()
+    return row is not None
