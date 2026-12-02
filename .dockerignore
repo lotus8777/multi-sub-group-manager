@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+panel.db
+users_out/
+published/
+_rules/
+_subs/
+static/
+venv/
+*.log
+data/
+merged_*.yaml
+shadowrocket_*.txt
+shadowrocket_*.conf
