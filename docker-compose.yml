@@ -1,0 +1,13 @@
+services:
+  panel:
+    build: .
+    container_name: multi-sub-group-manager
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      # 首次启动时创建管理员账号；之后可删除这两行
+      PANEL_ADMIN_USER: "admin"
+      PANEL_PASSWORD: "change-me-please"
+    volumes:
+      - ./data:/data
