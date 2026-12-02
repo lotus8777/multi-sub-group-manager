@@ -73,15 +73,14 @@ ALL_PGROUPS = ['自动选择', '专线自动选择', '纯净专线', 'Google', '
 CUSTOM_GROUP_TYPES = ('select', 'url-test', 'fallback')
 
 
-def load_custom_groups(root):
+def load_custom_groups(root, owner=None):
+    """该用户的全部分组（公共组副本 + 私有组），统一分组模型下没有内置/自定义之分。"""
     try:
-        items = panel_db.load_custom_groups_list(root)
+        items = panel_db.load_custom_groups_list(root, owner)
     except Exception:
         return []
     if not isinstance(items, list):
         return []
-    reserved = (set(ALL_PGROUPS) | {'挖矿专用', 'Rejected', '其他国家自动选择'}
-                | {f'{c}自动选择' for c in COUNTRY_GROUP_CODES})
     out = []
     seen = set()
     for it in items:
@@ -89,10 +88,17 @@ def load_custom_groups(root):
             continue
         name = str(it.get('name', '')).strip()
         gtype = str(it.get('type', 'select')).strip()
-        if not name or name in seen or name in reserved or gtype not in CUSTOM_GROUP_TYPES:
+        if not name or name in seen or gtype not in CUSTOM_GROUP_TYPES:
             continue
         seen.add(name)
-        g = {'name': name, 'type': gtype}
+        g = {'name': name, 'type': gtype,
+             'visibility': it.get('visibility') or 'private',
+             'region': it.get('region') or '',
+             'prefix': it.get('prefix') or [],
+             'include_country': it.get('include_country') or '',
+             'suffix': it.get('suffix') or [],
+             'wide': bool(it.get('wide')),
+             'owner': it.get('owner') or owner}
         for k in ('url', 'interval', 'tolerance'):
             if it.get(k) not in (None, ''):
                 g[k] = it[k]
@@ -100,9 +106,17 @@ def load_custom_groups(root):
     return out
 
 
-def valid_pgroups(root):
-    """全部合法策略组名：内置组 + 自定义组（供 pgroups 校验用）。"""
-    return list(ALL_PGROUPS) + [g['name'] for g in load_custom_groups(root)]
+def public_group_names(root, owner=None):
+    """该用户拥有的公共组名（pgroups 缺省时的默认加入范围）。"""
+    owner = owner or panel_db.get_admin_user(root)
+    return [g['name'] for g in load_custom_groups(root, owner)
+            if g.get('visibility') == 'public']
+
+
+def valid_pgroups(root, owner=None):
+    """全部合法策略组名：该用户的全部分组（供 pgroups 校验用）。"""
+    owner = owner or panel_db.get_admin_user(root)
+    return [g['name'] for g in load_custom_groups(root, owner)]
 
 # 订阅已合并为一个全量包，不再按 us/jp/sg 分包。
 PACK_GROUPS = ('full',)
@@ -139,9 +153,14 @@ def auto_groups(region):
     return list(AUTO_GROUPS.get(region or '', ['full']))
 
 
-def load_sources(root):
-    items = panel_db.load_sources_list(root)
-    valid = set(valid_pgroups(root))
+def snapshot_name(owner, sid):
+    return f'_subs/{owner}__{sid}.yaml'
+
+
+def load_sources(root, owner=None):
+    owner = owner or panel_db.get_admin_user(root)
+    items = panel_db.load_sources_list(root, owner)
+    valid = set(valid_pgroups(root, owner))
     out = {}
     for it in items:
         if not it.get('enabled', True):
@@ -154,7 +173,7 @@ def load_sources(root):
             pg = [g for g in pg if g in valid]
         else:
             pg = None
-        out[f'_subs/{sid}.yaml'] = (
+        out[snapshot_name(owner, sid)] = (
             str(it['name']),
             bool(it.get('ai', False)),
             str(it['url']),
@@ -164,27 +183,30 @@ def load_sources(root):
     return out
 
 
-def load_node_overrides(root):
+def load_node_overrides(root, owner=None):
+    owner = owner or panel_db.get_admin_user(root)
     try:
-        return panel_db.load_node_overrides(root)
+        return panel_db.load_node_overrides(root, owner)
     except Exception:
         return {}
 
 
-def save_node_overrides(root, items):
-    panel_db.save_node_overrides(root, items)
+def save_node_overrides(root, items, owner=None):
+    owner = owner or panel_db.get_admin_user(root)
+    panel_db.save_node_overrides(root, items, owner)
 
 
-def load_upstream_nodes(root):
+def load_upstream_nodes(root, owner=None):
     """Return (nodes, stats). Each node: {proxy, region, ai, pgroups, tag,
     id, enabled, groups, overridden}. `groups` is the override pack list
     or None (= auto from region). Disabled nodes are kept in the list so
     the panel can show and re-enable them; build_configs.py filters them
     out before building."""
+    owner = owner or panel_db.get_admin_user(root)
     root = Path(root)
-    sources = load_sources(root)
-    overrides = load_node_overrides(root)
-    valid = set(valid_pgroups(root))
+    sources = load_sources(root, owner)
+    overrides = load_node_overrides(root, owner)
+    valid = set(valid_pgroups(root, owner))
     nodes = []
     seen_sig = set()
     seen_name = set()
@@ -240,9 +262,9 @@ def load_upstream_nodes(root):
                 pgroups = [g for g in pgroups if g in valid]
             else:
                 pgroups = None
-            # 默认 pgroups：订阅源指定了 pgroups 就用它，否则全部内置组；节点 override 优先。
-            default_pg = src_pg if src_pg is not None else list(ALL_PGROUPS)
-            nodes.append({'proxy': new, 'region': reg, 'auto_region': auto_reg, 'ai': ai_ok,
+            # 默认 pgroups：订阅源指定了 pgroups 就用它，否则该用户的全部公共组；节点 override 优先。
+            default_pg = src_pg if src_pg is not None else public_group_names(root, owner)
+            nodes.append({'proxy': new, 'owner': owner, 'region': reg, 'auto_region': auto_reg, 'ai': ai_ok,
                           'pgroups': pgroups if pgroups is not None else list(default_pg), 'tag': tag, 'id': nid,
                           'enabled': bool(ov.get('enabled', True)),
                           'groups': groups, 'overridden': bool(ov)})
