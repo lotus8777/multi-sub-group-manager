@@ -2247,7 +2247,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        if PREFIX and path == PREFIX:
+            path = PREFIX + '/'
         sub_path = path[len(PREFIX):] if PREFIX and path.startswith(PREFIX + '/') else path
+        path = sub_path
         if sub_path.startswith('/sub/'):
             parts = sub_path.split('/')
             if len(parts) >= 4:
@@ -2387,6 +2390,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        if PREFIX and path == PREFIX:
+            path = PREFIX + '/'
+        if PREFIX and path.startswith(PREFIX + '/'):
+            path = path[len(PREFIX):]
         length = int(self.headers.get('Content-Length', 0))
         if length > 1048576:
             return self.send_json(413, {'error': 'payload too large'})
@@ -2909,4 +2916,6 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == '__main__':
-    ThreadedHTTPServer(('127.0.0.1', 8088), Handler).serve_forever()
+    _bind = os.environ.get('PANEL_BIND', '127.0.0.1')
+    _port = int(os.environ.get('PANEL_PORT', '8088'))
+    ThreadedHTTPServer((_bind, _port), Handler).serve_forever()
