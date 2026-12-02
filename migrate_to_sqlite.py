@@ -64,8 +64,10 @@ def main():
             out.append(rec)
         return out
 
+    _seed_flags = ('builtin_rules_seeded', 'groups_v2_seeded')
     checks = [
-        ('config', panel_db.load_config(root), {k: str(v) for k, v in config.items()}),
+        ('config', {k: v for k, v in panel_db.load_config(root).items() if k not in _seed_flags},
+         {k: str(v) for k, v in config.items()}),
         ('sources', panel_db.load_sources_list(root), norm_sources(sources)),
         ('single_nodes', len(panel_db.load_single_nodes_list(root)), len(singles)),
         ('node_overrides', panel_db.load_node_overrides(root),
