@@ -22,4 +22,11 @@ if [ ! -f "$DATA_DIR/panel.db" ]; then
   python3 "$APP_DIR/init_panel.py" "$APP_DIR"
 fi
 
-exec python3 "$APP_DIR/admin.py"
+# 数据目录归 app 用户（panel.db 0600，产物目录权限由 publish.py 收紧）
+chown -R app:app "$DATA_DIR"
+if [ -f "$DATA_DIR/panel.db" ]; then
+  chmod 600 "$DATA_DIR/panel.db"
+fi
+
+# 降权到非 root 用户运行面板
+exec python3 -c 'import os, sys; os.setgroups([]); os.setgid(10001); os.setuid(10001); os.execvp("python3", ["python3", sys.argv[1]])' "$APP_DIR/admin.py"
