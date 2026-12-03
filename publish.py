@@ -35,7 +35,15 @@ PUB = pathlib.Path(os.environ.get('AIRPORT_PUB', ROOT / 'published'))
 USERS_PUB = pathlib.Path(os.environ.get('AIRPORT_USERS_PUB', PUB / 'users'))
 PUB.mkdir(parents=True, exist_ok=True)
 
-args = [sys.executable, str(ROOT / 'build_configs.py')] + sys.argv[1:]
+_only_user = None
+if '--only-user' in sys.argv:
+    _i = sys.argv.index('--only-user')
+    if _i + 1 < len(sys.argv):
+        _only_user = sys.argv[_i + 1]
+_build_args = ['--force'] if '--force' in sys.argv else []
+if _only_user:
+    _build_args += ['--user', _only_user]
+args = [sys.executable, str(ROOT / 'build_configs.py')] + _build_args
 res = subprocess.run(args, cwd=str(ROOT))
 if res.returncode != 0:
     sys.exit(res.returncode)
@@ -47,29 +55,32 @@ for pat in ('merged_*.yaml', 'shadowrocket_*.txt', 'shadowrocket_*.conf', 'v2ray
         except Exception:
             pass
 
-for key in ('full',):
-    ym = sorted(ROOT.glob(f'merged_{key}_*.yaml'))
-    if ym:
-        shutil.copy2(ym[-1], PUB / 'merged.yaml')
-    sr = sorted(ROOT.glob(f'shadowrocket_nodes_{key}_*.txt'))
-    if sr:
-        raw = sr[-1].read_text(encoding='utf-8')
-        shutil.copy2(sr[-1], PUB / 'shadowrocket_nodes.txt')
-        b64 = base64.b64encode(raw.encode('utf-8')).decode('ascii')
-        (PUB / 'v2ray.txt').write_text(b64, encoding='utf-8')
+if not _only_user:
+    for key in ('full',):
+        ym = sorted(ROOT.glob(f'merged_{key}_*.yaml'))
+        if ym:
+            shutil.copy2(ym[-1], PUB / 'merged.yaml')
+        sr = sorted(ROOT.glob(f'shadowrocket_nodes_{key}_*.txt'))
+        if sr:
+            raw = sr[-1].read_text(encoding='utf-8')
+            shutil.copy2(sr[-1], PUB / 'shadowrocket_nodes.txt')
+            b64 = base64.b64encode(raw.encode('utf-8')).decode('ascii')
+            (PUB / 'v2ray.txt').write_text(b64, encoding='utf-8')
 
-rules = sorted(ROOT.glob('shadowrocket_rules_*.conf'))
-if rules:
-    shutil.copy2(rules[-1], PUB / 'shadowrocket_rules.conf')
+    rules = sorted(ROOT.glob('shadowrocket_rules_*.conf'))
+    if rules:
+        shutil.copy2(rules[-1], PUB / 'shadowrocket_rules.conf')
 
-_lock_down(PUB)
-print('Published latest files to', PUB)
+    _lock_down(PUB)
+    print('Published latest files to', PUB)
 
 # ---- 按用户发布订阅文件（面板按用户 token 从 USERS_PUB/<用户>/ 提供） ----
 users_out = ROOT / 'users_out'
 if users_out.is_dir():
     for udir in sorted(users_out.iterdir()):
         if not udir.is_dir():
+            continue
+        if _only_user and udir.name != _only_user:
             continue
         dest = USERS_PUB / udir.name
         dest.mkdir(parents=True, exist_ok=True)
@@ -88,7 +99,7 @@ if users_out.is_dir():
 # ---- 可选：同步订阅文件到另一台服务器 ----
 # 尽力而为：同步失败只警告，不影响本地发布。
 SYNC_HOST = os.environ.get('SYNC_HOST', '')
-if SYNC_HOST:
+if SYNC_HOST and not _only_user:
     SYNC_PORT = os.environ.get('SYNC_PORT', '22')
     SYNC_KEY = os.environ.get('SYNC_KEY', str(pathlib.Path.home() / '.ssh' / 'id_ed25519'))
     SYNC_DEST = os.environ.get('SYNC_DEST', '/opt/sub-server/airport/')
