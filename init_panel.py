@@ -36,8 +36,8 @@ def main():
         print('用户名不合法：3-32 位字母、数字、_ . -')
         return 1
     pw = os.environ.get('PANEL_PASSWORD') or getpass.getpass('设置管理员密码: ')
-    if not pw or len(pw) < 6:
-        print('密码至少 6 位，已取消')
+    if not pw or len(pw) < 8:
+        print('密码至少 8 位，已取消')
         return 1
     salt = secrets.token_hex(16)
     pw_hash = hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 100000).hex()
