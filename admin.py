@@ -1752,7 +1752,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2507,14 +2507,14 @@ function renderGroups(){
       countrySeen.add(key);
       const cgs = raw.filter(x=>COUNTRY_GROUPS.includes(x.name) && (x.owner || ME) === key);
       items.push({country: true, g, cgs, _i: g._i,
+        rank: Math.min(...cgs.map(x=>x.sort_order || (x._i + 1))),
         name: '国家分组',
         type: [...new Set(cgs.map(x=>x.type))].length === 1 ? cgs[0].type : '多种',
         visibility: cgs.every(x=>x.visibility === 'public') ? 'public' : 'private'});
       return;
     }
-    items.push({country: false, g, _i: g._i, name: g.name || '', type: g.type || '', visibility: g.visibility || ''});
+    items.push({country: false, g, _i: g._i, rank: g.sort_order || (g._i + 1), name: g.name || '', type: g.type || '', visibility: g.visibility || ''});
   });
-  items.forEach((it,i)=>{ it.rank = i + 1; });
   const sorted = sortRows(items, 'group', {
     idx: it=>it.rank, name: it=>it.name, type: it=>it.type, visibility: it=>it.visibility,
   });
@@ -2566,16 +2566,20 @@ function openEditCountryModal(){
      ${visField}
      <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="text" class="form-control" id="m_c_interval" value="${g0.interval ? g0.interval : ''}" placeholder="默认 180 / 300"></div>
      <div class="mb-3"><label class="form-label">容差（可选，url-test）</label><input type="text" class="form-control" id="m_c_tolerance" value="${g0.tolerance ? g0.tolerance : ''}" placeholder="默认 25"></div>
+     <div class="mb-3"><label class="form-label">序号（起始号，之后依次递增）</label><input type="number" min="1" class="form-control" id="m_c_sort" value="${Math.min(...cgs.map(x=>x.sort_order || 9999))}"></div>
      <div class="small text-secondary">每个国家组的地区过滤保持不变；这里只统一修改类型、测速参数${IS_ADMIN ? '与属性' : ''}。</div>`,
     async ()=>{
       const type = document.getElementById('m_c_type').value;
       const interval = document.getElementById('m_c_interval').value.trim();
       const tolerance = document.getElementById('m_c_tolerance').value.trim();
       const visEl = document.getElementById('m_c_vis');
+      const sortStart = parseInt(document.getElementById('m_c_sort').value, 10);
+      let sortIdx = 0;
       for(const g of cgs){
         const body = {old_name: g.name, name: g.name, type, region: g.region || '',
           prefix: (g.prefix||[]).join(','), include_country: g.include_country || '',
           suffix: (g.suffix||[]).join(','), wide: !!g.wide};
+        if(sortStart >= 1) body.sort_order = sortStart + (sortIdx++);
         if(visEl) body.visibility = visEl.value;
         else if(g.visibility) body.visibility = g.visibility;
         if(interval) body.interval = interval;
@@ -2603,6 +2607,7 @@ function groupModalHtml(g){
          <option value="public" ${g && g.visibility === 'public' ? 'selected' : ''}>公共（新用户注册时自动获得）</option></select></div>`
     : '';
   return `<div class="mb-3"><label class="form-label">组名</label><input type="text" class="form-control" id="m_g_name" value="${g ? esc(g.name) : ''}" placeholder="如: 游戏加速"></div>
+     <div class="mb-3"><label class="form-label">序号（排序，数字越小越靠前）</label><input type="number" min="1" class="form-control" id="m_g_sort" value="${g && g.sort_order ? g.sort_order : ''}" placeholder="留空自动排到最后"></div>
      <div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_g_type">
        <option value="select" ${!g || g.type === 'select' ? 'selected' : ''}>select（手动选）</option>
        <option value="url-test" ${g && g.type === 'url-test' ? 'selected' : ''}>url-test（自动测速）</option>
@@ -2628,6 +2633,8 @@ function groupModalBody(g){
   const tolerance = document.getElementById('m_g_tolerance').value.trim();
   if(interval) body.interval = interval;
   if(tolerance) body.tolerance = tolerance;
+  const sortEl = document.getElementById('m_g_sort');
+  if(sortEl && sortEl.value.trim()) body.sort_order = sortEl.value.trim();
   return body;
 }
 function openAddGroupModal(){
@@ -3733,6 +3740,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    'prefix': _clean_refs(data.get('prefix')), 'suffix': _clean_refs(data.get('suffix')),
                    'wide': bool(data.get('wide')),
                    'visibility': 'public' if (is_admin_user(me) and str(data.get('visibility', '')) == 'public') else 'private'}
+            _so = data.get('sort_order')
+            if _so not in (None, ''):
+                try:
+                    rec['sort_order'] = max(1, min(9999, int(_so)))
+                except (TypeError, ValueError):
+                    return self.send_json(400, {'error': '序号必须是数字'})
             if gtype in ('url-test', 'fallback'):
                 for k, lo, hi in (('interval', 30, 3600), ('tolerance', 0, 1000)):
                     v = data.get(k)
@@ -3754,6 +3767,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(404, {'error': '分组不存在'})
             if name != old_name and name in names:
                 return self.send_json(400, {'error': f'组名已存在: {name}'})
+            if 'sort_order' not in rec:
+                _old_g = next((g for g in items if g['name'] == old_name), None)
+                if _old_g is not None and isinstance(_old_g.get('sort_order'), int):
+                    rec['sort_order'] = _old_g['sort_order']
             items = [rec if g['name'] == old_name else g for g in items]
             if name != old_name:  # 改名同步：其他组的前缀/后缀引用
                 for g in items:
