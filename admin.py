@@ -1170,7 +1170,7 @@ GUIDE_HTML = """<!DOCTYPE html>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <style>
 .btn-primary{--bs-btn-bg:#B8860B;--bs-btn-border-color:#B8860B;--bs-btn-hover-bg:#a5790a;--bs-btn-hover-border-color:#a5790a;--bs-btn-active-bg:#96700a;--bs-btn-active-border-color:#96700a}
-html[data-bs-theme=light] body{background:linear-gradient(135deg,#F8FAF7 0%,#EFF6FF 55%,#F3EFFF 100%);background-attachment:fixed}
+html[data-bs-theme=light] body{background:#fff}
 .guide-wrap{max-width:880px;margin:0 auto;padding:1.5rem 1rem 3rem}
 .guide-wrap .card{border-radius:16px}
 .guide-wrap h2{font-size:1.15rem;font-weight:700;color:#B8860B;margin-bottom:.6rem}
@@ -1352,8 +1352,8 @@ APP_HTML = r"""<!DOCTYPE html>
 .url-cell{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .btn-primary{--bs-btn-bg:#B8860B;--bs-btn-border-color:#B8860B;--bs-btn-hover-bg:#a5790a;--bs-btn-hover-border-color:#a5790a;--bs-btn-active-bg:#96700a;--bs-btn-active-border-color:#96700a;--bs-btn-disabled-bg:#B8860B;--bs-btn-disabled-border-color:#B8860B}
-html[data-bs-theme=light]{--bs-body-bg:#F5F7FA}
-html[data-bs-theme=light] body{background:linear-gradient(135deg,#F8FAF7 0%,#EFF6FF 55%,#F3EFFF 100%);background-attachment:fixed}
+html[data-bs-theme=light]{--bs-body-bg:#fff}
+html[data-bs-theme=light] body{background:#fff}
 .panel-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1rem;padding:.9rem 1.25rem;position:sticky;top:0;z-index:1030}
 .logo-pill{justify-self:start;background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:10px;padding:.5rem .9rem;font-weight:700;font-size:1.05rem;color:#B8860B;box-shadow:0 2px 10px rgba(0,0,0,.06);white-space:nowrap}
 html[data-bs-theme=dark] .logo-pill{color:#d9a92b}
