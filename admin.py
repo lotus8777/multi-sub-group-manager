@@ -679,7 +679,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <div class="auth-card">
 <div class="p-4 p-sm-5">
 <div class="text-center">
-<div class="auth-logo"><i class="bi bi-globe2"></i></div>
+<div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-globe2\'></i>'"></div>
 <div class="auth-title">多订阅分组管理</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 </div>
@@ -884,7 +884,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <div class="auth-card">
 <div class="p-4 p-sm-5">
 <div class="text-center">
-<div class="auth-logo"><i class="bi bi-envelope"></i></div>
+<div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-envelope\'></i>'"></div>
 <div class="auth-title">忘记密码</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 </div>
@@ -986,7 +986,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <div class="auth-card">
 <div class="p-4 p-sm-5">
 <div class="text-center">
-<div class="auth-logo"><i class="bi bi-key"></i></div>
+<div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-key\'></i>'"></div>
 <div class="auth-title">重置密码</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 </div>
@@ -1088,7 +1088,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
 <div class="auth-card">
 <div class="p-4 p-sm-5 text-center">
-<div class="auth-logo"><i class="bi bi-info-circle"></i></div>
+<div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-info-circle\'></i>'"></div>
 <div class="auth-title">提示</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 __MSG__
