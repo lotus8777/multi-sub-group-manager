@@ -27,6 +27,7 @@ import secrets
 import socketserver
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -114,8 +115,6 @@ def user_merged_path(owner):
     return None
 
 
-FAILED_LOGINS = {}  # ip -> [count, lock_until]
-FAILED_REGS = {}  # ip -> [count, lock_until]
 MAIL_REQS = {}  # key -> [count, window_start]（忘记密码/验证邮件限流：每小时 3 次）
 REG_DAILY = {}  # ip -> [date_str, count]（同一 IP 每天注册上限，服务器资源有限）
 REG_DAILY_LIMIT = 3
@@ -182,6 +181,7 @@ def make_captcha():
 
 
 USED_CAPTCHAS = {}  # sig -> exp（验证码一次性：成功校验后作废，防重放）
+_CAPTCHA_LOCK = threading.Lock()
 
 
 def verify_captcha(cookie_val: str, answer: str) -> bool:
@@ -193,12 +193,13 @@ def verify_captcha(cookie_val: str, answer: str) -> bool:
                           f'{str(answer or "").strip().lower()}|{exp_s}'.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expect, sig):
             return False
-        if sig in USED_CAPTCHAS:
-            return False
-        USED_CAPTCHAS[sig] = int(exp_s)
-        _now = int(time.time())
-        for _k in [k for k, v in USED_CAPTCHAS.items() if v < _now]:
-            del USED_CAPTCHAS[_k]
+        with _CAPTCHA_LOCK:
+            if sig in USED_CAPTCHAS:
+                return False
+            USED_CAPTCHAS[sig] = int(exp_s)
+            _now = int(time.time())
+            for _k in [k for k, v in USED_CAPTCHAS.items() if v < _now]:
+                del USED_CAPTCHAS[_k]
         return True
     except Exception:
         return False
@@ -541,10 +542,11 @@ def fetch_one_source(raw_sid, owner=_OWNER_DEFAULT):
         save_fetch_meta(meta, owner)
         return True, count
     except Exception as e:
+        msg = '返回内容不是有效的 Clash 配置' if isinstance(e, yaml.YAMLError) else str(e)[:200]
         prev = meta.get(sid) or {}
-        meta[sid] = {'time': now, 'count': prev.get('count'), 'ok': False, 'error': str(e)[:200]}
+        meta[sid] = {'time': now, 'count': prev.get('count'), 'ok': False, 'error': msg}
         save_fetch_meta(meta, owner)
-        return False, str(e)[:200]
+        return False, msg
 
 
 def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
@@ -3027,6 +3029,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def client_ip(self):
         peer = self.client_address[0]
         trusted = {x.strip() for x in str(CFG.get('trusted_proxies') or '').split(',') if x.strip()}
+        trusted |= {x.strip() for x in os.environ.get('TRUSTED_PROXIES', '').split(',') if x.strip()}
         if peer in ('127.0.0.1', '::1') or peer in trusted:
             xri = self.headers.get('X-Real-IP')
             if xri:
@@ -3119,6 +3122,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if cand.exists():
                 data = cand.read_bytes()
                 self.send_response(200)
+                self._security_headers()
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Disposition', f'attachment; filename="{user}.{ext}"')
                 self.send_header('Content-Length', str(len(data)))
@@ -3150,6 +3154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                      '.js': 'text/javascript'}.get(f.suffix.lower(), 'application/octet-stream')
             data = f.read_bytes()
             self.send_response(200)
+            self._security_headers()
             self.send_header('Content-Type', ctype)
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'public, max-age=86400')
@@ -3159,6 +3164,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/resend-verify':
             if self.is_authed():
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
@@ -3166,6 +3172,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/forgot':
             if self.is_authed():
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
@@ -3192,6 +3199,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, cap = make_captcha()
             data = captcha_svg(code)
             self.send_response(200)
+            self._security_headers()
             self.send_header('Content-Type', 'image/svg+xml')
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
@@ -3208,12 +3216,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             dest = '/rules-personal' if (qs.get('sub') or [''])[0] == 'personal' else '/rules-builtin'
             self.send_response(302)
+            self._security_headers()
             self.send_header('Location', PREFIX + dest)
             self.end_headers()
             return
         if tab in TAB_TITLES:
             if not self.is_authed():
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
@@ -3221,6 +3231,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/register':
             if self.is_authed():
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
@@ -3228,6 +3239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_html(200, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '').replace('__FORM__', form))
         if path == '/logout':
             self.send_response(302)
+            self._security_headers()
             self.send_header('Set-Cookie', f'adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0')
             self.send_header('Location', PREFIX + '/')
             self.end_headers()
@@ -3235,6 +3247,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/airport':
             if not self.is_authed():
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
@@ -3322,21 +3335,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == '/login':
             ip = self.client_ip()
-            rec = FAILED_LOGINS.get(ip, [0, 0])
-            if rec[1] > time.time():
-                return self.send_html(429, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
             form = urllib.parse.parse_qs(raw)
+            _uname = (form.get('username') or [''])[0].strip()
+            rkey = f'login:{ip}|{_uname.lower()}'
+            _cnt, _lock = panel_db.rate_get(BASE, rkey)
+            if _lock > time.time():
+                return self.send_html(429, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
             cap_cookie = ''
             for _part in (self.headers.get('Cookie') or '').split(';'):
                 _part = _part.strip()
                 if _part.startswith('cap='):
                     cap_cookie = _part[4:]
             if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
-                rec[0] += 1
-                if rec[0] >= 5:
-                    rec[1] = time.time() + 900
-                    rec[0] = 0
-                FAILED_LOGINS[ip] = rec
+                panel_db.rate_fail(BASE, rkey)
                 return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">验证码不正确</div>'))
             pw = (form.get('password') or [''])[0]
             username = (form.get('username') or [''])[0].strip()
@@ -3348,18 +3359,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
                 if _em and not _ev:
                     return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
-                FAILED_LOGINS.pop(ip, None)
+                panel_db.rate_clear(BASE, rkey)
                 ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
                 self.send_response(302)
+                self._security_headers()
                 self.send_header('Set-Cookie', ck)
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
-            rec[0] += 1
-            if rec[0] >= 5:
-                rec[1] = time.time() + 900
-                rec[0] = 0
-            FAILED_LOGINS[ip] = rec
+            panel_db.rate_fail(BASE, rkey)
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
 
         if path == '/resend-verify':
@@ -3444,10 +3452,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
         if path == '/register':
             ip = self.client_ip()
-            rec = FAILED_REGS.get(ip, [0, 0])
+            rkey = f'reg:{ip}'
+            _cnt, _lock = panel_db.rate_get(BASE, rkey)
             def reg_page(err, code=200):
                 return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', REGISTER_FORM))
-            if rec[1] > time.time():
+            if _lock > time.time():
                 return reg_page('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>', 429)
             today = time.strftime('%Y-%m-%d')
             day_rec = REG_DAILY.get(ip, [today, 0])
@@ -3456,11 +3465,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if day_rec[1] >= REG_DAILY_LIMIT:
                 return reg_page('<div class="alert alert-danger py-2">该 IP 今日注册次数已达上限，请明天再试</div>', 429)
             def reg_fail(msg):
-                rec[0] += 1
-                if rec[0] >= 5:
-                    rec[1] = time.time() + 900
-                    rec[0] = 0
-                FAILED_REGS[ip] = rec
+                panel_db.rate_fail(BASE, rkey)
                 return reg_page(f'<div class="alert alert-danger py-2">{msg}</div>')
             form = urllib.parse.parse_qs(raw)
             cap_cookie = ''
@@ -3492,7 +3497,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             day_rec[1] += 1
             REG_DAILY[ip] = day_rec
             panel_db.copy_public_groups(BASE, username)
-            FAILED_REGS.pop(ip, None)
+            panel_db.rate_clear(BASE, rkey)
             if mail_configured():
                 panel_db.set_user_email(BASE, username, email, False)
                 send_verify_email(username, email)
@@ -4005,6 +4010,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': out})
 
         self.send_error(404)
+
+    def send_error(self, code, message=None, explain=None):
+        try:
+            shortmsg, longmsg = self.responses.get(code, ('???', '???'))
+        except AttributeError:
+            shortmsg, longmsg = '???', '???'
+        if message is None:
+            message = shortmsg
+        if explain is None:
+            explain = longmsg
+        body = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{code} {message}</title></head>'
+                f'<body><h1>{code} {message}</h1><p>{explain}</p></body></html>').encode('utf-8', 'replace')
+        self.send_response(code, message)
+        self._security_headers()
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
 
     def log_message(self, format, *args):
         pass
