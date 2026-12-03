@@ -53,7 +53,9 @@ def main():
     }
     panel_db.save_config(root, cfg)
     created = datetime.now(timezone.utc).isoformat()
-    if not panel_db.create_user(root, username, pw_hash, created):
+    user_salt = secrets.token_hex(8)
+    user_hash = hashlib.pbkdf2_hmac('sha256', pw.encode(), user_salt.encode(), 100000).hex()
+    if not panel_db.create_user(root, username, user_hash, created, salt=user_salt):
         print(f'创建管理员账号失败：用户名 {username} 已存在')
         return 1
     admin_email = os.environ.get('PANEL_ADMIN_EMAIL', '').strip()
@@ -66,7 +68,7 @@ def main():
     print(f'管理员账号：{username}（用该用户名 + 密码登录；用户名留空 + 同一密码也可登录）')
     print('请修改 config 表里的 domain 为你的域名（面板首页订阅链接用），path_prefix 为面板路径前缀（独立站点可用空字符串）。')
     print('启动面板：python3 admin.py  （监听 127.0.0.1:8088，建议用 nginx 反代并加 HTTPS）')
-    print('公共分组与内置规则已作为初始数据存入数据库，导入节点后可直接构建；其他用户到「注册码管理」生成注册码后注册。')
+    print('公共分组与内置规则已作为初始数据存入数据库，导入节点后可直接构建；其他用户可直接注册（需验证邮箱）。')
     return 0
 
 
