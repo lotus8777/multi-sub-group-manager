@@ -721,10 +721,10 @@ const I18N_EN = {
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
-'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
+'密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
 '注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
-'用户名已存在':'Username already exists','密码至少 6 位':'Password must be at least 6 characters','两次输入的密码不一致':'Passwords do not match',
+'用户名已存在':'Username already exists','密码至少 8 位':'Password must be at least 8 characters','两次输入的密码不一致':'Passwords do not match',
 '注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
 '注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
 };
@@ -815,10 +815,10 @@ const I18N_EN = {
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
-'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
+'密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
 '注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
-'用户名已存在':'Username already exists','密码至少 6 位':'Password must be at least 6 characters','两次输入的密码不一致':'Passwords do not match',
+'用户名已存在':'Username already exists','密码至少 8 位':'Password must be at least 8 characters','两次输入的密码不一致':'Passwords do not match',
 '注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
 '注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
 };
@@ -862,7 +862,7 @@ function toggleLang(){
 
 REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus></div>
-<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 8 位）" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-envelope"></i></span><input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required></div>
 <div class="d-flex gap-2 mb-3">
@@ -930,8 +930,8 @@ const I18N_EN = {
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
-'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
-'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 8 位':'New password must be at least 8 characters',
 '密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
 '邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
 '验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
@@ -1015,7 +1015,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <form method="POST" action="__PREFIX__/reset">
 __ERR__
 <input type="hidden" name="token" value="__TOKEN__">
-<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" required autofocus></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="新密码（至少 8 位）" autocomplete="new-password" required autofocus></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入新密码" autocomplete="new-password" required></div>
 <button type="submit" class="btn auth-btn w-100">确认重置</button>
 <div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
@@ -1030,8 +1030,8 @@ const I18N_EN = {
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
-'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
-'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 8 位':'New password must be at least 8 characters',
 '密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
 '邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
 '验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
@@ -1125,8 +1125,8 @@ const I18N_EN = {
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
-'新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
-'两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
+'新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
+'两次输入的新密码不一致':'Passwords do not match','新密码至少 8 位':'New password must be at least 8 characters',
 '密码已重置，请登录':'Password reset. Please log in.','链接无效或已过期，请重新申请':'Invalid or expired link. Please request a new one.',
 '邮箱验证成功，现在可以用邮箱找回密码了':'Email verified. You can now recover your password by email.',
 '验证链接无效或已过期，请登录后重新绑定邮箱':'Invalid or expired verification link. Log in and bind your email again.',
@@ -1851,8 +1851,8 @@ const I18N_EN = {
 '推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
 '节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
 '无节点成员':'No members','请至少添加一个订阅链接':'Please add at least one subscription link','（北京时间）':'(Beijing Time)',
-'原密码':'Current Password','新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password',
-'密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
+'原密码':'Current Password','新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password',
+'密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '注册码（留空自动生成）':'Reg Code (blank = auto-generate)','允许数量（0=不限）':'Max Uses (0 = unlimited)',
 '测速间隔秒（可选，url-test/fallback）':'Test Interval Sec (optional, url-test/fallback)','容差（可选，url-test）':'Tolerance (optional, url-test)',
 '名称（留空用链接里的名字）':'Name (blank = use link name)',
@@ -1881,7 +1881,7 @@ const I18N_EN = {
 '已移出全部策略组':'Removed from all policy groups','构建发布成功':'Build & publish succeeded','构建出错':'Build error',
 '正在拉取并构建订阅，请稍候...':'Fetching & building, please wait...','正在执行 publish.py --force ...':'Running publish.py --force ...',
 '原密码不正确':'Current password is incorrect','两次输入的新密码不一致':'New passwords do not match','两次输入的密码不一致':'Passwords do not match',
-'新密码至少 6 位':'New password must be at least 6 characters','密码至少 6 位':'Password must be at least 6 characters',
+'新密码至少 8 位':'New password must be at least 8 characters','密码至少 8 位':'Password must be at least 8 characters',
 '请填写组名':'Please enter a group name','请填写匹配内容':'Please enter a match value','请填写名称和订阅地址':'Please enter name and subscription URL',
 '请粘贴一条 V2Ray 链接':'Please paste a V2Ray link','请至少选择一个策略组':'Select at least one policy group',
 '至少要加入一个分组':'Join at least one group','至少要加入一个策略组':'Join at least one policy group','请输入密码':'Please enter password',
@@ -2033,13 +2033,13 @@ function confirmModal(msg, onOk){
 }
 function openChangePwModal(){
   const body = `<div class="mb-3"><label class="form-label">原密码</label><input type="password" class="form-control" id="cpOld" autocomplete="current-password"></div>
-  <div class="mb-3"><label class="form-label">新密码（至少 6 位）</label><input type="password" class="form-control" id="cpNew" autocomplete="new-password"></div>
+  <div class="mb-3"><label class="form-label">新密码（至少 8 位）</label><input type="password" class="form-control" id="cpNew" autocomplete="new-password"></div>
   <div class="mb-1"><label class="form-label">再次输入新密码</label><input type="password" class="form-control" id="cpNew2" autocomplete="new-password"></div>`;
   openModal('修改密码', body, async ()=>{
     const old_password = document.getElementById('cpOld').value;
     const new_password = document.getElementById('cpNew').value;
     const new_password2 = document.getElementById('cpNew2').value;
-    if(new_password.length < 6){ toast('新密码至少 6 位', true); return false; }
+    if(new_password.length < 6){ toast('新密码至少 8 位', true); return false; }
     if(new_password !== new_password2){ toast('两次输入的新密码不一致', true); return false; }
     const r = await api('/api/change_password', {old_password, new_password, new_password2});
     if(r && r.ok){ toast('密码已修改'); return true; }
@@ -2476,14 +2476,14 @@ function srcFormHTML(s){
   return `<div class="mb-3"><label class="form-label">订阅名称</label><input type="text" class="form-control" id="m_s_name" value="${esc(s.name||'')}" placeholder="如: 新订阅"></div>
   <div class="mb-3"><label class="form-label">订阅链接</label><input type="text" class="form-control" id="m_s_url" value="${esc(s.url||'')}" placeholder="https://..."></div>
   <div class="mb-3"><div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_enabled" ${s.enabled!==false?'checked':''}><label class="form-check-label" for="m_s_enabled">启用该订阅源</label></div>
-  <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_ins" ${s.insecure?'checked':''}><label class="form-check-label" for="m_s_ins">跳过证书</label></div></div>
+  ${IS_ADMIN ? `<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_ins" ${s.insecure?'checked':''}><label class="form-check-label" for="m_s_ins">跳过证书</label></div>` : ''}</div>
   <div class="mb-3"><label class="form-label">加入的策略组（该源节点默认加入）</label>${pgCheckboxes('m-s-pg', eff)}</div>`;
 }
 function readSrcForm(){
   return {name: document.getElementById('m_s_name').value.trim(),
           url: document.getElementById('m_s_url').value.trim(),
           enabled: document.getElementById('m_s_enabled').checked,
-          insecure: document.getElementById('m_s_ins').checked,
+          insecure: document.getElementById('m_s_ins')?.checked || false,
           pgroups: checkedValues('m-s-pg')};
 }
 function normSrcPgroups(rec, pg){
@@ -3369,7 +3369,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_html(200, RESET_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__TOKEN__', html.escape(token, quote=True)))
             if not panel_db.peek_mail_token(BASE, 'reset', token):
                 return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
-            if len(pw) < 6:
+            if len(pw) < 8:
                 return reset_page('<div class="alert alert-danger py-2">新密码至少 6 位</div>')
             if pw != pw2:
                 return reset_page('<div class="alert alert-danger py-2">两次输入的新密码不一致</div>')
@@ -3415,8 +3415,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             email = (form.get('email') or [''])[0].strip()
             if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username) or username.lower() == 'admin':
                 return reg_fail('用户名需为 3-32 位字母、数字或 ._-，且不能为 admin')
-            if len(pw) < 6:
-                return reg_fail('密码至少 6 位')
+            if len(pw) < 8:
+                return reg_fail('密码至少 8 位')
             if pw != pw2:
                 return reg_fail('两次输入的密码不一致')
             if not valid_email(email):
@@ -3455,8 +3455,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             old_pw = str(data.get('old_password') or '')
             new_pw = str(data.get('new_password') or '')
             new_pw2 = str(data.get('new_password2') or '')
-            if len(new_pw) < 6:
-                return self.send_json(400, {'error': '新密码至少 6 位'})
+            if len(new_pw) < 8:
+                return self.send_json(400, {'error': '新密码至少 8 位'})
             if new_pw != new_pw2:
                 return self.send_json(400, {'error': '两次输入的新密码不一致'})
             ok = verify_user_password(me, old_pw)
@@ -3577,7 +3577,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 url = re.sub(r'[\r\n\s]', '', str(s.get('url', ''))).strip()
                 if not name or not (url.startswith('http://') or url.startswith('https://')):
                     return self.send_json(400, {'error': f'无效的订阅项: {name}'})
-                rec = {'id': sid, 'name': name, 'url': url, 'ai': bool(s.get('ai')), 'insecure': bool(s.get('insecure')), 'enabled': bool(s.get('enabled', True))}
+                rec = {'id': sid, 'name': name, 'url': url, 'ai': bool(s.get('ai')), 'insecure': bool(s.get('insecure')) and is_admin_user(me), 'enabled': bool(s.get('enabled', True))}
                 # pgroups：该源节点默认加入的策略组。恰为全部内置组时省略（=缺省全部），
                 # 其余（含空列表=不加入任何组、含自定义组）原样保存。
                 pg = s.get('pgroups')
