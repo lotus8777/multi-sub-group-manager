@@ -54,3 +54,11 @@ docker compose up -d
 ### 从旧版 JSON 数据迁移
 
 旧版本使用 JSON 文件存数据时，可用 `python3 migrate_to_sqlite.py [目录]` 一次性迁入 `panel.db`（含回读校验）。
+
+## 联系
+
+有问题可通过 Telegram 联系管理员：[@KIRBYOFPOPSTAR](https://t.me/KIRBYOFPOPSTAR)
+
+![Telegram 二维码](tg-qr.png)
+
+（自行部署者可在 `admin.py` 中搜索 `KIRBYOFPOPSTAR` 修改为自己的联系方式。）
