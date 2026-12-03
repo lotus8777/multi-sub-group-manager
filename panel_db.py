@@ -207,6 +207,9 @@ def _migrate(con):
     # users: session version (bumped on password change to kill old sessions)
     if 'session_ver' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0')
+    # users: disabled flag (admin can suspend an account)
+    if 'disabled' not in _table_cols(con, 'users'):
+        con.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
     for (username,) in con.execute(
             'SELECT username FROM users WHERE sub_token IS NULL OR sub_token = \'\'').fetchall():
         con.execute('UPDATE users SET sub_token = ? WHERE username = ?',
@@ -702,8 +705,9 @@ def record_fetch(root, sid, ok, count=None, error=None, owner=None):
 def load_users_list(root):
     init_db(root)
     with _conn(root) as con:
-        rows = con.execute('SELECT username, created, email, email_verified FROM users ORDER BY username').fetchall()
-    return [{'username': r[0], 'created': r[1], 'email': r[2] or '', 'email_verified': bool(r[3])} for r in rows]
+        rows = con.execute('SELECT username, created, email, email_verified, is_admin, disabled FROM users ORDER BY username').fetchall()
+    return [{'username': r[0], 'created': r[1], 'email': r[2] or '', 'email_verified': bool(r[3]),
+             'is_admin': bool(r[4]), 'disabled': bool(r[5])} for r in rows]
 
 
 def list_usernames(root):
@@ -752,6 +756,30 @@ def bump_session_ver(root, username):
     with _conn(root) as con:
         con.execute('UPDATE users SET session_ver = COALESCE(session_ver, 0) + 1 WHERE username = ?',
                     (str(username),))
+
+
+def is_disabled(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT disabled FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    return bool(row[0]) if row else False
+
+
+def set_disabled(root, username, disabled):
+    init_db(root)
+    with _conn(root) as con:
+        cur = con.execute('UPDATE users SET disabled = ? WHERE username = ?',
+                          (1 if disabled else 0, str(username)))
+    return cur.rowcount > 0
+
+
+def get_user_created(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT created FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    return row[0] if row else ''
 
 
 def get_user_hash(root, username):
