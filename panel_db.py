@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
     sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
     email TEXT, email_verified INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS op_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL,
+    actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS mail_tokens (
     token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, username TEXT NOT NULL,
     email TEXT, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
@@ -780,6 +783,24 @@ def get_user_created(root, username):
         row = con.execute('SELECT created FROM users WHERE username = ?',
                           (str(username),)).fetchone()
     return row[0] if row else ''
+
+
+def log_op(root, actor, action, detail=''):
+    """Record an account-level operation (audit trail; survives account deletion)."""
+    init_db(root)
+    from datetime import datetime, timezone
+    ts = datetime.now(timezone.utc).isoformat()
+    with _conn(root) as con:
+        con.execute('INSERT INTO op_log (time, actor, action, detail) VALUES (?, ?, ?, ?)',
+                    (ts, str(actor), str(action), str(detail or '')))
+
+
+def list_op_log(root, limit=200):
+    init_db(root)
+    with _conn(root) as con:
+        rows = con.execute('SELECT time, actor, action, detail FROM op_log ORDER BY id DESC LIMIT ?',
+                           (int(limit),)).fetchall()
+    return [{'time': r[0], 'actor': r[1], 'action': r[2], 'detail': r[3] or ''} for r in rows]
 
 
 def get_user_hash(root, username):
