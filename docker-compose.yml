@@ -10,5 +10,7 @@ services:
       # 首次启动时创建管理员账号；PANEL_PASSWORD 必须通过环境变量提供强密码，之后可删除这两行
       PANEL_ADMIN_USER: "${PANEL_ADMIN_USER:-admin}"
       PANEL_PASSWORD: "${PANEL_PASSWORD:?请先设置 PANEL_PASSWORD 环境变量（至少 8 位强密码）}"
+      # 反代在宿主机时，取消下一行注释并填 Docker 网桥地址，限流才能按真实客户端 IP 计算
+      # TRUSTED_PROXIES: "172.17.0.1"
     volumes:
       - ./data:/data
