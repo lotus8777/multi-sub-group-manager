@@ -1533,7 +1533,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="tab-panel" id="tab-rules-builtin">
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">内置规则 <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
-      <h3 class="h6">内置规则 <small class="text-secondary fw-normal">改目标后需点“立即构建并发布订阅”生效</small></h3>
+      <div class="text-secondary small mb-2">改目标后需点“立即构建并发布订阅”生效</div>
       <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
         <input id="builtinFilter" class="form-control" placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT" style="flex:1;min-width:240px" oninput="applyBuiltinFilter()">
         <button class="btn btn-outline-primary" id="btnRefreshRules" onclick="refreshRules()"><i class="bi bi-cloud-arrow-down"></i> 更新规则</button>
