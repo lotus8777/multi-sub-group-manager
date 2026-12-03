@@ -117,6 +117,12 @@ def user_merged_path(owner):
 FAILED_LOGINS = {}  # ip -> [count, lock_until]
 FAILED_REGS = {}  # ip -> [count, lock_until]
 MAIL_REQS = {}  # key -> [count, window_start]（忘记密码/验证邮件限流：每小时 3 次）
+REG_DAILY = {}  # ip -> [date_str, count]（同一 IP 每天注册上限，服务器资源有限）
+REG_DAILY_LIMIT = 3
+LAST_BUILD = {}  # username -> ts（同一用户手动构建的最小间隔）
+BUILD_INTERVAL = 600  # 10 分钟
+LAST_FETCH = {}  # username -> ts（同一用户单源拉取的最小间隔）
+FETCH_INTERVAL = 60  # 1 分钟
 
 
 def hash_password(pw: str) -> str:
@@ -2980,9 +2986,9 @@ async function rebuild(){
   document.getElementById('buildLog').textContent='正在执行 publish.py --force ...';
   const r = await api('/api/rebuild', {});
   if(r){
-    toast(r.ok ? '构建发布成功' : '构建出错', !r.ok);
+    toast(r.ok ? '构建发布成功' : (r.error || '构建出错'), !r.ok);
     if(r.ok){ await loadBuildLog(); }
-    else { document.getElementById('buildLog').textContent = (r.output||'') + '\n[失败] 退出码: '+r.code; }
+    else { document.getElementById('buildLog').textContent = (r.output||r.error||'') + (r.code ? '\n[失败] 退出码: '+r.code : ''); }
   }
 }
 
@@ -3394,6 +3400,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', REGISTER_FORM))
             if rec[1] > time.time():
                 return reg_page('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>', 429)
+            today = time.strftime('%Y-%m-%d')
+            day_rec = REG_DAILY.get(ip, [today, 0])
+            if day_rec[0] != today:
+                day_rec = [today, 0]
+            if day_rec[1] >= REG_DAILY_LIMIT:
+                return reg_page('<div class="alert alert-danger py-2">该 IP 今日注册次数已达上限，请明天再试</div>', 429)
             def reg_fail(msg):
                 rec[0] += 1
                 if rec[0] >= 5:
@@ -3427,6 +3439,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             created = datetime.now(timezone.utc).isoformat()
             if not panel_db.create_user(BASE, username, hash_password(pw), created):
                 return reg_fail('用户名已存在')
+            day_rec[1] += 1
+            REG_DAILY[ip] = day_rec
             panel_db.copy_public_groups(BASE, username)
             FAILED_REGS.pop(ip, None)
             if mail_configured():
@@ -3561,6 +3575,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': True}, cookies=[ck])
 
         if path == '/api/sources/fetch':
+            if not is_admin_user(me):
+                last = LAST_FETCH.get(me, 0)
+                wait = FETCH_INTERVAL - (time.time() - last)
+                if wait > 0:
+                    return self.send_json(200, {'ok': False, 'error': f'拉取太频繁，请 {int(wait) + 1} 秒后再试'})
+                LAST_FETCH[me] = time.time()
             ok, res = fetch_one_source(data.get('id', ''), me)
             if ok:
                 return self.send_json(200, {'ok': True, 'count': res})
@@ -3913,6 +3933,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': p.returncode == 0, 'files': files, 'links': links, 'output': (p.stdout + p.stderr)[-2000:]})
 
         if path == '/api/rebuild':
+            if not is_admin_user(me):
+                last = LAST_BUILD.get(me, 0)
+                wait = BUILD_INTERVAL - (time.time() - last)
+                if wait > 0:
+                    msg = f'构建太频繁，请 {int(wait // 60) + 1} 分钟后再试（系统每 6 小时自动构建）'
+                    return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
+                LAST_BUILD[me] = time.time()
             env = dict(os.environ, BUILD_TRIGGER='manual')
             p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=120, env=env)
             return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': p.stdout + p.stderr})
