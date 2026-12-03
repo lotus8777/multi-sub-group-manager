@@ -9,8 +9,10 @@
 import base64
 import contextlib
 import io
+import ipaddress
 import os
 import re
+import socket
 import time
 import ssl
 import sys
@@ -58,6 +60,49 @@ def load_custom_rules(owner=None):
 
 USER_AGENT = 'clash-verge/v2.2.3'  # 让订阅返回 Clash YAML 格式
 
+MAX_FETCH_BYTES = 16 * 1024 * 1024  # 订阅响应大小上限，防内存耗尽
+
+
+def _validate_fetch_url(url):
+    """SSRF 防护：仅允许 http/https，且目标主机必须解析到公网地址。"""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        raise ValueError(f'不支持的订阅地址: {url[:80]}')
+    infos = socket.getaddrinfo(parts.hostname, None)
+    if not infos:
+        raise ValueError(f'无法解析主机: {parts.hostname}')
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise ValueError(f'目标地址非公网，已拒绝: {parts.hostname} -> {ip}')
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_fetch_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_url(url, ctx=None, timeout=30, max_bytes=MAX_FETCH_BYTES, ua=None):
+    """带 SSRF 校验（初始 URL 与每次重定向）与响应大小上限的拉取。"""
+    _validate_fetch_url(url)
+    handlers = [_SafeRedirectHandler()]
+    if ctx is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    opener = urllib.request.build_opener(*handlers)
+    req = urllib.request.Request(url, headers={'User-Agent': ua or USER_AGENT})
+    with opener.open(req, timeout=timeout) as r:
+        chunks, total = [], 0
+        while True:
+            chunk = r.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f'响应超过大小上限 {max_bytes // 1024 // 1024} MB，已中止')
+            chunks.append(chunk)
+    return b''.join(chunks)
+
 
 def _record_fetch(sid, ok, count=None, error=None, owner=None):
     """记录每个订阅源的最后拉取时间/节点数到 panel.db（面板表格显示用）。"""
@@ -73,12 +118,11 @@ def fetch_subs(owner, sources):
         sid = sid.split('__', 1)[1] if '__' in sid else sid
         try:
             ctx = ssl.create_default_context()
-            if insecure:  # 该订阅使用 IP 直连 HTTPS，证书与地址不匹配
+            if insecure:  # 该订阅使用 IP 直连 HTTPS，证书与地址不匹配（仅管理员可开启）
+                print(f'[警告] {tag}: 该订阅源跳过 HTTPS 证书验证，存在中间人篡改风险')
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
-                text = r.read().decode('utf-8')
+            text = _fetch_url(url, ctx=ctx).decode('utf-8')
             data = yaml.safe_load(text)
             if not isinstance(data, dict) or not data.get('proxies'):
                 raise ValueError('返回内容不是含 proxies 的 Clash 配置')
@@ -110,9 +154,7 @@ def fetch_external_rules():
     for fname, url in EXTERNAL_RULES.items():
         path = ROOT / fname
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                text = r.read().decode('utf-8')
+            text = _fetch_url(url, ua='Mozilla/5.0').decode('utf-8')
             if '[Rule]' not in text:
                 raise ValueError('返回内容缺少 [Rule] 段')
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,9 +195,7 @@ def check_rule_links():
     def _one(item):
         name, url = item
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                data = r.read(16 * 1024 * 1024)
+            data = _fetch_url(url, timeout=20, max_bytes=32 * 1024 * 1024, ua='Mozilla/5.0')
             if url.endswith(('.txt', '.list')):
                 n = sum(1 for ln in data.decode('utf-8', 'ignore').splitlines()
                         if ln.strip() and not ln.strip().startswith(('#', 'payload:')))
