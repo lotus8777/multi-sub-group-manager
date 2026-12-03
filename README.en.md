@@ -54,3 +54,11 @@ Example: `sqlite3 panel.db "UPDATE config SET value='your.domain' WHERE key='dom
 ### Migrating from legacy JSON data
 
 If an old version stored data in JSON files, run `python3 migrate_to_sqlite.py [dir]` once to import them into `panel.db` (with read-back verification).
+
+## Contact
+
+Questions? Reach the admin on Telegram: [@KIRBYOFPOPSTAR](https://t.me/KIRBYOFPOPSTAR)
+
+![Telegram QR code](tg-qr.png)
+
+(Self-hosters: search for `KIRBYOFPOPSTAR` in `admin.py` to set your own contact info.)
