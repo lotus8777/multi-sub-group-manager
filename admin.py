@@ -125,8 +125,14 @@ LAST_FETCH = {}  # username -> ts（同一用户单源拉取的最小间隔）
 FETCH_INTERVAL = 600  # 10 分钟
 
 
-def hash_password(pw: str) -> str:
-    return hashlib.pbkdf2_hmac('sha256', pw.encode(), CFG['salt'].encode(), 100000).hex()
+def js_json(obj) -> str:
+    """嵌入 <script> 的 JSON：转义 <>& 防 </script> 注入。"""
+    return (json.dumps(obj, ensure_ascii=False)
+            .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026'))
+
+
+def hash_password(pw: str, salt: str = None) -> str:
+    return hashlib.pbkdf2_hmac('sha256', pw.encode(), (salt or CFG['salt']).encode(), 100000).hex()
 
 
 def verify_password(pw: str) -> bool:
@@ -137,7 +143,7 @@ def verify_user_password(username: str, pw: str) -> bool:
     stored = panel_db.get_user_hash(BASE, username)
     if not stored:
         return False
-    return hmac.compare_digest(hash_password(pw), stored)
+    return hmac.compare_digest(hash_password(pw, panel_db.get_user_salt(BASE, username)), stored)
 
 
 def purge_user_files(name: str):
@@ -175,6 +181,9 @@ def make_captcha():
     return code, f'{exp}.{sig}'
 
 
+USED_CAPTCHAS = {}  # sig -> exp（验证码一次性：成功校验后作废，防重放）
+
+
 def verify_captcha(cookie_val: str, answer: str) -> bool:
     try:
         exp_s, sig = str(cookie_val or '').split('.', 1)
@@ -182,7 +191,15 @@ def verify_captcha(cookie_val: str, answer: str) -> bool:
             return False
         expect = hmac.new(CFG['session_secret'].encode(),
                           f'{str(answer or "").strip().lower()}|{exp_s}'.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expect, sig)
+        if not hmac.compare_digest(expect, sig):
+            return False
+        if sig in USED_CAPTCHAS:
+            return False
+        USED_CAPTCHAS[sig] = int(exp_s)
+        _now = int(time.time())
+        for _k in [k for k, v in USED_CAPTCHAS.items() if v < _now]:
+            del USED_CAPTCHAS[_k]
+        return True
     except Exception:
         return False
 
@@ -505,13 +522,12 @@ def fetch_one_source(raw_sid, owner=_OWNER_DEFAULT):
     meta = load_fetch_meta(owner)
     now = datetime.now(timezone.utc).isoformat()
     try:
+        import build_configs as _bc
         ctx = ssl.create_default_context()
         if it.get('insecure'):
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        req = urllib.request.Request(str(it.get('url', '')), headers={'User-Agent': 'clash-verge/v2.2.3'})
-        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
-            text = r.read().decode('utf-8')
+        text = _bc._fetch_url(str(it.get('url', '')), ctx=ctx).decode('utf-8')
         data = yaml.safe_load(text)
         if not isinstance(data, dict) or not data.get('proxies'):
             raise ValueError('返回内容不是含 proxies 的 Clash 配置')
@@ -547,8 +563,8 @@ def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
             "<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;"
             "if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}"
             "document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>"
-            '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">'
-            '<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">'
+            '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">'
+            '<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">'
             '</head><body><div class="container py-3">')
     snap_owner = (src.get('owner') if src else None) or owner or admin_username()
     snap = BASE / '_subs' / f'{snap_owner}__{sid}.yaml'
@@ -604,7 +620,7 @@ def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
     ungrouped = [str(p.get('name')) for p in proxies if isinstance(p, dict) and str(p.get('name')) not in grouped]
     if ungrouped:
         cards.append(group_card(gi, '未分组节点', '', ungrouped, [], gi == 0))
-    page_js = ("<script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\"></script>"
+    page_js = ("<script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\" integrity=\"sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz\" crossorigin=\"anonymous\"></script>"
                "<script>"
                "function setAll(open){document.querySelectorAll('.group-card .collapse').forEach(function(el){"
                "bootstrap.Collapse.getOrCreateInstance(el,{toggle:false})[open?'show':'hide']();});}"
@@ -678,8 +694,8 @@ LOGIN_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>多订阅分组管理登录</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
@@ -780,8 +796,8 @@ REGISTER_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>注册账号</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
@@ -887,8 +903,8 @@ FORGOT_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>忘记密码</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
@@ -989,8 +1005,8 @@ RESET_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>重置密码</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
@@ -1092,8 +1108,8 @@ MSG_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>提示</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
@@ -1184,8 +1200,8 @@ GUIDE_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>使用说明 · 多订阅分组管理</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .btn-primary{--bs-btn-bg:#D81B60;--bs-btn-border-color:#D81B60;--bs-btn-hover-bg:#C2185B;--bs-btn-hover-border-color:#C2185B;--bs-btn-active-bg:#AD1457;--bs-btn-active-border-color:#AD1457}
 html[data-bs-theme=light] body{background:#fff}
@@ -1405,8 +1421,8 @@ APP_HTML = r"""<!DOCTYPE html>
 <title>__TAB_TITLE__ · 多订阅分组管理</title>
 <link rel="icon" href="__PREFIX__/static/kitty-icon.png">
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
 <style>
 .url-cell{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -1775,7 +1791,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
 <script>
 const P = "__PREFIX__";
 const ACTIVE_TAB = "__ACTIVE_TAB__";
@@ -2094,7 +2110,7 @@ function pgCheckboxes(cls, checkedList){
   const boxes = items.map(g=>{
     const isC = g === '__COUNTRY__';
     const checked = isC ? hasCountry : checkedList.includes(g);
-    return `<div class="form-check"><input class="form-check-input ${cls}" type="checkbox" value="${g}" id="pg-${cls}-${g}" ${checked?'checked':''}><label class="form-check-label" for="pg-${cls}-${g}">${isC ? '国家分组' : g}</label></div>`;
+    return `<div class="form-check"><input class="form-check-input ${cls}" type="checkbox" value="${esc(g)}" id="pg-${cls}-${esc(g)}" ${checked?'checked':''}><label class="form-check-label" for="pg-${cls}-${esc(g)}">${isC ? '国家分组' : esc(g)}</label></div>`;
   }).join('');
   return `<div class="d-flex flex-wrap gap-2">${boxes}</div>
   <div class="mt-2"><button class="btn btn-outline-secondary" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=true)">全选</button>
@@ -3009,7 +3025,13 @@ if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') =
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def client_ip(self):
-        return self.headers.get('X-Real-IP') or self.client_address[0]
+        peer = self.client_address[0]
+        trusted = {x.strip() for x in str(CFG.get('trusted_proxies') or '').split(',') if x.strip()}
+        if peer in ('127.0.0.1', '::1') or peer in trusted:
+            xri = self.headers.get('X-Real-IP')
+            if xri:
+                return xri.strip()
+        return peer
 
     def current_user(self):
         c = http.cookies.SimpleCookie(self.headers.get('Cookie'))
@@ -3020,9 +3042,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def is_authed(self):
         return self.current_user() is not None
 
+    def _security_headers(self):
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "
+                         "style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; img-src 'self' data:; "
+                         "media-src 'self'; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self'; "
+                         "frame-ancestors 'none'")
+
     def send_html(self, code, html, cookies=None):
         data = html.encode('utf-8')
         self.send_response(code)
+        self._security_headers()
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         if cookies:
@@ -3034,6 +3067,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_json(self, code, obj, cookies=None):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
+        self._security_headers()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         if cookies:
@@ -3058,14 +3092,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         html = (APP_HTML.replace('__PREFIX__', PREFIX)
                 .replace('__ACTIVE_TAB__', tab)
                 .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '订阅管理'))
-                .replace('__ME__', json.dumps(me, ensure_ascii=False))
+                .replace('__ME__', js_json(me))
                 .replace('__IS_ADMIN__', 'true' if is_admin else 'false')
-                .replace('__RULE_TYPES__', json.dumps(VALID_RULE_TYPES))
-                .replace('__TARGETS__', json.dumps(valid_targets_list(me), ensure_ascii=False))
-                .replace('__SUBS__', json.dumps(subs, ensure_ascii=False))
-                .replace('__PGROUPS__', json.dumps(valid_pgroups_list(me), ensure_ascii=False))
-                .replace('__PUBLIC_PGROUPS__', json.dumps(public_pgroups_list(me), ensure_ascii=False))
-                .replace('__COUNTRY_GROUPS__', json.dumps([g['name'] for g in load_custom_groups(BASE, me) if (g.get('region') or '') in COUNTRY_GROUP_CODES or g.get('region') == 'OTHER'], ensure_ascii=False)))
+                .replace('__RULE_TYPES__', js_json(VALID_RULE_TYPES))
+                .replace('__TARGETS__', js_json(valid_targets_list(me)))
+                .replace('__SUBS__', js_json(subs))
+                .replace('__PGROUPS__', js_json(valid_pgroups_list(me)))
+                .replace('__PUBLIC_PGROUPS__', js_json(public_pgroups_list(me)))
+                .replace('__COUNTRY_GROUPS__', js_json([g['name'] for g in load_custom_groups(BASE, me) if (g.get('region') or '') in COUNTRY_GROUP_CODES or g.get('region') == 'OTHER'])))
         return self.send_html(200, html)
 
     def send_user_sub(self, token, kind):
@@ -3145,13 +3179,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/verify-email':
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             token = (qs.get('token') or [''])[0]
-            got = panel_db.consume_mail_token(BASE, 'verify', token)
-            if got:
-                panel_db.set_user_email(BASE, got[0], got[1], True)
-                msg = '<div class="alert alert-success py-2">邮箱验证成功，现在可以用邮箱找回密码了</div>'
-            else:
-                msg = '<div class="alert alert-danger py-2">验证链接无效或已过期，请登录后重新绑定邮箱</div>'
-            return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', msg))
+            if not panel_db.peek_mail_token(BASE, 'verify', token):
+                return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">验证链接无效或已过期，请登录后重新绑定邮箱</div>'))
+            confirm = (f'<p class="mb-3">点击下方按钮确认验证邮箱。</p>'
+                       f'<form method="POST" action="{PREFIX}/verify-email">'
+                       f'<input type="hidden" name="token" value="{html.escape(token, quote=True)}">'
+                       f'<button type="submit" class="btn btn-primary w-100">确认验证</button></form>')
+            return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', confirm))
         if path == '/guide':
             return self.send_html(200, GUIDE_HTML.replace('__PREFIX__', PREFIX))
         if path == '/captcha':
@@ -3310,10 +3344,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if ok:
                 sess_user = canonical_username(username) if username else admin_username()
                 if panel_db.is_disabled(BASE, sess_user or username):
-                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-warning py-2">账号已被禁用，请联系管理员</div>'))
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
                 if _em and not _ev:
-                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', f'<div class="alert alert-warning py-2">邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可<a href="{PREFIX}/resend-verify">重新发送验证邮件</a></div>'))
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 FAILED_LOGINS.pop(ip, None)
                 ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
                 self.send_response(302)
@@ -3370,6 +3404,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if email and verified and mail_configured():
                     send_reset_email(username, email)
             return forgot_page('<div class="alert alert-success py-2">如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）</div>')
+        if path == '/verify-email':
+            form = urllib.parse.parse_qs(raw)
+            token = (form.get('token') or [''])[0]
+            got = panel_db.consume_mail_token(BASE, 'verify', token)
+            if got:
+                panel_db.set_user_email(BASE, got[0], got[1], True)
+                msg = '<div class="alert alert-success py-2">邮箱验证成功，现在可以用邮箱找回密码了</div>'
+            else:
+                msg = '<div class="alert alert-danger py-2">验证链接无效或已过期，请登录后重新绑定邮箱</div>'
+            return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', msg))
+
         if path == '/reset':
             form = urllib.parse.parse_qs(raw)
             token = (form.get('token') or [''])[0]
@@ -3387,13 +3432,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not got:
                 return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
             username = got[0]
-            new_hash = hash_password(pw)
-            if panel_db.get_user_hash(BASE, username):
-                panel_db.set_user_hash(BASE, username, new_hash)
-            else:
-                panel_db.create_user(BASE, username, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'))
+            if not panel_db.get_user_hash(BASE, username):
+                return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
+            _salt = secrets.token_hex(8)
+            new_hash = hash_password(pw, _salt)
+            panel_db.set_user_password(BASE, username, new_hash, _salt)
             if is_admin_user(username):
-                CFG['pass_hash'] = new_hash
+                CFG['pass_hash'] = hash_password(pw)
                 panel_db.save_config(BASE, CFG)
             panel_db.bump_session_ver(BASE, username)
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
@@ -3441,7 +3486,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return reg_fail('邮箱已被使用')
             from datetime import datetime, timezone
             created = datetime.now(timezone.utc).isoformat()
-            if not panel_db.create_user(BASE, username, hash_password(pw), created):
+            _salt = secrets.token_hex(8)
+            if not panel_db.create_user(BASE, username, hash_password(pw, _salt), created, salt=_salt):
                 return reg_fail('用户名已存在')
             day_rec[1] += 1
             REG_DAILY[ip] = day_rec
@@ -3482,13 +3528,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = verify_password(old_pw)
             if not ok:
                 return self.send_json(400, {'error': '原密码不正确'})
-            new_hash = hash_password(new_pw)
+            _salt = secrets.token_hex(8)
+            new_hash = hash_password(new_pw, _salt)
             if panel_db.get_user_hash(BASE, me):
-                panel_db.set_user_hash(BASE, me, new_hash)
+                panel_db.set_user_password(BASE, me, new_hash, _salt)
             else:
-                panel_db.create_user(BASE, me, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'))
+                panel_db.create_user(BASE, me, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'), salt=_salt)
             if is_admin_user(me):
-                CFG['pass_hash'] = new_hash
+                CFG['pass_hash'] = hash_password(new_pw)
                 panel_db.save_config(BASE, CFG)
             panel_db.bump_session_ver(BASE, me)
             ck = f"adm_sess={make_session(me)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
@@ -3799,6 +3846,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             gtype = str(data.get('type', 'select')).strip()
             if not name:
                 return self.send_json(400, {'error': '组名不能为空'})
+            if any(ord(c) < 32 or c in '<>' for c in name):
+                return self.send_json(400, {'error': '组名不能包含 < > 或控制字符'})
             if gtype not in ('select', 'url-test', 'fallback'):
                 return self.send_json(400, {'error': '组类型无效'})
             region = str(data.get('region', '')).strip()
@@ -3937,6 +3986,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': p.returncode == 0, 'files': files, 'links': links, 'output': (p.stdout + p.stderr)[-2000:]})
 
         if path == '/api/rebuild':
+            cmd = [sys.executable, str(BASE / 'publish.py'), '--force']
             if not is_admin_user(me):
                 last = LAST_BUILD.get(me, 0)
                 wait = BUILD_INTERVAL - (time.time() - last)
@@ -3944,9 +3994,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     msg = f'构建太频繁，请 {int(wait // 60) + 1} 分钟后再试（系统每 6 小时自动构建）'
                     return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
                 LAST_BUILD[me] = time.time()
+                cmd += ['--only-user', me]
             env = dict(os.environ, BUILD_TRIGGER='manual')
-            p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=120, env=env)
-            return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': p.stdout + p.stderr})
+            p = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True, timeout=180, env=env)
+            out = ''
+            try:
+                out = (BASE / 'users_out' / me / 'build.log').read_text(encoding='utf-8', errors='ignore')[-8000:]
+            except Exception:
+                pass
+            return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': out})
 
         self.send_error(404)
 
