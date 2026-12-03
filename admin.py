@@ -122,7 +122,7 @@ REG_DAILY_LIMIT = 3
 LAST_BUILD = {}  # username -> ts（同一用户手动构建的最小间隔）
 BUILD_INTERVAL = 600  # 10 分钟
 LAST_FETCH = {}  # username -> ts（同一用户单源拉取的最小间隔）
-FETCH_INTERVAL = 60  # 1 分钟
+FETCH_INTERVAL = 600  # 10 分钟
 
 
 def hash_password(pw: str) -> str:
