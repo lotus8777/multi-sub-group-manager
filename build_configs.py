@@ -8,6 +8,7 @@
 """
 import base64
 import contextlib
+import http.client
 import io
 import ipaddress
 import os
@@ -63,46 +64,92 @@ USER_AGENT = 'clash-verge/v2.2.3'  # 让订阅返回 Clash YAML 格式
 MAX_FETCH_BYTES = 16 * 1024 * 1024  # 订阅响应大小上限，防内存耗尽
 
 
+def _resolve_global_ip(hostname):
+    """解析主机名并校验全部结果均为公网地址，返回第一个 IP（连接时固定使用，防 DNS 重绑定）。"""
+    infos = socket.getaddrinfo(hostname, None)
+    if not infos:
+        raise ValueError(f'无法解析主机: {hostname}')
+    ips = []
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise ValueError(f'目标地址非公网，已拒绝: {hostname} -> {ip}')
+        ips.append(str(ip))
+    return ips[0]
+
+
 def _validate_fetch_url(url):
     """SSRF 防护：仅允许 http/https，且目标主机必须解析到公网地址。"""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ('http', 'https') or not parts.hostname:
         raise ValueError(f'不支持的订阅地址: {url[:80]}')
-    infos = socket.getaddrinfo(parts.hostname, None)
-    if not infos:
-        raise ValueError(f'无法解析主机: {parts.hostname}')
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise ValueError(f'目标地址非公网，已拒绝: {parts.hostname} -> {ip}')
+    _resolve_global_ip(parts.hostname)
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _validate_fetch_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """连接时使用已校验的 IP，不再二次解析域名；Host 头仍为原主机名。"""
+
+    def __init__(self, host, pinned_ip, **kw):
+        super().__init__(host, **kw)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """同上；TLS 证书按原主机名校验（SNI/主机名验证不受固定 IP 影响）。"""
+
+    def __init__(self, host, pinned_ip, **kw):
+        super().__init__(host, **kw)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
 def _fetch_url(url, ctx=None, timeout=30, max_bytes=MAX_FETCH_BYTES, ua=None):
-    """带 SSRF 校验（初始 URL 与每次重定向）与响应大小上限的拉取。"""
-    _validate_fetch_url(url)
-    handlers = [_SafeRedirectHandler()]
-    if ctx is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=ctx))
-    opener = urllib.request.build_opener(*handlers)
-    req = urllib.request.Request(url, headers={'User-Agent': ua or USER_AGENT})
-    with opener.open(req, timeout=timeout) as r:
-        chunks, total = [], 0
-        while True:
-            chunk = r.read(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError(f'响应超过大小上限 {max_bytes // 1024 // 1024} MB，已中止')
-            chunks.append(chunk)
-    return b''.join(chunks)
-
+    """SSRF 安全拉取：每跳（含重定向）先解析校验公网 IP，连接时固定该 IP；响应大小受限。"""
+    for _hop in range(6):
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise ValueError(f'不支持的订阅地址: {url[:80]}')
+        pinned = _resolve_global_ip(parts.hostname)
+        port = parts.port or (443 if parts.scheme == 'https' else 80)
+        path = parts.path or '/'
+        if parts.query:
+            path += '?' + parts.query
+        if parts.scheme == 'https':
+            conn = _PinnedHTTPSConnection(parts.hostname, pinned, port=port, timeout=timeout,
+                                          context=ctx or ssl.create_default_context())
+        else:
+            conn = _PinnedHTTPConnection(parts.hostname, pinned, port=port, timeout=timeout)
+        try:
+            conn.request('GET', path, headers={'User-Agent': ua or USER_AGENT, 'Accept-Encoding': 'identity'})
+            resp = conn.getresponse()
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.getheader('Location')
+                resp.read()
+                if not loc:
+                    raise ValueError('重定向缺少 Location')
+                url = urllib.parse.urljoin(url, loc)
+                continue
+            if resp.status != 200:
+                raise ValueError(f'HTTP {resp.status}')
+            chunks, total = [], 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f'响应超过大小上限 {max_bytes // 1024 // 1024} MB，已中止')
+                chunks.append(chunk)
+            return b''.join(chunks)
+        finally:
+            conn.close()
+    raise ValueError('重定向次数过多')
 
 def _record_fetch(sid, ok, count=None, error=None, owner=None):
     """记录每个订阅源的最后拉取时间/节点数到 panel.db（面板表格显示用）。"""
