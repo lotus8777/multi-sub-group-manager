@@ -1588,7 +1588,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <tbody id="usersBody"></tbody>
     </table></div>
   </div></div>
-  </div></div>
   </div>
 
   <div class="tab-panel" id="tab-settings">
@@ -1609,6 +1608,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <input type="email" class="form-control" id="smtpTestTo" placeholder="测试收件邮箱（留空发给自己）" style="max-width:260px">
       <button class="btn btn-outline-secondary" onclick="testSmtp()"><i class="bi bi-send"></i> 发送测试邮件</button>
     </div>
+  </div></div>
   </div>
 
   <div class="tab-panel" id="tab-regcodes">
