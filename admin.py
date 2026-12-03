@@ -53,7 +53,7 @@ def admin_username():
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
 TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
-              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'settings': '设置', 'log': '构建日志'}
+              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'settings': '设置', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -132,19 +132,6 @@ def verify_user_password(username: str, pw: str) -> bool:
     if not stored:
         return False
     return hmac.compare_digest(hash_password(pw), stored)
-
-
-def verify_reg_code(code: str) -> bool:
-    return panel_db.check_reg_code(BASE, code)
-
-
-def reg_open() -> bool:
-    return panel_db.any_reg_code_open(BASE)
-
-
-def gen_reg_code() -> str:
-    alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-    return ''.join(secrets.choice(alphabet) for _ in range(10))
 
 
 def make_session(username: str = None) -> str:
@@ -770,7 +757,7 @@ REGISTER_HTML = """<!DOCTYPE html>
 <style>
 .bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
-.auth-card{width:min(92vw,384px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
+.auth-card{width:min(94vw,460px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
 html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
 .auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#d9a92b,#B8860B 60%,#8a6508);box-shadow:0 10px 24px rgba(184,134,11,.45)}
 .auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
@@ -794,7 +781,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <div class="auth-card">
 <div class="p-4 p-sm-5">
 <div class="text-center">
-<div class="auth-logo"><i class="bi bi-person-plus"></i></div>
+<div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-person-plus\'></i>'"></div>
 <div class="auth-title">注册账号</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 </div>
@@ -860,7 +847,6 @@ REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-envelope"></i></span><input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required></div>
-<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-key"></i></span><input type="password" class="form-control" name="reg_code" placeholder="注册码" required></div>
 <button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
 
@@ -1198,7 +1184,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> 快速开始（5 步）</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码、邮箱和注册码（邮箱用于找回密码，注册后会收到一封验证邮件，点击链接验证后才能登录）。</li>
+<li><span class="step-num">1</span><b>注册</b>：在注册页填写用户名、密码和邮箱（邮箱用于找回密码，注册后会收到一封验证邮件，点击链接验证后才能登录）。</li>
 <li><span class="step-num">2</span><b>添加订阅</b>：进入「订阅管理」，点「添加订阅」，粘贴你的机场订阅链接并保存。</li>
 <li><span class="step-num">3</span><b>构建</b>：回到「主页」，点「立即构建并发布订阅」，等构建完成（可在「构建日志」看进度）。</li>
 <li><span class="step-num">4</span><b>复制链接</b>：在主页的「HTTPS 订阅地址」里点击对应格式的链接即可复制。</li>
@@ -1218,7 +1204,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
 <li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
-<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户与邮箱、生成注册码。</li>
+<li><b>账号管理</b>（仅管理员）：查看用户与邮箱。</li>
 <li><b>设置</b>（仅管理员）：配置邮件发送（SMTP），用于邮箱验证与密码重置邮件。</li>
 </ul>
 </div></div>
@@ -1250,7 +1236,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>某个节点超时</b>：在客户端里对分组做一次测速，换一个节点；自动选择/故障转移组会自动避开坏节点。机场节点本身失效时，等下次自动拉取或联系机场。</li>
 <li><b>某个网站打不开</b>：在「个人规则」里给它加一条规则（指定走某个组或直连），构建后更新订阅再试。</li>
 <li><b>忘记密码</b>：在登录页点「忘记密码」，输入用户名或邮箱，重置链接会发到你绑定的邮箱（30 分钟有效）；没绑定邮箱或收不到邮件时联系管理员。邮箱可在右上角用户菜单「绑定邮箱」里设置；新注册账号需先点击验证邮件中的链接验证邮箱，之后才能登录，验证邮件没收到可在登录页点「重发验证邮件」。</li>
-<li><b>注册提示未开放</b>：注册需要管理员发放的注册码，没有注册码时无法注册。</li>
+<li><b>注册后无法登录</b>：请先点击验证邮件中的链接完成邮箱验证；没收到可在登录页点「重发验证邮件」。</li>
 </ul>
 </div></div>
 </div>
@@ -1264,7 +1250,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> Quick start (5 steps)</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password, email and the code (the email is for password recovery; click the verification link in the email before logging in).</li>
+<li><span class="step-num">1</span><b>Register</b>: sign up with a username, password and email (the email is for password recovery; click the verification link in the email before logging in).</li>
 <li><span class="step-num">2</span><b>Add a subscription</b>: go to “Subscriptions”, click “Add Subscription”, paste your airport subscription URL and save.</li>
 <li><span class="step-num">3</span><b>Build</b>: back on “Home”, click “Build &amp; Publish Now” and wait for the build (see “Build Log” for progress).</li>
 <li><span class="step-num">4</span><b>Copy the link</b>: click a link under “HTTPS Subscription URLs” on Home to copy it.</li>
@@ -1284,7 +1270,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
 <li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
 <li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
-<li><b>Accounts / Reg Codes</b> (admin only): view users and their emails, and generate registration codes.</li>
+<li><b>Accounts</b> (admin only): view users and their emails.</li>
 <li><b>Settings</b> (admin only): configure outgoing mail (SMTP) for email verification and password resets.</li>
 </ul>
 </div></div>
@@ -1316,7 +1302,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>A node times out</b>: run a latency test in your client and switch nodes; auto-select/fallback groups avoid dead nodes automatically.</li>
 <li><b>A website won’t load</b>: add a Personal Rule for it (a specific group or DIRECT), rebuild, update, retry.</li>
 <li><b>Forgot password</b>: click “Forgot Password” on the login page and enter your username or email — a reset link is sent to your bound email (valid 30 minutes). No bound email or no mail received? Contact the admin. Bind your email under the user menu (top right) → “Bind Email”. New accounts must click the verification link before logging in; use “Resend Verification Email” on the login page if it never arrived.</li>
-<li><b>Registration closed</b>: registration requires a code from the admin.</li>
+<li><b>Can't log in after registering</b>: click the verification link in the email first; use “Resend Verification Email” on the login page if it never arrived.</li>
 </ul>
 </div></div>
 </div>
@@ -1426,7 +1412,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li><span class="dropdown-item-text fw-bold"><i class="bi bi-person-circle"></i> <span id="menuUsername"></span></span></li>
         <li><hr class="dropdown-divider"></li>
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
-        <li id="menuAdminRegcodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
         <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
         <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
         <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
@@ -1614,31 +1599,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   </div></div>
   </div>
 
-  <div class="tab-panel" id="tab-regcodes">
-  <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">注册码管理</h2>
-    <p class="text-secondary small mb-2">他人凭注册码可在登录页注册账号；可生成多个注册码，分别限制允许注册数量（0 = 不限），用完或禁用后自动失效。当前状态：<span id="regCodeState">—</span></p>
-    <div class="d-flex gap-2 flex-wrap align-items-center mb-3">
-      <input type="text" class="form-control font-monospace" id="regCodeInput" placeholder="注册码（留空自动生成）" style="max-width:260px">
-      <button class="btn btn-outline-secondary" onclick="genRegCode()"><i class="bi bi-dice-5"></i> 生成注册码</button>
-      <input type="number" class="form-control" id="regCodeMax" placeholder="允许数量（0=不限）" min="0" style="max-width:170px">
-      <input type="text" class="form-control" id="regCodeNote" placeholder="备注（可选）" style="max-width:200px">
-      <button class="btn btn-primary" onclick="addRegCode()"><i class="bi bi-plus-lg"></i> 添加注册码</button>
-    </div>
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-      <thead><tr>
-        <th onclick="sortBy('reg','code')" style="cursor:pointer">注册码 <span data-sort-arrow="reg:code"></span></th>
-        <th onclick="sortBy('reg','max_uses')" style="cursor:pointer">允许数量 <span data-sort-arrow="reg:max_uses"></span></th>
-        <th onclick="sortBy('reg','used')" style="cursor:pointer">已用数量 <span data-sort-arrow="reg:used"></span></th>
-        <th onclick="sortBy('reg','status')" style="cursor:pointer">状态 <span data-sort-arrow="reg:status"></span></th>
-        <th onclick="sortBy('reg','note')" style="cursor:pointer">备注 <span data-sort-arrow="reg:note"></span></th>
-        <th onclick="sortBy('reg','created')" style="cursor:pointer">创建时间 <span data-sort-arrow="reg:created"></span></th>
-        <th style="width:210px">操作</th></tr></thead>
-      <tbody id="regCodesBody"></tbody>
-    </table></div>
-  </div></div>
-  </div>
-
   <div class="tab-panel" id="tab-log">
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">构建记录</h2>
@@ -1725,7 +1685,7 @@ const SUBS = __SUBS__;
 const PGROUPS = __PGROUPS__;
 const PUBLIC_PGROUPS = __PUBLIC_PGROUPS__;
 const COUNTRY_GROUPS = __COUNTRY_GROUPS__;
-let state = {sources: [], rules: [], nodes: [], overrides: [], builtin: [], users: [], reg_codes: []};
+let state = {sources: [], rules: [], nodes: [], overrides: [], builtin: [], users: []};
 let builtinSort = {key: null, dir: 1};
 function sortBuiltin(key){
   if(builtinSort.key === key) builtinSort.dir *= -1;
@@ -1907,7 +1867,7 @@ function applyI18N(){
 applyI18N();
 // ---- /i18n ----
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'settings', 'log'];
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'settings', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
@@ -2182,35 +2142,6 @@ async function load(){
 }
 
 function renderUsers(){
-  const codes = sortRows(state.reg_codes || [], 'reg', {
-    code: c=>c.code || '', max_uses: c=>c.max_uses ? c.max_uses : 1e9, used: c=>c.used || 0,
-    status: c=>!c.enabled ? 2 : (c.max_uses && c.used >= c.max_uses ? 1 : 0),
-    note: c=>c.note || '', created: c=>c.created || '',
-  });
-  const openCount = codes.filter(c=>c.enabled && (!c.max_uses || c.used < c.max_uses)).length;
-  const el = document.getElementById('regCodeState');
-  if(el) el.textContent = openCount ? `注册开放（${openCount} 个可用注册码）` : '注册关闭（无可用注册码）';
-  const rtb = document.getElementById('regCodesBody');
-  if(rtb){
-    rtb.innerHTML = codes.length ? codes.map(c=>{
-      const exhausted = c.max_uses && c.used >= c.max_uses;
-      const status = !c.enabled ? '<span class="badge text-bg-secondary">已禁用</span>'
-        : exhausted ? '<span class="badge text-bg-danger">已用完</span>'
-        : '<span class="badge text-bg-success">可用</span>';
-      return `<tr>
-      <td><code>${esc(c.code)}</code> <button class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText('${esc(c.code)}');toast('已复制')"><i class="bi bi-clipboard"></i></button></td>
-      <td>${c.max_uses ? c.max_uses : '不限'}</td>
-      <td>${c.used}</td>
-      <td>${status}</td>
-      <td class="text-secondary">${esc(c.note)}</td>
-      <td>${esc((c.created||'').replace('T',' ').slice(0,19))}</td>
-      <td style="white-space:nowrap">
-        <button class="btn btn-sm ${c.enabled?'btn-outline-warning':'btn-outline-success'}" onclick="toggleRegCode('${esc(c.code)}', ${!c.enabled})">${c.enabled?'禁用':'启用'}</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="editRegCodeModal('${esc(c.code)}')"><i class="bi bi-pencil"></i> 编辑</button>
-        <button class="btn btn-sm btn-outline-danger" onclick="delRegCode('${esc(c.code)}')"><i class="bi bi-trash"></i> 删除</button>
-      </td></tr>`;
-    }).join('') : '<tr><td colspan="7" class="text-secondary">暂无注册码，点「生成注册码」或直接添加</td></tr>';
-  }
   const tb = document.getElementById('usersBody');
   if(!tb) return;
   const users = sortRows(state.users || [], 'users', {
@@ -2251,52 +2182,6 @@ async function testSmtp(){
   if(r && r.ok) toast('测试邮件已发送');
   else toast(r?.error || '发送失败', true);
 }
-function genRegCode(){
-  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  const buf = new Uint32Array(10);
-  crypto.getRandomValues(buf);
-  document.getElementById('regCodeInput').value = [...buf].map(n=>alphabet[n % alphabet.length]).join('');
-}
-
-async function addRegCode(){
-  const code = document.getElementById('regCodeInput').value.trim();
-  const maxv = document.getElementById('regCodeMax').value.trim();
-  const note = document.getElementById('regCodeNote').value.trim();
-  const r = await api('/api/regcodes/add', {code, max_uses: maxv === '' ? 0 : Number(maxv), note});
-  if(r && r.ok){
-    document.getElementById('regCodeInput').value='';
-    document.getElementById('regCodeMax').value='';
-    document.getElementById('regCodeNote').value='';
-    toast('注册码已添加：' + r.code);
-    load();
-  } else toast(r?.error || '添加失败', true);
-}
-
-async function toggleRegCode(code, enabled){
-  const r = await api('/api/regcodes/toggle', {code, enabled});
-  if(r && r.ok){ toast(enabled ? '已启用' : '已禁用'); load(); } else toast(r?.error || '操作失败', true);
-}
-
-function editRegCodeModal(code){
-  const c = (state.reg_codes || []).find(x=>x.code === code);
-  if(!c) return;
-  openModal('编辑注册码 — ' + code,
-    `<div class="mb-3"><label class="form-label">允许注册数量（0 = 不限，已用 ${c.used}）</label><input type="number" class="form-control" id="m_rc_max" min="0" value="${c.max_uses || 0}"></div>
-     <div class="mb-3"><label class="form-label">备注</label><input type="text" class="form-control" id="m_rc_note" value="${esc(c.note)}"></div>`,
-    async ()=>{
-      const maxv = document.getElementById('m_rc_max').value.trim();
-      const r = await api('/api/regcodes/update', {code, max_uses: maxv === '' ? 0 : Number(maxv), note: document.getElementById('m_rc_note').value.trim()});
-      if(r && r.ok){ toast('已保存'); load(); } else { toast(r?.error || '保存失败', true); return false; }
-    });
-}
-
-function delRegCode(code){
-  confirmModal('确定删除注册码「' + code + '」？删除后该码立即失效。', async ()=>{
-    const r = await api('/api/regcodes/delete', {code});
-    if(r && r.ok){ toast('已删除'); load(); } else toast(r?.error || '删除失败', true);
-  });
-}
-
 function delUser(name){
   confirmModal('确定删除账号「' + name + '」？', async ()=>{
     const r = await api('/api/users/delete', {username: name});
@@ -2968,7 +2853,7 @@ async function rebuild(){
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
 { const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
-if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'log') loadBuildLog();
 if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
@@ -3155,7 +3040,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
-            form = REGISTER_FORM if reg_open() else '<div class="alert alert-secondary py-2">注册未开放，请联系管理员</div>'
+            form = REGISTER_FORM
             return self.send_html(200, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '').replace('__FORM__', form))
         if path == '/logout':
             self.send_response(302)
@@ -3219,7 +3104,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         'overrides': load_overrides(scope), 'builtin': builtin_rules(me),
                                         'fetch_meta': fetch_meta_all(sources),
                                         'users': panel_db.load_users_list(BASE) if is_admin else [],
-                                        'reg_codes': panel_db.load_reg_codes_list(BASE) if is_admin else [],
                                         'me': me, 'is_admin': is_admin,
                                         'my_email': panel_db.get_user_email(BASE, me)[0] or '',
                                         'my_email_verified': panel_db.get_user_email(BASE, me)[1],
@@ -3374,8 +3258,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ip = self.client_ip()
             rec = FAILED_REGS.get(ip, [0, 0])
             def reg_page(err, code=200):
-                form = REGISTER_FORM if reg_open() else '<div class="alert alert-secondary py-2">注册未开放，请联系管理员</div>'
-                return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', form))
+                return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', REGISTER_FORM))
             if rec[1] > time.time():
                 return reg_page('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>', 429)
             def reg_fail(msg):
@@ -3390,11 +3273,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pw = (form.get('password') or [''])[0]
             pw2 = (form.get('password2') or [''])[0]
             email = (form.get('email') or [''])[0].strip()
-            code = (form.get('reg_code') or [''])[0]
-            if not reg_open():
-                return reg_fail('注册未开放')
-            if not verify_reg_code(code):
-                return reg_fail('注册码不正确')
             if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username) or username.lower() == 'admin':
                 return reg_fail('用户名需为 3-32 位字母、数字或 ._-，且不能为 admin')
             if len(pw) < 6:
@@ -3409,7 +3287,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             created = datetime.now(timezone.utc).isoformat()
             if not panel_db.create_user(BASE, username, hash_password(pw), created):
                 return reg_fail('用户名已存在')
-            panel_db.use_reg_code(BASE, code)
             panel_db.copy_public_groups(BASE, username)
             FAILED_REGS.pop(ip, None)
             if mail_configured():
@@ -3499,58 +3376,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not ok:
                 return self.send_json(200, {'ok': False, 'error': err})
             return self.send_json(200, {'ok': True})
-        if path == '/api/regcodes/add':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
-            code = str(data.get('code') or '').strip()
-            if code and not re.fullmatch(r'[A-Za-z0-9_-]{4,64}', code):
-                return self.send_json(400, {'error': '注册码需为 4-64 位字母、数字或 -_'})
-            if not code:
-                code = gen_reg_code()
-            try:
-                max_uses = int(data.get('max_uses') or 0)
-            except (TypeError, ValueError):
-                return self.send_json(400, {'error': '允许数量必须是数字'})
-            if max_uses < 0:
-                return self.send_json(400, {'error': '允许数量不能为负数'})
-            note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
-            from datetime import datetime, timezone
-            created = datetime.now(timezone.utc).isoformat()
-            if not panel_db.add_reg_code(BASE, code, max_uses, note, created):
-                return self.send_json(200, {'ok': False, 'error': '注册码已存在'})
-            return self.send_json(200, {'ok': True, 'code': code})
-
-        if path == '/api/regcodes/update':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
-            code = str(data.get('code') or '').strip()
-            try:
-                max_uses = int(data.get('max_uses') or 0)
-            except (TypeError, ValueError):
-                return self.send_json(400, {'error': '允许数量必须是数字'})
-            if max_uses < 0:
-                return self.send_json(400, {'error': '允许数量不能为负数'})
-            note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
-            if not panel_db.update_reg_code(BASE, code, max_uses, note):
-                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
-            return self.send_json(200, {'ok': True})
-
-        if path == '/api/regcodes/toggle':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
-            code = str(data.get('code') or '').strip()
-            if not panel_db.set_reg_code_enabled(BASE, code, bool(data.get('enabled'))):
-                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
-            return self.send_json(200, {'ok': True})
-
-        if path == '/api/regcodes/delete':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
-            code = str(data.get('code') or '').strip()
-            if not panel_db.delete_reg_code(BASE, code):
-                return self.send_json(200, {'ok': False, 'error': '注册码不存在'})
-            return self.send_json(200, {'ok': True})
-
         if path == '/api/users/delete':
             if not is_admin_user(me):
                 return self.send_json(403, {'error': '只有管理员可以删除账号'})
