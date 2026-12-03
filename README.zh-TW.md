@@ -33,11 +33,11 @@ python3 admin.py             # 監聽 127.0.0.1:8088
 ## Docker 部署
 
 ```bash
-# 修改 docker-compose.yml 裡的 PANEL_ADMIN_USER / PANEL_PASSWORD（首次啟動建立管理員）
-docker compose up -d
+# 透過環境變數提供管理員密碼（至少 8 位強密碼；首次啟動建立管理員）
+PANEL_PASSWORD='你的強密碼' docker compose up -d
 ```
 
-瀏覽器開啟 `http://<伺服器>:8088/panel/` 登入。資料（`panel.db`、建置產物）保存在 `./data` 目錄，升級映像不丟資料；首次啟動後可刪掉 compose 裡的密碼環境變數。登入 Cookie 帶 Secure 標記：透過 `http://localhost:8088` 存取沒問題，區域網路/公網存取建議在前面加一層 HTTPS 反向代理（如 Caddy / nginx）。
+連接埠預設僅綁定 `127.0.0.1:8088`，瀏覽器開啟 `http://localhost:8088/panel/` 登入。資料（`panel.db`、建置產物）保存在 `./data` 目錄，升級映像不丟資料；首次啟動後可刪掉 compose 裡的密碼環境變數。登入 Cookie 帶 Secure 標記：公網存取請在前面加一層 HTTPS 反向代理（如 Caddy / nginx），不要把面板連接埠直接暴露到公網。
 
 ### config 表（panel.db）
 
