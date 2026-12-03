@@ -1652,6 +1652,10 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-subs">
   <div class="card mb-3"><div class="card-body">
+    <h2 class="h4 mb-1" id="welcomeTitle">欢迎回来</h2>
+    <div class="text-secondary" id="welcomeSub">订阅每 6 小时自动更新 · 点击下方链接即可复制到客户端</div>
+  </div></div>
+  <div class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <h2 class="card-title h5 mb-0">HTTPS 订阅地址（点击复制）</h2>
       <div class="d-flex gap-2">
@@ -1753,7 +1757,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2139,6 +2143,14 @@ function showClients(k){
   ).join('') + '</div>';
 }
 function renderSubsExtras(){
+  const wt = document.getElementById('welcomeTitle'), ws = document.getElementById('welcomeSub');
+  if(wt && ws){
+    const now = new Date(), h = now.getHours();
+    const greet = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
+    wt.textContent = greet + '，' + ME;
+    const wk = ['日','一','二','三','四','五','六'][now.getDay()];
+    ws.textContent = `今天是 ${now.getFullYear()} 年 ${now.getMonth()+1} 月 ${now.getDate()} 日 星期${wk} · 订阅每 6 小时自动更新，点击下方链接即可复制到客户端`;
+  }
   const el = document.getElementById('noSourceAlert');
   if(!el || !state) return;
   const own = (state.sources||[]).filter(s=>!s.owner||s.owner===ME);
