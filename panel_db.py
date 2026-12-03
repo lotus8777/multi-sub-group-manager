@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
     sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
     email TEXT, email_verified INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS rate_state (
+    key TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS op_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL,
     actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
@@ -803,6 +805,36 @@ def list_op_log(root, limit=200):
         rows = con.execute('SELECT time, actor, action, detail FROM op_log ORDER BY id DESC LIMIT ?',
                            (int(limit),)).fetchall()
     return [{'time': r[0], 'actor': r[1], 'action': r[2], 'detail': r[3] or ''} for r in rows]
+
+
+def rate_get(root, key):
+    """登录/注册失败计数（持久化，重启不清空）。返回 (count, lock_until)。"""
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT count, lock_until FROM rate_state WHERE key = ?',
+                          (str(key),)).fetchone()
+    return (int(row[0]), int(row[1])) if row else (0, 0)
+
+
+def rate_fail(root, key, limit=5, lock_secs=900):
+    import time as _time
+    init_db(root)
+    count, lock_until = rate_get(root, key)
+    count += 1
+    if count >= limit:
+        lock_until = int(_time.time()) + lock_secs
+        count = 0
+    with _conn(root) as con:
+        con.execute('INSERT INTO rate_state (key, count, lock_until) VALUES (?, ?, ?)'
+                    ' ON CONFLICT(key) DO UPDATE SET count=excluded.count, lock_until=excluded.lock_until',
+                    (str(key), count, lock_until))
+    return count, lock_until
+
+
+def rate_clear(root, key):
+    init_db(root)
+    with _conn(root) as con:
+        con.execute('DELETE FROM rate_state WHERE key = ?', (str(key),))
 
 
 def get_user_hash(root, username):
