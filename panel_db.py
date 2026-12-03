@@ -123,31 +123,31 @@ def _conn(root):
 # tables that gained an owner column (multi-user isolation); existing rows
 # belong to the admin account.
 _OWNED_TABLES = {
-    'sources': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT, name TEXT, url TEXT,'
+    'sources': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT, url TEXT,'
                 ' ai INTEGER, insecure INTEGER, enabled INTEGER, pgroups TEXT,'
                 ' sort INTEGER, PRIMARY KEY (owner, id))',
                 ['id', 'name', 'url', 'ai', 'insecure', 'enabled', 'pgroups', 'sort']),
-    'single_nodes': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT, name TEXT,'
+    'single_nodes': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT,'
                      ' link TEXT, clash TEXT, enabled INTEGER, groups_json TEXT,'
                      ' pgroups TEXT, region TEXT, created TEXT, sort INTEGER,'
                      ' PRIMARY KEY (owner, id))',
                      ['id', 'name', 'link', 'clash', 'enabled', 'groups_json',
                       'pgroups', 'region', 'created', 'sort']),
-    'node_overrides': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT,'
+    'node_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT,'
                        ' enabled INTEGER, groups_json TEXT, pgroups TEXT,'
                        ' PRIMARY KEY (owner, id))',
                        ['id', 'enabled', 'groups_json', 'pgroups']),
-    'rule_overrides': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', key TEXT,'
+    'rule_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', key TEXT,'
                        ' target TEXT, enabled INTEGER, sort INTEGER,'
                        ' PRIMARY KEY (owner, key))',
                        ['key', 'target', 'enabled', 'sort']),
-    'custom_groups': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', name TEXT, type TEXT,'
+    'custom_groups': ('(owner TEXT NOT NULL DEFAULT \'admin\', name TEXT, type TEXT,'
                       ' interval INTEGER, tolerance INTEGER, url TEXT, sort INTEGER,'
                       ' visibility TEXT NOT NULL DEFAULT \'private\', region TEXT NOT NULL DEFAULT \'\','
                       ' prefix TEXT, include_country TEXT NOT NULL DEFAULT \'\', suffix TEXT,'
                       ' wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name))',
                       ['name', 'type', 'interval', 'tolerance', 'url', 'sort']),
-    'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', sid TEXT, time TEXT,'
+    'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'admin\', sid TEXT, time TEXT,'
                    ' count INTEGER, ok INTEGER, error TEXT, PRIMARY KEY (owner, sid))',
                    ['sid', 'time', 'count', 'ok', 'error']),
 }
