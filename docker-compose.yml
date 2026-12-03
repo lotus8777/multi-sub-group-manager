@@ -4,10 +4,11 @@ services:
     container_name: multi-sub-group-manager
     restart: unless-stopped
     ports:
-      - "8088:8088"
+      # 默认仅绑定本机；公网访问请在前面加 HTTPS 反向代理（如 Caddy / nginx）
+      - "127.0.0.1:8088:8088"
     environment:
-      # 首次启动时创建管理员账号；之后可删除这两行
-      PANEL_ADMIN_USER: "admin"
-      PANEL_PASSWORD: "change-me-please"
+      # 首次启动时创建管理员账号；PANEL_PASSWORD 必须通过环境变量提供强密码，之后可删除这两行
+      PANEL_ADMIN_USER: "${PANEL_ADMIN_USER:-admin}"
+      PANEL_PASSWORD: "${PANEL_PASSWORD:?请先设置 PANEL_PASSWORD 环境变量（至少 8 位强密码）}"
     volumes:
       - ./data:/data
