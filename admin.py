@@ -137,7 +137,7 @@ def verify_user_password(username: str, pw: str) -> bool:
 def make_session(username: str = None) -> str:
     username = username or admin_username()
     exp = str(int(time.time()) + 7 * 86400)
-    payload = f"{exp}|{username}"
+    payload = f"{exp}|{username}|{panel_db.get_session_ver(BASE, username)}"
     sig = hmac.new(CFG['session_secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
@@ -626,18 +626,20 @@ def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
 
 
 def session_user(token: str):
-    """校验会话并返回用户名；无效返回 None。旧格式（exp.sig）视为管理员。"""
+    """校验会话并返回用户名；无效返回 None。格式 exp|username|session_ver（改密码后旧会话失效）。"""
     if not token or '.' not in token:
         return None
     payload, sig = token.rsplit('.', 1)
     expected = hmac.new(CFG['session_secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
         return None
-    if '|' in payload:
-        exp, username = payload.split('|', 1)
-    else:
-        exp, username = payload, admin_username()
+    parts = payload.split('|')
+    if len(parts) != 3:
+        return None
+    exp, username, ver = parts
     if not exp.isdigit() or int(exp) < int(time.time()):
+        return None
+    if not ver.isdigit() or int(ver) != panel_db.get_session_ver(BASE, username):
         return None
     return username
 
@@ -847,6 +849,10 @@ REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 6 位）" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-envelope"></i></span><input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required></div>
+<div class="d-flex gap-2 mb-3">
+<div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
+<img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
+</div>
 <button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
 
@@ -1229,6 +1235,17 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 </div></div>
 
 <div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-shield-lock"></i> 安全说明</h2>
+<ul>
+<li><b>订阅链接会被别人盗用吗？</b>链接本身就是钥匙：任何拿到链接的人都能拉取你的订阅。链接是 32 位随机字符，无法被猜出；请不要把链接发到群聊、论坛或截图里。如果怀疑泄露，在主页点「重置订阅链接」，旧链接立即失效，然后在各客户端重新导入新链接即可。</li>
+<li><b>链接会泄露给第三方吗？</b>全站使用 HTTPS 加密传输；你的订阅链接和数据只保存在你自己的服务器和你自己的客户端中，不会发送给任何第三方。验证/重置邮件经 Brevo 发送，邮件里只有一次性链接，不包含订阅链接。</li>
+<li><b>我的密码安全吗？</b>密码以 PBKDF2 哈希形式存放在服务器上，管理员也看不到原文。登录有验证码和失败锁定（5 次失败锁定 15 分钟）；修改或重置密码后，其他设备上的登录状态会立即失效。</li>
+<li><b>别人能看到我的订阅和节点吗？</b>账号之间数据隔离，普通用户互相看不到对方的数据；管理员可以只读查看所有用户的数据以便排查问题，但不能修改，也看不到任何人的密码。</li>
+<li><b>注册为什么要验证邮箱？</b>防止冒用他人邮箱注册账号；未点击验证链接的账号无法登录。忘记密码时，通过邮箱收到的一次性链接重置（30 分钟内有效，用过即失效）。</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-question-circle"></i> 常见问题</h2>
 <ul>
 <li><b>订阅里没有节点</b>：检查是否已添加订阅链接（主页会有提醒），以及是否构建成功（看构建日志）。</li>
@@ -1291,6 +1308,17 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <ul>
 <li>The system re-fetches all sources and rebuilds every 6 hours; your links stay the same — just update the subscription in your client.</li>
 <li>After changing subscriptions, nodes, groups or rules, click “Build &amp; Publish Now”, then update the subscription in your client.</li>
+</ul>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+<h2><i class="bi bi-shield-lock"></i> Security</h2>
+<ul>
+<li><b>Can someone steal my subscription link?</b> The link itself is the key: anyone who has it can fetch your subscription. It is a 32-character random string that cannot be guessed; just don't post it in chats, forums or screenshots. If you suspect a leak, click “Reset Subscription Links” on Home — the old links stop working immediately, then import the new ones into your clients.</li>
+<li><b>Will my links leak to third parties?</b> The whole site uses HTTPS; your links and data live only on your own server and in your own clients, and are never sent to any third party. Verification/reset emails go through Brevo and contain only one-time links, never your subscription links.</li>
+<li><b>Is my password safe?</b> Passwords are stored as PBKDF2 hashes on the server — not even the admin can see them. Login has a captcha and lockout (5 failures lock for 15 minutes); after a password change or reset, logins on other devices are invalidated immediately.</li>
+<li><b>Can others see my subscriptions and nodes?</b> Accounts are isolated — regular users cannot see each other's data. The admin can view everyone's data read-only for troubleshooting, but cannot modify it and cannot see anyone's password.</li>
+<li><b>Why verify email at registration?</b> It stops people registering with someone else's email; unverified accounts cannot log in. Forgot your password? Reset it via the one-time link emailed to you (valid 30 minutes, single use).</li>
 </ul>
 </div></div>
 
@@ -1628,6 +1656,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <h2 class="card-title h5 mb-0">HTTPS 订阅地址（点击复制）</h2>
       <div class="d-flex gap-2">
       <a class="btn btn-outline-primary" href="__PREFIX__/guide" target="_blank"><i class="bi bi-book"></i> 使用说明</a>
+      <button class="btn btn-outline-danger" onclick="resetSubToken()"><i class="bi bi-arrow-repeat"></i> 重置订阅链接</button>
       <button class="btn btn-primary" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
       </div>
     </div>
@@ -1725,7 +1754,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2839,6 +2868,13 @@ function selectBuildRecord(i){
   el.textContent = rec ? rec.text : '（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）';
   el.scrollTop = 0;
 }
+function resetSubToken(){
+  confirmModal('确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。', async ()=>{
+    const r = await api('/api/sub/reset_token', {});
+    if(r && r.ok){ toast('订阅链接已重置'); setTimeout(()=>location.reload(), 600); }
+    else toast(r?.error || '重置失败', true);
+  });
+}
 async function rebuild(){
   if(ACTIVE_TAB !== 'log'){ location.href = P + '/log?rebuild=1'; return; }
   toast('正在拉取并构建订阅，请稍候...');
@@ -2886,11 +2922,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_json(self, code, obj):
+    def send_json(self, code, obj, cookies=None):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
+        if cookies:
+            for ck in cookies:
+                self.send_header('Set-Cookie', ck)
         self.end_headers()
         self.wfile.write(data)
 
@@ -3253,6 +3292,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if is_admin_user(username):
                 CFG['pass_hash'] = new_hash
                 panel_db.save_config(BASE, CFG)
+            panel_db.bump_session_ver(BASE, username)
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
         if path == '/register':
             ip = self.client_ip()
@@ -3269,6 +3309,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 FAILED_REGS[ip] = rec
                 return reg_page(f'<div class="alert alert-danger py-2">{msg}</div>')
             form = urllib.parse.parse_qs(raw)
+            cap_cookie = ''
+            for _part in (self.headers.get('Cookie') or '').split(';'):
+                _part = _part.strip()
+                if _part.startswith('cap='):
+                    cap_cookie = _part[4:]
+            if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
+                return reg_fail('验证码不正确')
             username = (form.get('username') or [''])[0].strip()
             pw = (form.get('password') or [''])[0]
             pw2 = (form.get('password2') or [''])[0]
@@ -3307,6 +3354,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             return self.send_json(400, {'error': 'invalid json'})
 
+        if path == '/api/sub/reset_token':
+            panel_db.reset_user_token(BASE, me)
+            return self.send_json(200, {'ok': True})
+
         if path == '/api/change_password':
             old_pw = str(data.get('old_password') or '')
             new_pw = str(data.get('new_password') or '')
@@ -3328,7 +3379,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if is_admin_user(me):
                 CFG['pass_hash'] = new_hash
                 panel_db.save_config(BASE, CFG)
-            return self.send_json(200, {'ok': True})
+            panel_db.bump_session_ver(BASE, me)
+            ck = f"adm_sess={make_session(me)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
+            return self.send_json(200, {'ok': True}, cookies=[ck])
         if path == '/api/email/bind':
             email = str(data.get('email') or '').strip()
             if not valid_email(email):
