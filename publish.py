@@ -40,6 +40,13 @@ res = subprocess.run(args, cwd=str(ROOT))
 if res.returncode != 0:
     sys.exit(res.returncode)
 
+for pat in ('merged_*.yaml', 'shadowrocket_*.txt', 'shadowrocket_*.conf', 'v2ray*.txt'):
+    for f in ROOT.glob(pat):
+        try:
+            f.chmod(0o640)
+        except Exception:
+            pass
+
 for key in ('full',):
     ym = sorted(ROOT.glob(f'merged_{key}_*.yaml'))
     if ym:
