@@ -1345,6 +1345,7 @@ function toggleLang(){
 APP_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TAB_TITLE__ · 多订阅分组管理</title>
+<link rel="icon" href="__PREFIX__/static/kitty-icon.png">
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -1376,6 +1377,10 @@ html[data-bs-theme=dark] .user-btn{background:rgba(217,169,43,.15);color:#d9a92b
 .panel-main{padding:.5rem 1.25rem 2.5rem}
 .card{border-radius:16px;border:1px solid var(--bs-border-color);box-shadow:0 2px 12px rgba(0,0,0,.04)}
 .card-body{padding:1.5rem}
+.welcome-card{background:linear-gradient(120deg,#FFF6F9,#FDE9F1)}
+html[data-bs-theme=dark] .welcome-card{background:linear-gradient(120deg,rgba(240,98,146,.16),rgba(240,98,146,.05))}
+.welcome-img{width:150px;height:96px;object-fit:cover;border-radius:14px;flex:0 0 auto}
+.logo-kitty{width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:-6px;margin-right:.35rem}
 .card-title{font-size:1.15rem;font-weight:600}
 @media (max-width:991.98px){
   .panel-header{grid-template-columns:1fr auto;grid-template-areas:"logo actions" "nav nav"}
@@ -1391,7 +1396,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 .badge-toggle{cursor:pointer}
 </style></head><body>
 <header class="panel-header">
-  <div class="logo-pill"><i class="bi bi-globe2"></i> 多订阅分组管理</div>
+  <div class="logo-pill"><img class="logo-kitty" src="__PREFIX__/static/kitty-icon.png" alt="" onerror="this.remove()"><i class="bi bi-globe2"></i> 多订阅分组管理</div>
   <nav class="panel-links">
     <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-house"></i> 主页</a>
     <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-globe2"></i> 订阅管理</a>
@@ -1651,9 +1656,12 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   </div>
 
   <div class="tab-panel" id="tab-subs">
-  <div class="card mb-3"><div class="card-body">
-    <h2 class="h4 mb-1" id="welcomeTitle">欢迎回来</h2>
-    <div class="text-secondary" id="welcomeSub">订阅每 6 小时自动更新 · 点击下方链接即可复制到客户端</div>
+  <div class="card mb-3 welcome-card"><div class="card-body d-flex justify-content-between align-items-center gap-3">
+    <div>
+      <h2 class="h4 mb-1" id="welcomeTitle">欢迎回来</h2>
+      <div class="text-secondary" id="welcomeSub">订阅每 6 小时自动更新 · 点击下方链接即可复制到客户端</div>
+    </div>
+    <img class="welcome-img" src="__PREFIX__/static/kitty-welcome.jpg" alt="Hello Kitty" onerror="this.remove()">
   </div></div>
   <div class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
