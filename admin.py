@@ -1497,8 +1497,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <th onclick="sortBy('up','enabled','renderUpnodes')" style="cursor:pointer">状态 <span data-sort-arrow="up:enabled"></span></th>
         <th onclick="sortBy('up','name','renderUpnodes')" style="cursor:pointer">名称 <span data-sort-arrow="up:name"></span></th>
         <th onclick="sortBy('up','type','renderUpnodes')" style="cursor:pointer">协议 <span data-sort-arrow="up:type"></span></th>
-        <th onclick="sortBy('up','server','renderUpnodes')" style="cursor:pointer">服务器 <span data-sort-arrow="up:server"></span></th>
-        <th onclick="sortBy('up','port','renderUpnodes')" style="cursor:pointer">端口 <span data-sort-arrow="up:port"></span></th>
         <th onclick="sortBy('up','region','renderUpnodes')" style="cursor:pointer">地区 <span data-sort-arrow="up:region"></span></th>
         <th onclick="sortBy('up','groups','renderUpnodes')" style="cursor:pointer">分组 <span data-sort-arrow="up:groups"></span></th>
         <th>操作</th></tr></thead>
@@ -2795,7 +2793,6 @@ function upDisplayRegion(n){
 function renderUpnodes(){
   upnodes = sortRows(upnodes, 'up', {
     enabled: n=>n.enabled ? 1 : 0, name: n=>n.name || '', type: n=>n.type || '',
-    server: n=>n.server || '', port: n=>Number(n.port) || 0,
     region: n=>upDisplayRegion(n), groups: n=>(n.pgroups||[]).join(','),
   });
   document.getElementById('upBody').innerHTML = upnodes.map((n)=>{
@@ -2805,8 +2802,6 @@ function renderUpnodes(){
     <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleUpnode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
     <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}${n.overridden?' <span class="badge text-bg-success">已改</span>':''}</td>
     <td><code>${esc(n.type)}</code></td>
-    <td class="url-cell" title="${esc(n.server)}">${esc(n.server)}</td>
-    <td>${esc(n.port)}</td>
     <td>${esc(upDisplayRegion(n))}${n.overridden && n.auto_region ? ` <span class="text-secondary small">(自动:${esc(n.auto_region)})</span>` : ''}</td>
     <td>${pgBadges}</td>
     <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button> ${n.overridden?`<button class="btn btn-outline-secondary btn-sm" onclick="resetUpnode('${n.id}')"><i class="bi bi-arrow-counterclockwise"></i> 重置</button>`:''}`:''}</td>
