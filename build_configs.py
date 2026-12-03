@@ -64,6 +64,14 @@ USER_AGENT = 'clash-verge/v2.2.3'  # 让订阅返回 Clash YAML 格式
 MAX_FETCH_BYTES = 16 * 1024 * 1024  # 订阅响应大小上限，防内存耗尽
 
 
+# Python 3.12 的 is_global 会把 100.64.0.0/10（CGNAT 共享地址，含云元数据 100.100.100.200）误判为公网，
+# 这里显式拦截这些网段，不依赖 is_global 的版本差异。
+_EXTRA_BLOCKED = [ipaddress.ip_network(n) for n in (
+    '0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '198.18.0.0/15', '240.0.0.0/4',
+    '255.255.255.255/32', '::/128', '::1/128', '64:ff9b::/96', '100::/64',
+    '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8')]
+
+
 def _resolve_global_ip(hostname):
     """解析主机名并校验全部结果均为公网地址，返回第一个 IP（连接时固定使用，防 DNS 重绑定）。"""
     infos = socket.getaddrinfo(hostname, None)
@@ -72,7 +80,7 @@ def _resolve_global_ip(hostname):
     ips = []
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
+        if not ip.is_global or any(ip.version == net.version and ip in net for net in _EXTRA_BLOCKED):
             raise ValueError('目标地址非公网，已拒绝')
         ips.append(str(ip))
     return ips[0]
@@ -130,7 +138,6 @@ def _fetch_url(url, ctx=None, timeout=30, max_bytes=MAX_FETCH_BYTES, ua=None):
             resp = conn.getresponse()
             if resp.status in (301, 302, 303, 307, 308):
                 loc = resp.getheader('Location')
-                resp.read()
                 if not loc:
                     raise ValueError('重定向缺少 Location')
                 url = urllib.parse.urljoin(url, loc)
@@ -180,11 +187,12 @@ def fetch_subs(owner, sources):
             _record_fetch(sid, True, len(data['proxies']), owner=owner)
             print(f'[拉取成功] {tag}: {len(data["proxies"])} 个节点')
         except Exception as e:
-            _record_fetch(sid, False, error=e, owner=owner)
+            err = '返回内容不是有效的 Clash 配置' if isinstance(e, yaml.YAMLError) else e
+            _record_fetch(sid, False, error=err, owner=owner)
             if path.exists():
-                print(f'[拉取失败] {tag}: {e}，使用旧快照 {fname}')
+                print(f'[拉取失败] {tag}: {err}，使用旧快照 {fname}')
             else:
-                print(f'[拉取失败] {tag}: {e}，且无旧快照，跳过')
+                print(f'[拉取失败] {tag}: {err}，且无旧快照，跳过')
 
 
 # ---------------- 外部规则集 (Shadowrocket-ADBlock-Rules-Forever@release) ----------------
