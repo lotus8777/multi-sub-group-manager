@@ -1894,7 +1894,7 @@ function applyI18N(){
 applyI18N();
 // ---- /i18n ----
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'log'];
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'settings', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
