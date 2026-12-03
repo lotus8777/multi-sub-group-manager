@@ -68,12 +68,12 @@ def _resolve_global_ip(hostname):
     """解析主机名并校验全部结果均为公网地址，返回第一个 IP（连接时固定使用，防 DNS 重绑定）。"""
     infos = socket.getaddrinfo(hostname, None)
     if not infos:
-        raise ValueError(f'无法解析主机: {hostname}')
+        raise ValueError('无法解析主机')
     ips = []
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
         if not ip.is_global:
-            raise ValueError(f'目标地址非公网，已拒绝: {hostname} -> {ip}')
+            raise ValueError('目标地址非公网，已拒绝')
         ips.append(str(ip))
     return ips[0]
 
@@ -82,7 +82,7 @@ def _validate_fetch_url(url):
     """SSRF 防护：仅允许 http/https，且目标主机必须解析到公网地址。"""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ('http', 'https') or not parts.hostname:
-        raise ValueError(f'不支持的订阅地址: {url[:80]}')
+        raise ValueError('不支持的订阅地址')
     _resolve_global_ip(parts.hostname)
 
 
@@ -114,7 +114,7 @@ def _fetch_url(url, ctx=None, timeout=30, max_bytes=MAX_FETCH_BYTES, ua=None):
     for _hop in range(6):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ('http', 'https') or not parts.hostname:
-            raise ValueError(f'不支持的订阅地址: {url[:80]}')
+            raise ValueError('不支持的订阅地址')
         pinned = _resolve_global_ip(parts.hostname)
         port = parts.port or (443 if parts.scheme == 'https' else 80)
         path = parts.path or '/'
@@ -1194,6 +1194,11 @@ def save_user_log(owner, text):
 
 def main():
     force = '--force' in sys.argv
+    only_user = None
+    if '--user' in sys.argv:
+        _i = sys.argv.index('--user')
+        if _i + 1 < len(sys.argv):
+            only_user = sys.argv[_i + 1]
     stamp = date.today().strftime('%m%d')
     gbuf = io.StringIO()
     with contextlib.redirect_stdout(gbuf):
@@ -1201,7 +1206,13 @@ def main():
     global_out = gbuf.getvalue()
     print(global_out, end='')
     _admin = panel_db.get_admin_user(ROOT)
-    owners = [_admin] + [u for u in panel_db.list_usernames(ROOT) if u != _admin]
+    if only_user:
+        if only_user not in panel_db.list_usernames(ROOT):
+            print(f'[构建] 用户不存在: {only_user}')
+            return
+        owners = [only_user]
+    else:
+        owners = [_admin] + [u for u in panel_db.list_usernames(ROOT) if u != _admin]
     for owner in owners:
         buf = io.StringIO()
         try:
