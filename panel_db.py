@@ -208,6 +208,8 @@ def _migrate(con):
     if 'sub_token' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN sub_token TEXT')
     # users: session version (bumped on password change to kill old sessions)
+    if 'salt' not in _table_cols(con, 'users'):
+        con.execute('ALTER TABLE users ADD COLUMN salt TEXT')
     if 'session_ver' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0')
     # users: disabled flag (admin can suspend an account)
@@ -817,17 +819,17 @@ def set_user_hash(root, username, pw_hash):
                     (pw_hash, str(username)))
 
 
-def create_user(root, username, pw_hash, created, sub_token=None):
+def create_user(root, username, pw_hash, created, sub_token=None, salt=None):
     """Returns True if created, False if the username already exists."""
     init_db(root)
     with _conn(root) as con:
         try:
             first = not con.execute('SELECT 1 FROM users LIMIT 1').fetchone()
-            con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin, session_ver)'
-                        ' VALUES (?, ?, ?, ?, ?, ?)',
+            con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin, session_ver, salt)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?)',
                         (str(username), pw_hash, created,
                          sub_token or secrets.token_hex(16), 1 if first else 0,
-                         secrets.randbelow(2 ** 31)))
+                         secrets.randbelow(2 ** 31), salt))
         except sqlite3.IntegrityError:
             return False
     return True
@@ -837,7 +839,23 @@ def delete_user(root, username):
     init_db(root)
     with _conn(root) as con:
         cur = con.execute('DELETE FROM users WHERE username = ?', (str(username),))
+        con.execute('DELETE FROM mail_tokens WHERE username = ?', (str(username),))
     return cur.rowcount > 0
+
+
+def get_user_salt(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT salt FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    return row[0] if row and row[0] else None
+
+
+def set_user_password(root, username, pw_hash, salt):
+    init_db(root)
+    with _conn(root) as con:
+        con.execute('UPDATE users SET pw_hash = ?, salt = ? WHERE username = ?',
+                    (pw_hash, salt, str(username)))
 
 
 def set_user_email(root, username, email, verified):
