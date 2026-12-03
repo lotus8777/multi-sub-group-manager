@@ -709,7 +709,7 @@ __ERR__
 </form>
 </div>
 </div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
@@ -803,7 +803,7 @@ __FORM__
 <div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
 </div>
 </div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
@@ -914,7 +914,7 @@ __ERR__
 </form>
 </div>
 </div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
 '忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
@@ -1014,7 +1014,7 @@ __ERR__
 </form>
 </div>
 </div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
 '忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
@@ -1109,7 +1109,7 @@ __MSG__
 <div class="mt-3"><a class="auth-link" href="__PREFIX__/">返回登录</a></div>
 </div>
 </div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
+<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
 '忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
@@ -1184,8 +1184,8 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
 <h1 class="h4 mb-0"><i class="bi bi-book text-warning"></i> <span class="lang-zh">多订阅分组管理 · 使用说明</span><span class="lang-en" style="display:none">Multi-Subscription Group Manager · User Guide</span></h1>
 <div class="d-flex gap-2">
-<button type="button" class="btn btn-outline-secondary btn-sm rounded-pill" onclick="toggleLang()"><span id="langBtnLabel">EN</span></button>
-<a class="btn btn-primary btn-sm rounded-pill" href="__PREFIX__/"><i class="bi bi-house"></i> <span class="lang-zh">返回首页</span><span class="lang-en" style="display:none">Home</span></a>
+<button type="button" class="btn btn-outline-secondary rounded-pill" onclick="toggleLang()"><span id="langBtnLabel">EN</span></button>
+<a class="btn btn-primary rounded-pill" href="__PREFIX__/"><i class="bi bi-house"></i> <span class="lang-zh">返回首页</span><span class="lang-en" style="display:none">Home</span></a>
 </div>
 </div>
 
@@ -1475,7 +1475,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="tab-panel" id="tab-upnodes">
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5 d-flex justify-content-between align-items-center">节点管理 <small class="text-secondary fw-normal">订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
-      <button class="btn btn-outline-secondary btn-sm" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button></h2>
+      <button class="btn btn-outline-secondary" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button></h2>
     <div class="d-flex flex-wrap gap-2 mb-2">
       <select id="upSource" class="form-select" style="width:auto" onchange="applyUpFilter()">
         <option value="all">全部来源</option>
@@ -1512,7 +1512,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="tab-panel" id="tab-groups">
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5 d-flex justify-content-between align-items-center">分组管理 <small class="text-secondary fw-normal">全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效</small>
-      <button class="btn btn-outline-secondary btn-sm" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
+      <button class="btn btn-outline-secondary" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
         <th onclick="sortBy('group','idx','renderGroups')" style="cursor:pointer">序号 <span data-sort-arrow="group:idx"></span></th>
@@ -1536,8 +1536,8 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <h3 class="h6">内置规则 <small class="text-secondary fw-normal">改目标后需点“立即构建并发布订阅”生效</small></h3>
       <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
         <input id="builtinFilter" class="form-control" placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT" style="flex:1;min-width:240px" oninput="applyBuiltinFilter()">
-        <button class="btn btn-outline-primary btn-sm" id="btnRefreshRules" onclick="refreshRules()"><i class="bi bi-cloud-arrow-down"></i> 更新规则</button>
-        <button class="btn btn-outline-secondary btn-sm" onclick="resetAllOverrides()"><i class="bi bi-arrow-counterclockwise"></i> 全部恢复默认</button>
+        <button class="btn btn-outline-primary" id="btnRefreshRules" onclick="refreshRules()"><i class="bi bi-cloud-arrow-down"></i> 更新规则</button>
+        <button class="btn btn-outline-secondary" onclick="resetAllOverrides()"><i class="bi bi-arrow-counterclockwise"></i> 全部恢复默认</button>
       </div>
       <div class="table-responsive"><table class="table table-hover align-middle">
         <thead><tr>
@@ -2024,8 +2024,8 @@ function pgCheckboxes(cls, checkedList){
     return `<div class="form-check"><input class="form-check-input ${cls}" type="checkbox" value="${g}" id="pg-${cls}-${g}" ${checked?'checked':''}><label class="form-check-label" for="pg-${cls}-${g}">${isC ? '国家分组' : g}</label></div>`;
   }).join('');
   return `<div class="d-flex flex-wrap gap-2">${boxes}</div>
-  <div class="mt-2"><button class="btn btn-outline-secondary btn-sm" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=true)">全选</button>
-  <button class="btn btn-outline-secondary btn-sm" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=false)">清空</button></div>`;
+  <div class="mt-2"><button class="btn btn-outline-secondary" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=true)">全选</button>
+  <button class="btn btn-outline-secondary" onclick="document.querySelectorAll('.${cls}').forEach(c=>c.checked=false)">清空</button></div>`;
 }
 function checkedValues(cls){
   const out = [];
@@ -2039,7 +2039,7 @@ function checkedValues(cls){
 
 function initSelects(){
   document.getElementById('subLinks').innerHTML = SUBS.map(([label, url])=>
-    `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${label}</strong><br><code class="text-break">${url}</code></span><button class="btn btn-outline-secondary btn-sm text-nowrap" onclick="navigator.clipboard.writeText('${url}');toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
+    `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${label}</strong><br><code class="text-break">${url}</code></span><button class="btn btn-outline-secondary text-nowrap" onclick="navigator.clipboard.writeText('${url}');toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
   ).join('');
   showClients('ios');
 }
