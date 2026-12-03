@@ -1278,6 +1278,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-chat-dots"></i> 联系管理员</h2>
 <p>使用中遇到问题？通过 Telegram 联系网站管理员：<a href="https://t.me/KIRBYOFPOPSTAR" target="_blank">@KIRBYOFPOPSTAR</a></p>
+<p>本项目开源在 GitHub：<a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a>（欢迎 Star / 提 Issue）</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram 二维码" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
 </div></div>
 </div>
@@ -1363,6 +1364,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-chat-dots"></i> Contact the Admin</h2>
 <p>Having trouble? Reach the site admin on Telegram: <a href="https://t.me/KIRBYOFPOPSTAR" target="_blank">@KIRBYOFPOPSTAR</a></p>
+<p>This project is open source on GitHub: <a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a> (stars and issues welcome)</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram QR code" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
 </div></div>
 </div>
