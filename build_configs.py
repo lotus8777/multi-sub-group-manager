@@ -105,7 +105,8 @@ EXTERNAL_RULES = {
 
 
 def fetch_external_rules():
-    """拉取 Shadowrocket-ADBlock-Rules-Forever 最新规则；失败时沿用 _rules/ 本地快照。"""
+    """拉取 Shadowrocket-ADBlock-Rules-Forever 最新规则；失败时沿用 _rules/ 本地快照。返回逐文件结果。"""
+    results = []
     for fname, url in EXTERNAL_RULES.items():
         path = ROOT / fname
         try:
@@ -119,11 +120,52 @@ def fetch_external_rules():
             tmp.write_text(text, encoding='utf-8', newline='\n')
             tmp.replace(path)
             print(f'[规则拉取成功] {fname}')
+            results.append({'file': fname, 'ok': True, 'msg': f'{len(text) // 1024} KB'})
         except Exception as e:
             if path.exists():
                 print(f'[规则拉取失败] {fname}: {e}，使用旧快照')
+                results.append({'file': fname, 'ok': False, 'msg': f'{e}'[:120]})
             else:
                 print(f'[规则拉取失败] {fname}: {e}，且无旧快照，跳过')
+                results.append({'file': fname, 'ok': False, 'msg': f'{e}（无旧快照）'[:120]})
+    return results
+
+
+def check_rule_links():
+    """逐个下载全部链接型规则集（Clash providers + SR .list + geodata），报告可用性与规模。
+
+    链接类规则的内容由客户端按 interval 自动拉取；这里检测链接本身是否可用。"""
+    import concurrent.futures
+    targets = [(f'Clash · {name}', prov['url']) for name, prov in PROVIDERS.items()]
+    seen = set()
+    for names in SR_RULESET_MAP.values():
+        for bm in names:
+            if bm in seen:
+                continue
+            seen.add(bm)
+            targets.append((f'SR · {bm}', f'{SR_RULE_BASE}/{bm}/{bm}.list'))
+    targets += [
+        ('GEOIP · geoip.dat', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geoip.dat'),
+        ('GEOIP · geosite.dat', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geosite.dat'),
+        ('GEOIP · country.mmdb', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/country.mmdb'),
+    ]
+
+    def _one(item):
+        name, url = item
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read(16 * 1024 * 1024)
+            if url.endswith(('.txt', '.list')):
+                n = sum(1 for ln in data.decode('utf-8', 'ignore').splitlines()
+                        if ln.strip() and not ln.strip().startswith(('#', 'payload:')))
+                return {'name': name, 'ok': True, 'detail': f'{n} 条'}
+            return {'name': name, 'ok': True, 'detail': f'{len(data) / 1024:.0f} KB'}
+        except Exception as e:
+            return {'name': name, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:120]}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        return list(ex.map(_one, targets))
 
 
 TEST_URL = 'https://cp.cloudflare.com/generate_204'
