@@ -823,10 +823,11 @@ def create_user(root, username, pw_hash, created, sub_token=None):
     with _conn(root) as con:
         try:
             first = not con.execute('SELECT 1 FROM users LIMIT 1').fetchone()
-            con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin)'
-                        ' VALUES (?, ?, ?, ?, ?)',
+            con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin, session_ver)'
+                        ' VALUES (?, ?, ?, ?, ?, ?)',
                         (str(username), pw_hash, created,
-                         sub_token or secrets.token_hex(16), 1 if first else 0))
+                         sub_token or secrets.token_hex(16), 1 if first else 0,
+                         secrets.randbelow(2 ** 31)))
         except sqlite3.IntegrityError:
             return False
     return True
