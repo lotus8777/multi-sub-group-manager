@@ -18,6 +18,19 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(os.environ.get('AIRPORT_ROOT', pathlib.Path(__file__).parent))
+
+
+def _lock_down(*paths):
+    """订阅产物含节点凭据：目录 750、文件 640，仅本机 root/面板可读。"""
+    for base_p in paths:
+        if not base_p.exists():
+            continue
+        for p in [base_p, *base_p.rglob('*')]:
+            try:
+                p.chmod(0o750 if p.is_dir() else 0o640)
+            except Exception:
+                pass
+
 PUB = pathlib.Path(os.environ.get('AIRPORT_PUB', ROOT / 'published'))
 USERS_PUB = pathlib.Path(os.environ.get('AIRPORT_USERS_PUB', PUB / 'users'))
 PUB.mkdir(parents=True, exist_ok=True)
@@ -42,6 +55,7 @@ rules = sorted(ROOT.glob('shadowrocket_rules_*.conf'))
 if rules:
     shutil.copy2(rules[-1], PUB / 'shadowrocket_rules.conf')
 
+_lock_down(PUB)
 print('Published latest files to', PUB)
 
 # ---- 按用户发布订阅文件（面板按用户 token 从 USERS_PUB/<用户>/ 提供） ----
@@ -61,6 +75,7 @@ if users_out.is_dir():
             raw = sr.read_text(encoding='utf-8')
             (dest / 'v2ray.txt').write_text(
                 base64.b64encode(raw.encode('utf-8')).decode('ascii'), encoding='utf-8')
+        _lock_down(udir, dest)
         print(f'[用户订阅] {udir.name} -> {dest}')
 
 # ---- 可选：同步订阅文件到另一台服务器 ----
@@ -75,7 +90,7 @@ if SYNC_HOST:
     srcs = [s for s in srcs if s.exists()]
     try:
         r = subprocess.run(
-            ['scp', '-q', '-i', SYNC_KEY, '-o', 'BatchMode=yes',
+            ['scp', '-q', '-p', '-i', SYNC_KEY, '-o', 'BatchMode=yes',
              '-o', 'ConnectTimeout=10', '-P', str(SYNC_PORT)]
             + [str(s) for s in srcs]
             + [f'root@{SYNC_HOST}:{SYNC_DEST}'],
