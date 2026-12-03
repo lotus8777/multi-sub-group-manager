@@ -2507,14 +2507,14 @@ function renderGroups(){
       countrySeen.add(key);
       const cgs = raw.filter(x=>COUNTRY_GROUPS.includes(x.name) && (x.owner || ME) === key);
       items.push({country: true, g, cgs, _i: g._i,
-        rank: Math.min(...cgs.map(x=>x.sort_order || (x._i + 1))),
         name: '国家分组',
         type: [...new Set(cgs.map(x=>x.type))].length === 1 ? cgs[0].type : '多种',
         visibility: cgs.every(x=>x.visibility === 'public') ? 'public' : 'private'});
       return;
     }
-    items.push({country: false, g, _i: g._i, rank: g.sort_order || (g._i + 1), name: g.name || '', type: g.type || '', visibility: g.visibility || ''});
+    items.push({country: false, g, _i: g._i, name: g.name || '', type: g.type || '', visibility: g.visibility || ''});
   });
+  items.forEach((it,i)=>{ it.rank = i + 1; });
   const sorted = sortRows(items, 'group', {
     idx: it=>it.rank, name: it=>it.name, type: it=>it.type, visibility: it=>it.visibility,
   });
