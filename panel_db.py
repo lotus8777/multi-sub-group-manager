@@ -204,6 +204,9 @@ def _migrate(con):
     # users: per-user subscription token
     if 'sub_token' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN sub_token TEXT')
+    # users: session version (bumped on password change to kill old sessions)
+    if 'session_ver' not in _table_cols(con, 'users'):
+        con.execute('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0')
     for (username,) in con.execute(
             'SELECT username FROM users WHERE sub_token IS NULL OR sub_token = \'\'').fetchall():
         con.execute('UPDATE users SET sub_token = ? WHERE username = ?',
@@ -725,6 +728,30 @@ def get_user_by_token(root, token):
         row = con.execute('SELECT username FROM users WHERE sub_token = ?',
                           (str(token),)).fetchone()
     return row[0] if row else None
+
+
+def reset_user_token(root, username):
+    """Regenerate the user's subscription token; returns the new token (old links die)."""
+    init_db(root)
+    token = secrets.token_hex(16)
+    with _conn(root) as con:
+        con.execute('UPDATE users SET sub_token = ? WHERE username = ?', (token, str(username)))
+    return token
+
+
+def get_session_ver(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT session_ver FROM users WHERE username = ?',
+                          (str(username),)).fetchone()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
+def bump_session_ver(root, username):
+    init_db(root)
+    with _conn(root) as con:
+        con.execute('UPDATE users SET session_ver = COALESCE(session_ver, 0) + 1 WHERE username = ?',
+                    (str(username),))
 
 
 def get_user_hash(root, username):
