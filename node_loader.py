@@ -99,7 +99,7 @@ def load_custom_groups(root, owner=None):
              'suffix': it.get('suffix') or [],
              'wide': bool(it.get('wide')),
              'owner': it.get('owner') or owner}
-        for k in ('url', 'interval', 'tolerance'):
+        for k in ('url', 'interval', 'tolerance', 'sort_order'):
             if it.get(k) not in (None, ''):
                 g[k] = it[k]
         out.append(g)
