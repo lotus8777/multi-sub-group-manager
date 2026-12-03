@@ -33,11 +33,11 @@ Open `http://127.0.0.1:8088/panel/` (path prefix from the `path_prefix` config k
 ## Docker Deployment
 
 ```bash
-# Edit PANEL_ADMIN_USER / PANEL_PASSWORD in docker-compose.yml (admin is created on first start)
-docker compose up -d
+# Provide the admin password via env var (strong password, 8+ chars; admin is created on first start)
+PANEL_PASSWORD='your-strong-password' docker compose up -d
 ```
 
-Open `http://<server>:8088/panel/` and log in. Data (`panel.db`, build outputs) lives in `./data`, so image upgrades keep your data; after the first start you can remove the password env vars from the compose file. The login cookie is marked Secure: `http://localhost:8088` works fine, but for LAN/public access put an HTTPS reverse proxy (e.g. Caddy / nginx) in front.
+The port is bound to `127.0.0.1:8088` by default; open `http://localhost:8088/panel/` and log in. Data (`panel.db`, build outputs) lives in `./data`, so image upgrades keep your data; after the first start you can remove the password env vars from the compose file. The login cookie is marked Secure: for public access put an HTTPS reverse proxy (e.g. Caddy / nginx) in front — do not expose the panel port directly to the internet.
 
 ### Config table (panel.db)
 
