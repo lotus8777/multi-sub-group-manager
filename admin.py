@@ -1641,6 +1641,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead>
       <tbody id="buildRecordsBody"></tbody>
     </table></div>
+    <div id="buildPager" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2"></div>
     <div id="buildRecordsEmpty" class="text-secondary py-2" style="display:none">（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）</div>
   </div></div>
   <div class="card mb-3" id="logCard"><div class="card-body">
@@ -1752,7 +1753,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2873,19 +2874,38 @@ function moveRule(i, d){
 function delRule(i){ state.rules.splice(i,1); saveRules(); }
 
 let buildRecords = [];
+const BUILD_PAGE_SIZE = 10;
+let buildPage = 1;
 async function loadBuildLog(){
   const r = await api('/api/build_log');
   buildRecords = (r && r.records) || [];
+  buildPage = 1;
+  renderBuildRecords();
+  selectBuildRecord(0);
+}
+function gotoBuildPage(n){
+  const pages = Math.max(1, Math.ceil(buildRecords.length / BUILD_PAGE_SIZE));
+  buildPage = Math.min(pages, Math.max(1, n));
+  renderBuildRecords();
+  selectBuildRecord((buildPage - 1) * BUILD_PAGE_SIZE);
+}
+function renderBuildRecords(){
   const tb = document.getElementById('buildRecordsBody');
   const empty = document.getElementById('buildRecordsEmpty');
+  const pager = document.getElementById('buildPager');
   if(!tb) return;
+  const pages = Math.max(1, Math.ceil(buildRecords.length / BUILD_PAGE_SIZE));
+  if(buildPage > pages) buildPage = pages;
+  const start = (buildPage - 1) * BUILD_PAGE_SIZE;
+  const pageRecs = buildRecords.slice(start, start + BUILD_PAGE_SIZE);
   const today = new Date(); const pad = n=>String(n).padStart(2,'0');
   const dayStr = d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
   const todayS = dayStr(today), yestS = dayStr(new Date(today - 86400000));
   const counts = {};
   buildRecords.forEach(rec=>{ const d = rec.time.slice(0,10); counts[d] = (counts[d]||0) + 1; });
   let lastDay = '';
-  tb.innerHTML = buildRecords.map((rec, i)=>{
+  tb.innerHTML = pageRecs.map((rec, j)=>{
+    const i = start + j;
     const day = rec.time.slice(0,10);
     let head = '';
     if(day !== lastDay){
@@ -2899,7 +2919,25 @@ async function loadBuildLog(){
     return head + `<tr data-i="${i}" onclick="selectBuildRecord(${i})" style="cursor:pointer"><td>${esc(rec.time.slice(11))}</td><td>${badge}</td><td>${esc(rec.summary||'')}</td></tr>`;
   }).join('');
   if(empty) empty.style.display = buildRecords.length ? 'none' : '';
-  selectBuildRecord(0);
+  if(pager){
+    if(!buildRecords.length){ pager.innerHTML = ''; }
+    else {
+      const nums = [];
+      for(let n = 1; n <= pages; n++){
+        if(n === 1 || n === pages || Math.abs(n - buildPage) <= 1) nums.push(n);
+        else if(nums[nums.length - 1] !== '…') nums.push('…');
+      }
+      const items = nums.map(n => n === '…'
+        ? '<li class="page-item disabled"><span class="page-link">…</span></li>'
+        : `<li class="page-item${n === buildPage ? ' active' : ''}"><button class="page-link" onclick="gotoBuildPage(${n})">${n}</button></li>`).join('');
+      pager.innerHTML = `<span class="text-secondary small">共 ${buildRecords.length} 条 · 第 ${buildPage} / ${pages} 页</span>
+        <nav><ul class="pagination mb-0">
+          <li class="page-item${buildPage <= 1 ? ' disabled' : ''}"><button class="page-link" onclick="gotoBuildPage(${buildPage - 1})">上一页</button></li>
+          ${items}
+          <li class="page-item${buildPage >= pages ? ' disabled' : ''}"><button class="page-link" onclick="gotoBuildPage(${buildPage + 1})">下一页</button></li>
+        </ul></nav>`;
+    }
+  }
 }
 function selectBuildRecord(i){
   const el = document.getElementById('buildLog');
