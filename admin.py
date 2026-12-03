@@ -53,7 +53,7 @@ def admin_username():
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
 TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
-              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'log': '构建日志'}
+              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'settings': '设置', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -705,7 +705,7 @@ __ERR__
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
-<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
 </form>
 </div>
 </div>
@@ -714,7 +714,7 @@ __ERR__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -808,7 +808,7 @@ __FORM__
 const I18N_EN = {
 '多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
-'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
+'验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 6 位）':'Password (min 6 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
 '返回登录':'Back to Login','注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
@@ -917,9 +917,10 @@ __ERR__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
 '新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
 '两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
@@ -1016,9 +1017,10 @@ __ERR__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
 '新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
 '两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
@@ -1065,6 +1067,9 @@ function toggleLang(){
 </body></html>"""
 
 
+RESEND_HTML = FORGOT_HTML.replace('忘记密码', '重发验证邮件').replace('发送重置链接', '发送验证邮件').replace('action="__PREFIX__/forgot"', 'action="__PREFIX__/resend-verify"').replace('bi-envelope', 'bi-envelope-check')
+
+
 MSG_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>提示</title>
@@ -1107,9 +1112,10 @@ __MSG__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light btn-sm rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
+'重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
 '请求太频繁，请稍后再试':'Too many requests. Please try again later.',
 '新密码（至少 6 位）':'New Password (min 6 chars)','再次输入新密码':'Confirm New Password','确认重置':'Reset Password',
 '两次输入的新密码不一致':'Passwords do not match','新密码至少 6 位':'New password must be at least 6 characters',
@@ -1192,7 +1198,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> 快速开始（5 步）</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码、邮箱和注册码（邮箱用于找回密码，注册后会收到一封验证邮件）。</li>
+<li><span class="step-num">1</span><b>注册</b>：向管理员索取注册码，在注册页填写用户名、密码、邮箱和注册码（邮箱用于找回密码，注册后会收到一封验证邮件，点击链接验证后才能登录）。</li>
 <li><span class="step-num">2</span><b>添加订阅</b>：进入「订阅管理」，点「添加订阅」，粘贴你的机场订阅链接并保存。</li>
 <li><span class="step-num">3</span><b>构建</b>：回到「主页」，点「立即构建并发布订阅」，等构建完成（可在「构建日志」看进度）。</li>
 <li><span class="step-num">4</span><b>复制链接</b>：在主页的「HTTPS 订阅地址」里点击对应格式的链接即可复制。</li>
@@ -1212,7 +1218,8 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
 <li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
-<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户与邮箱、配置邮件发送（SMTP）、生成注册码。</li>
+<li><b>账号管理 / 注册码管理</b>（仅管理员）：查看用户与邮箱、生成注册码。</li>
+<li><b>设置</b>（仅管理员）：配置邮件发送（SMTP），用于邮箱验证与密码重置邮件。</li>
 </ul>
 </div></div>
 
@@ -1242,7 +1249,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>改了设置没生效</b>：先点「立即构建并发布订阅」，再在客户端更新订阅；两者缺一不可。</li>
 <li><b>某个节点超时</b>：在客户端里对分组做一次测速，换一个节点；自动选择/故障转移组会自动避开坏节点。机场节点本身失效时，等下次自动拉取或联系机场。</li>
 <li><b>某个网站打不开</b>：在「个人规则」里给它加一条规则（指定走某个组或直连），构建后更新订阅再试。</li>
-<li><b>忘记密码</b>：在登录页点「忘记密码」，输入用户名或邮箱，重置链接会发到你绑定的邮箱（30 分钟有效）；没绑定邮箱或收不到邮件时联系管理员。邮箱可在右上角用户菜单「绑定邮箱」里设置。</li>
+<li><b>忘记密码</b>：在登录页点「忘记密码」，输入用户名或邮箱，重置链接会发到你绑定的邮箱（30 分钟有效）；没绑定邮箱或收不到邮件时联系管理员。邮箱可在右上角用户菜单「绑定邮箱」里设置；新注册账号需先点击验证邮件中的链接验证邮箱，之后才能登录，验证邮件没收到可在登录页点「重发验证邮件」。</li>
 <li><b>注册提示未开放</b>：注册需要管理员发放的注册码，没有注册码时无法注册。</li>
 </ul>
 </div></div>
@@ -1257,7 +1264,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-rocket-takeoff"></i> Quick start (5 steps)</h2>
 <ol class="mb-1">
-<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password, email and the code (the email is for password recovery; a verification email follows).</li>
+<li><span class="step-num">1</span><b>Register</b>: ask the admin for a registration code, then sign up with a username, password, email and the code (the email is for password recovery; click the verification link in the email before logging in).</li>
 <li><span class="step-num">2</span><b>Add a subscription</b>: go to “Subscriptions”, click “Add Subscription”, paste your airport subscription URL and save.</li>
 <li><span class="step-num">3</span><b>Build</b>: back on “Home”, click “Build &amp; Publish Now” and wait for the build (see “Build Log” for progress).</li>
 <li><span class="step-num">4</span><b>Copy the link</b>: click a link under “HTTPS Subscription URLs” on Home to copy it.</li>
@@ -1277,7 +1284,8 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
 <li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
 <li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
-<li><b>Accounts / Reg Codes</b> (admin only): view users and their emails, configure outgoing mail (SMTP), and generate registration codes.</li>
+<li><b>Accounts / Reg Codes</b> (admin only): view users and their emails, and generate registration codes.</li>
+<li><b>Settings</b> (admin only): configure outgoing mail (SMTP) for email verification and password resets.</li>
 </ul>
 </div></div>
 
@@ -1307,7 +1315,7 @@ code{background:rgba(184,134,11,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Changes have no effect</b>: you need both steps — “Build &amp; Publish Now”, then update the subscription in your client.</li>
 <li><b>A node times out</b>: run a latency test in your client and switch nodes; auto-select/fallback groups avoid dead nodes automatically.</li>
 <li><b>A website won’t load</b>: add a Personal Rule for it (a specific group or DIRECT), rebuild, update, retry.</li>
-<li><b>Forgot password</b>: click “Forgot Password” on the login page and enter your username or email — a reset link is sent to your bound email (valid 30 minutes). No bound email or no mail received? Contact the admin. Bind your email under the user menu (top right) → “Bind Email”.</li>
+<li><b>Forgot password</b>: click “Forgot Password” on the login page and enter your username or email — a reset link is sent to your bound email (valid 30 minutes). No bound email or no mail received? Contact the admin. Bind your email under the user menu (top right) → “Bind Email”. New accounts must click the verification link before logging in; use “Resend Verification Email” on the login page if it never arrived.</li>
 <li><b>Registration closed</b>: registration requires a code from the admin.</li>
 </ul>
 </div></div>
@@ -1414,6 +1422,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li><hr class="dropdown-divider"></li>
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
         <li id="menuAdminRegcodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
+        <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
         <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
         <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
@@ -1577,6 +1586,10 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <tbody id="usersBody"></tbody>
     </table></div>
   </div></div>
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-settings">
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">邮件发送设置（SMTP）</h2>
     <p class="text-secondary small mb-3">用于发送邮箱验证和密码重置邮件。Brevo 示例：服务器 <code>smtp-relay.brevo.com</code>，端口 <code>587</code>，加密 STARTTLS，账号为 Brevo 登录邮箱，密码为 Brevo 的 SMTP 密钥。</p>
@@ -1594,7 +1607,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <input type="email" class="form-control" id="smtpTestTo" placeholder="测试收件邮箱（留空发给自己）" style="max-width:260px">
       <button class="btn btn-outline-secondary" onclick="testSmtp()"><i class="bi bi-send"></i> 发送测试邮件</button>
     </div>
-  </div></div>
   </div>
 
   <div class="tab-panel" id="tab-regcodes">
@@ -1740,7 +1752,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2883,7 +2895,7 @@ async function rebuild(){
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
 { const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
-if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes','menuAdminSettings'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'log') loadBuildLog();
 if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
@@ -3002,6 +3014,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == '/resend-verify':
+            if self.is_authed():
+                self.send_response(302)
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            return self.send_html(200, RESEND_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/forgot':
             if self.is_authed():
                 self.send_response(302)
@@ -3192,8 +3211,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             username = (form.get('username') or [''])[0].strip()
             ok = verify_user_password(username, pw) if username else verify_password(pw)
             if ok:
-                FAILED_LOGINS.pop(ip, None)
                 sess_user = canonical_username(username) if username else admin_username()
+                _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
+                if _em and not _ev:
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', f'<div class="alert alert-warning py-2">邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可<a href="{PREFIX}/resend-verify">重新发送验证邮件</a></div>'))
+                FAILED_LOGINS.pop(ip, None)
                 ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
                 self.send_response(302)
                 self.send_header('Set-Cookie', ck)
@@ -3207,6 +3229,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             FAILED_LOGINS[ip] = rec
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
 
+        if path == '/resend-verify':
+            def resend_page(err, code=200):
+                return self.send_html(code, RESEND_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err))
+            form = urllib.parse.parse_qs(raw)
+            cap_cookie = ''
+            for _part in (self.headers.get('Cookie') or '').split(';'):
+                _part = _part.strip()
+                if _part.startswith('cap='):
+                    cap_cookie = _part[4:]
+            if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
+                return resend_page('<div class="alert alert-danger py-2">验证码不正确</div>')
+            account = (form.get('account') or [''])[0].strip()
+            ip = self.client_ip()
+            if not mail_rate_ok(f'resend-ip:{ip}', f'resend-acct:{account.lower()}'):
+                return resend_page('<div class="alert alert-danger py-2">请求太频繁，请稍后再试</div>', 429)
+            username = panel_db.get_user_by_email(BASE, account) if '@' in account else canonical_username(account)
+            if username:
+                email, verified = panel_db.get_user_email(BASE, username)
+                if email and not verified and mail_configured():
+                    send_verify_email(username, email)
+            return resend_page('<div class="alert alert-success py-2">如果该账号存在且邮箱未验证，验证邮件已发送，请查收</div>')
         if path == '/forgot':
             def forgot_page(err, code=200):
                 return self.send_html(code, FORGOT_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err))
