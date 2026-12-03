@@ -53,7 +53,7 @@ def admin_username():
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
 TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
-              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'settings': '设置', 'log': '构建日志'}
+              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'account': '账户信息', 'settings': '设置', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -132,6 +132,22 @@ def verify_user_password(username: str, pw: str) -> bool:
     if not stored:
         return False
     return hmac.compare_digest(hash_password(pw), stored)
+
+
+def purge_user_files(name: str):
+    """删除某用户的全部面板数据与文件（订阅源/节点/分组/规则/快照/构建产物）。"""
+    panel_db.delete_user_data(BASE, name)
+    for f in (BASE / '_subs').glob(f'{name}__*.yaml'):
+        try:
+            f.unlink()
+        except Exception:
+            pass
+    for d in (BASE / 'users_out' / name, USERS_PUB / name):
+        try:
+            import shutil as _shutil
+            _shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def make_session(username: str = None) -> str:
@@ -1210,7 +1226,8 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
 <li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
-<li><b>账号管理</b>（仅管理员）：查看用户与邮箱。</li>
+<li><b>账号管理</b>（仅管理员）：查看用户与邮箱，可禁用或删除账号（禁用后该用户无法登录，订阅链接停止提供）。</li>
+<li><b>账户信息</b>：查看自己的注册时间，修改邮箱与密码，或删除自己的账号（订阅链接、节点、分组等数据会一并删除）。</li>
 <li><b>设置</b>（仅管理员）：配置邮件发送（SMTP），用于邮箱验证与密码重置邮件。</li>
 </ul>
 </div></div>
@@ -1242,6 +1259,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>我的密码安全吗？</b>密码以 PBKDF2 哈希形式存放在服务器上，管理员也看不到原文。登录有验证码和失败锁定（5 次失败锁定 15 分钟）；修改或重置密码后，其他设备上的登录状态会立即失效。</li>
 <li><b>别人能看到我的订阅和节点吗？</b>账号之间数据隔离，普通用户互相看不到对方的数据；管理员只能看到账号信息（用户名、注册时间、邮箱及验证状态），看不到你的订阅源、节点、分组和订阅链接，也看不到任何人的密码。</li>
 <li><b>注册为什么要验证邮箱？</b>防止冒用他人邮箱注册账号；未点击验证链接的账号无法登录。忘记密码时，通过邮箱收到的一次性链接重置（30 分钟内有效，用过即失效）。</li>
+<li><b>账号被禁用/删除会怎样？</b>被管理员禁用的账号无法登录，订阅链接也停止提供；账号被删除（管理员删除或自己在「账户信息」里删除）后，其订阅链接、订阅源、节点、分组、规则和构建记录会全部删除，无法恢复。</li>
 </ul>
 </div></div>
 
@@ -1293,7 +1311,8 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
 <li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
 <li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
-<li><b>Accounts</b> (admin only): view users and their emails.</li>
+<li><b>Accounts</b> (admin only): view users and their emails; disable or delete accounts (a disabled user cannot log in and their subscription links stop working).</li>
+<li><b>Account</b>: see your registration date, change your email or password, or delete your own account (all your links, nodes, groups and other data are removed with it).</li>
 <li><b>Settings</b> (admin only): configure outgoing mail (SMTP) for email verification and password resets.</li>
 </ul>
 </div></div>
@@ -1325,6 +1344,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Is my password safe?</b> Passwords are stored as PBKDF2 hashes on the server — not even the admin can see them. Login has a captcha and lockout (5 failures lock for 15 minutes); after a password change or reset, logins on other devices are invalidated immediately.</li>
 <li><b>Can others see my subscriptions and nodes?</b> Accounts are isolated — regular users cannot see each other's data. The admin can only see account info (username, registration date, email and verification status) — never your sources, nodes, groups, subscription links, or anyone's password.</li>
 <li><b>Why verify email at registration?</b> It stops people registering with someone else's email; unverified accounts cannot log in. Forgot your password? Reset it via the one-time link emailed to you (valid 30 minutes, single use).</li>
+<li><b>What if an account is disabled or deleted?</b> A disabled account cannot log in and its subscription links stop working. When an account is deleted (by the admin, or by yourself under “Account”), all its subscription links, sources, nodes, groups, rules and build records are removed permanently.</li>
 </ul>
 </div></div>
 
@@ -1453,6 +1473,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li><hr class="dropdown-divider"></li>
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
         <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
+        <li><a class="dropdown-item" href="__PREFIX__/account"><i class="bi bi-person-vcard"></i> 账户信息</a></li>
         <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
         <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
@@ -1612,9 +1633,37 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <th onclick="sortBy('users','username')" style="cursor:pointer">用户名 <span data-sort-arrow="users:username"></span></th>
         <th onclick="sortBy('users','created')" style="cursor:pointer">注册时间 <span data-sort-arrow="users:created"></span></th>
         <th onclick="sortBy('users','email')" style="cursor:pointer">邮箱 <span data-sort-arrow="users:email"></span></th>
-        <th style="width:90px">操作</th></tr></thead>
+        <th onclick="sortBy('users','disabled')" style="cursor:pointer">状态 <span data-sort-arrow="users:disabled"></span></th>
+        <th style="width:190px">操作</th></tr></thead>
       <tbody id="usersBody"></tbody>
     </table></div>
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-account">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5">账户信息</h2>
+    <div class="row g-3 align-items-center mb-2">
+      <div class="col-sm-3 text-secondary">用户名</div>
+      <div class="col-sm-9"><strong id="accUsername">—</strong> <span id="accAdminBadge"></span></div>
+    </div>
+    <div class="row g-3 align-items-center mb-2">
+      <div class="col-sm-3 text-secondary">注册时间</div>
+      <div class="col-sm-9" id="accCreated">—</div>
+    </div>
+    <div class="row g-3 align-items-center mb-2">
+      <div class="col-sm-3 text-secondary">邮箱</div>
+      <div class="col-sm-9"><span id="accEmail">—</span> <button class="btn btn-outline-primary" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 修改邮箱</button></div>
+    </div>
+    <div class="row g-3 align-items-center">
+      <div class="col-sm-3 text-secondary">密码</div>
+      <div class="col-sm-9"><button class="btn btn-outline-primary" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></div>
+    </div>
+  </div></div>
+  <div class="card mb-3 border-danger"><div class="card-body">
+    <h2 class="card-title h5 text-danger">删除账号</h2>
+    <p class="text-secondary mb-3">删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。</p>
+    <div id="accDeleteZone"></div>
   </div></div>
   </div>
 
@@ -1766,7 +1815,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','联系管理员':'Contact Admin','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','账户信息':'Account','状态':'Status','正常':'Active','已禁用':'Disabled','禁用':'Disable','启用':'Enable','已禁用':'Disabled','已启用':'Enabled','删除账号':'Delete Account','删除我的账号':'Delete My Account','修改邮箱':'Change Email','账号已删除':'Account deleted','删除失败':'Delete failed','请输入密码':'Please enter your password','输入密码确认':'Enter password to confirm','管理员账号不能删除。':'The admin account cannot be deleted.','管理员账号不能禁用':'The admin account cannot be disabled','只有管理员可以禁用账号':'Only the admin can disable accounts','账号已被禁用，请联系管理员':'Account disabled. Please contact the admin.','删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。':'Deleting removes all your subscription links, sources, nodes, groups, rules and build records. This cannot be undone.','此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。':'This cannot be undone: all your subscription links, sources, nodes, groups, rules and build records will be deleted.','联系管理员':'Contact Admin','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -1908,7 +1957,7 @@ function applyI18N(){
 applyI18N();
 // ---- /i18n ----
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'settings', 'log'];
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'account', 'settings', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
@@ -2179,6 +2228,7 @@ async function load(){
   state = d;
   render();
   renderUsers();
+  renderAccount();
   renderSubsExtras();
 }
 
@@ -2187,12 +2237,14 @@ function renderUsers(){
   if(!tb) return;
   const users = sortRows(state.users || [], 'users', {
     username: u=>u.username || '', created: u=>u.created || '', email: u=>u.email || '',
+    disabled: u=>u.disabled ? 1 : 0,
   });
   tb.innerHTML = users.length ? users.map(u=>`<tr>
-    <td>${esc(u.username)}</td><td>${esc((u.created||'').replace('T',' ').slice(0,19))}</td>
+    <td>${esc(u.username)}${u.is_admin ? ' <span class="badge text-bg-primary">管理员</span>' : ''}</td><td>${esc((u.created||'').replace('T',' ').slice(0,19))}</td>
     <td>${u.email ? esc(u.email) + ' ' + (u.email_verified ? '<span class="badge text-bg-success">已验证</span>' : '<span class="badge text-bg-warning">未验证</span>') : '<span class="text-secondary">未绑定</span>'}</td>
-    <td><button class="btn btn-sm btn-outline-danger" onclick="delUser('${esc(u.username)}')"><i class="bi bi-trash"></i> 删除</button></td></tr>`).join('')
-    : '<tr><td colspan="4" class="text-secondary">暂无注册账号</td></tr>';
+    <td>${u.disabled ? '<span class="badge text-bg-danger">已禁用</span>' : '<span class="badge text-bg-success">正常</span>'}</td>
+    <td style="white-space:nowrap">${u.is_admin ? '' : `<button class="btn btn-sm ${u.disabled ? 'btn-outline-success' : 'btn-outline-warning'}" onclick="toggleUserDisabled('${esc(u.username)}', ${!u.disabled})">${u.disabled ? '启用' : '禁用'}</button> <button class="btn btn-sm btn-outline-danger" onclick="delUser('${esc(u.username)}')"><i class="bi bi-trash"></i> 删除</button>`}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="text-secondary">暂无注册账号</td></tr>';
   fillSmtp();
 }
 
@@ -2223,6 +2275,38 @@ async function testSmtp(){
   if(r && r.ok) toast('测试邮件已发送');
   else toast(r?.error || '发送失败', true);
 }
+async function toggleUserDisabled(name, disabled){
+  const r = await api('/api/users/toggle_disabled', {username: name, disabled});
+  if(r && r.ok){ toast(disabled ? '已禁用' : '已启用'); load(); } else toast(r?.error || '操作失败', true);
+}
+
+function renderAccount(){
+  const un = document.getElementById('accUsername');
+  if(!un || !state) return;
+  un.textContent = ME;
+  document.getElementById('accAdminBadge').innerHTML = IS_ADMIN ? '<span class="badge text-bg-primary">管理员</span>' : '';
+  document.getElementById('accCreated').textContent = (state.my_created || '').replace('T', ' ').slice(0, 19) || '—';
+  document.getElementById('accEmail').innerHTML = state.my_email
+    ? esc(state.my_email) + ' ' + (state.my_email_verified ? '<span class="badge text-bg-success">已验证</span>' : '<span class="badge text-bg-warning">未验证</span>')
+    : '<span class="text-secondary">未绑定</span>';
+  document.getElementById('accDeleteZone').innerHTML = IS_ADMIN
+    ? '<span class="text-secondary">管理员账号不能删除。</span>'
+    : '<button class="btn btn-danger" onclick="deleteMyAccount()"><i class="bi bi-trash"></i> 删除我的账号</button>';
+}
+
+function deleteMyAccount(){
+  openModal('删除我的账号',
+    `<div class="alert alert-danger py-2">此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。</div>
+     <div class="mb-3"><label class="form-label">输入密码确认</label><input type="password" class="form-control" id="m_del_pw" autocomplete="current-password"></div>`,
+    async ()=>{
+      const pw = document.getElementById('m_del_pw').value;
+      if(!pw){ toast('请输入密码', true); return false; }
+      const r = await api('/api/account/delete', {password: pw});
+      if(r && r.ok){ toast('账号已删除'); setTimeout(()=>{ location.href = P + '/'; }, 600); }
+      else { toast(r?.error || '删除失败', true); return false; }
+    });
+}
+
 function delUser(name){
   confirmModal('确定删除账号「' + name + '」？', async ()=>{
     const r = await api('/api/users/delete', {username: name});
@@ -2974,6 +3058,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_user_sub(self, token, kind):
         """按用户 token 提供订阅文件（公开，无需登录；token 即凭证）。"""
         user = panel_db.get_user_by_token(BASE, token)
+        if user and panel_db.is_disabled(BASE, user):
+            return self.send_error(404)
         files = {'clash': ('merged.yaml', 'text/yaml; charset=utf-8'),
                  'v2ray': ('v2ray.txt', 'text/plain; charset=utf-8'),
                  'sr/rules': ('shadowrocket_rules.conf', 'text/plain; charset=utf-8')}
@@ -3157,6 +3243,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         'me': me, 'is_admin': is_admin,
                                         'my_email': panel_db.get_user_email(BASE, me)[0] or '',
                                         'my_email_verified': panel_db.get_user_email(BASE, me)[1],
+                                        'my_created': panel_db.get_user_created(BASE, me),
                                         'mail_configured': mail_configured(),
                                         'smtp': {'host': CFG.get('smtp_host', ''), 'port': CFG.get('smtp_port', '587'),
                                                  'user': CFG.get('smtp_user', ''), 'from': CFG.get('smtp_from', ''),
@@ -3209,6 +3296,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ok = verify_user_password(username, pw) if username else verify_password(pw)
             if ok:
                 sess_user = canonical_username(username) if username else admin_username()
+                if panel_db.is_disabled(BASE, sess_user or username):
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-warning py-2">账号已被禁用，请联系管理员</div>'))
                 _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
                 if _em and not _ev:
                     return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', f'<div class="alert alert-warning py-2">邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可<a href="{PREFIX}/resend-verify">重新发送验证邮件</a></div>'))
@@ -3438,19 +3527,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
             if not name or not panel_db.delete_user(BASE, name):
                 return self.send_json(200, {'ok': False, 'error': '账号不存在'})
-            panel_db.delete_user_data(BASE, name)
-            for f in (BASE / '_subs').glob(f'{name}__*.yaml'):
-                try:
-                    f.unlink()
-                except Exception:
-                    pass
-            for d in (BASE / 'users_out' / name, USERS_PUB / name):
-                try:
-                    import shutil as _shutil
-                    _shutil.rmtree(d, ignore_errors=True)
-                except Exception:
-                    pass
+            purge_user_files(name)
             return self.send_json(200, {'ok': True})
+
+        if path == '/api/users/toggle_disabled':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以禁用账号'})
+            name = str(data.get('username') or '').strip()
+            if panel_db.is_admin(BASE, name):
+                return self.send_json(200, {'ok': False, 'error': '管理员账号不能禁用'})
+            disabled = bool(data.get('disabled'))
+            if not name or not panel_db.set_disabled(BASE, name, disabled):
+                return self.send_json(200, {'ok': False, 'error': '账号不存在'})
+            if disabled:
+                panel_db.bump_session_ver(BASE, name)
+            return self.send_json(200, {'ok': True})
+
+        if path == '/api/account/delete':
+            if is_admin_user(me):
+                return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
+            pw = str(data.get('password') or '')
+            if not verify_user_password(me, pw):
+                return self.send_json(200, {'ok': False, 'error': '密码不正确'})
+            if not panel_db.delete_user(BASE, me):
+                return self.send_json(200, {'ok': False, 'error': '账号不存在'})
+            purge_user_files(me)
+            ck = f"adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
+            return self.send_json(200, {'ok': True}, cookies=[ck])
 
         if path == '/api/sources/fetch':
             ok, res = fetch_one_source(data.get('id', ''), me)
