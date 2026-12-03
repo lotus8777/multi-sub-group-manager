@@ -1537,7 +1537,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <input id="builtinFilter" class="form-control" placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT" style="flex:1;min-width:240px" oninput="applyBuiltinFilter()">
       </div>
       <h3 class="h6 d-flex justify-content-between align-items-center">内置规则 <small class="text-secondary fw-normal">改目标后需点“立即构建并发布订阅”生效</small>
-        <button class="btn btn-outline-secondary btn-sm" onclick="resetAllOverrides()"><i class="bi bi-arrow-counterclockwise"></i> 全部恢复默认</button></h3>
+        <span class="d-flex gap-2"><button class="btn btn-outline-primary btn-sm" id="btnRefreshRules" onclick="refreshRules()"><i class="bi bi-cloud-arrow-down"></i> 一键更新规则集</button><button class="btn btn-outline-secondary btn-sm" onclick="resetAllOverrides()"><i class="bi bi-arrow-counterclockwise"></i> 全部恢复默认</button></span></h3>
       <div class="table-responsive"><table class="table table-hover align-middle">
         <thead><tr>
           <th onclick="sortBuiltin('idx')" style="cursor:pointer"># <span id="sortArrow-idx"></span></th>
@@ -1753,7 +1753,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','一键更新规则集':'Update Rule Sets','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2732,6 +2732,19 @@ function openBuiltinModal(key){
       toast('已保存，构建后生效'); load();
     }, '保存');
 }
+async function refreshRules(){
+  openModal('一键更新规则集', '<div class="text-center py-4"><div class="spinner-border" role="status"></div><div class="mt-2 text-secondary">正在拉取规则文件并检测全部链接规则集，请稍候…</div></div>', null, '关闭');
+  const r = await api('/api/rules/refresh', {});
+  if(!r || r.error){ document.getElementById('modalBody').innerHTML = '<div class="alert alert-danger">更新失败：' + esc((r && r.error) || '无响应') + '</div>'; return; }
+  const fileRows = (r.files||[]).map(f=>`<tr><td>${esc(f.file)}</td><td>${f.ok ? '<span class="badge text-bg-success">已更新</span>' : '<span class="badge text-bg-warning">沿用旧快照</span>'}</td><td class="small text-secondary">${esc(f.msg||'')}</td></tr>`).join('');
+  const bad = (r.links||[]).filter(x=>!x.ok);
+  const linkRows = (r.links||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${x.ok ? '<span class="badge text-bg-success">正常</span>' : '<span class="badge text-bg-danger">失效</span>'}</td><td class="small text-secondary">${esc(x.detail||'')}</td></tr>`).join('');
+  document.getElementById('modalBody').innerHTML =
+    `<div class="alert ${r.ok ? 'alert-success' : 'alert-warning'} py-2">规则文件已刷新并重新构建发布。链接规则集共 ${(r.links||[]).length} 个，失效 ${bad.length} 个。链接类规则由客户端每天自动拉取最新内容，这里检测的是链接本身是否可用。</div>
+     <h3 class="h6 mt-3">面板拉取的规则文件</h3><div class="table-responsive"><table class="table table-sm"><tbody>${fileRows}</tbody></table></div>
+     <h3 class="h6 mt-3">链接规则集检测</h3><div class="table-responsive" style="max-height:320px;overflow:auto"><table class="table table-sm"><tbody>${linkRows}</tbody></table></div>`;
+  load();
+}
 function resetAllOverrides(){
   confirmModal('确定把全部内置规则恢复默认吗？', async ()=>{
     const r = await api('/api/overrides/reset', {all: true});
@@ -2914,7 +2927,7 @@ async function rebuild(){
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
 { const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
-if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes','menuAdminSettings'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegcodes','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'log') loadBuildLog();
 if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
@@ -3860,6 +3873,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self.send_json(200, {'ok': True})
+
+        if path == '/api/rules/refresh':
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以更新规则集'})
+            import build_configs as _bc
+            files = _bc.fetch_external_rules()
+            links = _bc.check_rule_links()
+            env = dict(os.environ, BUILD_TRIGGER='manual')
+            p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=300, env=env)
+            return self.send_json(200, {'ok': p.returncode == 0, 'files': files, 'links': links, 'output': (p.stdout + p.stderr)[-2000:]})
 
         if path == '/api/rebuild':
             env = dict(os.environ, BUILD_TRIGGER='manual')
