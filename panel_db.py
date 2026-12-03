@@ -123,31 +123,31 @@ def _conn(root):
 # tables that gained an owner column (multi-user isolation); existing rows
 # belong to the admin account.
 _OWNED_TABLES = {
-    'sources': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT, url TEXT,'
+    'sources': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT, name TEXT, url TEXT,'
                 ' ai INTEGER, insecure INTEGER, enabled INTEGER, pgroups TEXT,'
                 ' sort INTEGER, PRIMARY KEY (owner, id))',
                 ['id', 'name', 'url', 'ai', 'insecure', 'enabled', 'pgroups', 'sort']),
-    'single_nodes': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT, name TEXT,'
+    'single_nodes': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT, name TEXT,'
                      ' link TEXT, clash TEXT, enabled INTEGER, groups_json TEXT,'
                      ' pgroups TEXT, region TEXT, created TEXT, sort INTEGER,'
                      ' PRIMARY KEY (owner, id))',
                      ['id', 'name', 'link', 'clash', 'enabled', 'groups_json',
                       'pgroups', 'region', 'created', 'sort']),
-    'node_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', id TEXT,'
+    'node_overrides': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', id TEXT,'
                        ' enabled INTEGER, groups_json TEXT, pgroups TEXT,'
                        ' PRIMARY KEY (owner, id))',
                        ['id', 'enabled', 'groups_json', 'pgroups']),
-    'rule_overrides': ('(owner TEXT NOT NULL DEFAULT \'admin\', key TEXT,'
+    'rule_overrides': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', key TEXT,'
                        ' target TEXT, enabled INTEGER, sort INTEGER,'
                        ' PRIMARY KEY (owner, key))',
                        ['key', 'target', 'enabled', 'sort']),
-    'custom_groups': ('(owner TEXT NOT NULL DEFAULT \'admin\', name TEXT, type TEXT,'
+    'custom_groups': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', name TEXT, type TEXT,'
                       ' interval INTEGER, tolerance INTEGER, url TEXT, sort INTEGER,'
                       ' visibility TEXT NOT NULL DEFAULT \'private\', region TEXT NOT NULL DEFAULT \'\','
                       ' prefix TEXT, include_country TEXT NOT NULL DEFAULT \'\', suffix TEXT,'
                       ' wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name))',
                       ['name', 'type', 'interval', 'tolerance', 'url', 'sort']),
-    'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'admin\', sid TEXT, time TEXT,'
+    'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'3x4y\', sid TEXT, time TEXT,'
                    ' count INTEGER, ok INTEGER, error TEXT, PRIMARY KEY (owner, sid))',
                    ['sid', 'time', 'count', 'ok', 'error']),
 }
@@ -180,6 +180,14 @@ def _migrate(con):
                        ('wide', 'INTEGER NOT NULL DEFAULT 0')):
         if _col not in _cg_cols:
             con.execute(f'ALTER TABLE custom_groups ADD COLUMN {_col} {_ddl}')
+    # custom_groups: editable ordering number （序号）, 1-based per owner
+    if 'sort_order' not in _table_cols(con, 'custom_groups'):
+        con.execute('ALTER TABLE custom_groups ADD COLUMN sort_order INTEGER')
+    for (_own,) in con.execute('SELECT DISTINCT owner FROM custom_groups WHERE sort_order IS NULL').fetchall():
+        _mx = con.execute('SELECT COALESCE(MAX(sort_order), 0) FROM custom_groups WHERE owner = ?', (_own,)).fetchone()[0]
+        for (_rid,) in con.execute('SELECT rowid FROM custom_groups WHERE owner = ? AND sort_order IS NULL ORDER BY sort, rowid', (_own,)).fetchall():
+            _mx += 1
+            con.execute('UPDATE custom_groups SET sort_order = ? WHERE rowid = ?', (_mx, _rid))
     # users: admin flag — the first registered user is the (only) admin
     if 'is_admin' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
@@ -230,14 +238,18 @@ SEED_GROUPS = [
 
 
 def _insert_group(con, owner, g):
+    so = g.get('sort_order')
+    if not isinstance(so, int) or so < 1:
+        so = con.execute('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM custom_groups WHERE owner = ?',
+                         (owner,)).fetchone()[0]
     con.execute(
         'INSERT OR IGNORE INTO custom_groups (owner, name, type, interval, tolerance, url,'
-        ' sort, visibility, region, prefix, include_country, suffix, wide)'
-        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ' sort, visibility, region, prefix, include_country, suffix, wide, sort_order)'
+        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (owner, g['name'], g.get('type', 'select'), g.get('interval'), g.get('tolerance'),
          g.get('url'), g.get('sort', 500), g.get('visibility', 'private'),
          g.get('region', ''), _jdump(g.get('prefix')), g.get('include_country', ''),
-         _jdump(g.get('suffix')), 1 if g.get('wide') else 0))
+         _jdump(g.get('suffix')), 1 if g.get('wide') else 0, so))
 
 
 def copy_public_groups(root, username):
@@ -247,14 +259,14 @@ def copy_public_groups(root, username):
     with _conn(root) as con:
         rows = con.execute(
             'SELECT name, type, interval, tolerance, url, sort, region, prefix,'
-            ' include_country, suffix, wide FROM custom_groups'
+            ' include_country, suffix, wide, sort_order FROM custom_groups'
             ' WHERE owner = ? AND visibility = ?', (admin_name, 'public')).fetchall()
-        for name, gtype, interval, tolerance, url, sort, region, prefix, inc, suffix, wide in rows:
+        for name, gtype, interval, tolerance, url, sort, region, prefix, inc, suffix, wide, so in rows:
             _insert_group(con, username, {
                 'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance,
                 'url': url, 'sort': sort, 'visibility': 'public', 'region': region or '',
                 'prefix': _jload(prefix), 'include_country': inc or '',
-                'suffix': _jload(suffix), 'wide': wide})
+                'suffix': _jload(suffix), 'wide': wide, 'sort_order': so})
 
 
 def _admin_name(con):
@@ -578,17 +590,18 @@ def load_custom_groups_list(root, owner=None):
     out = []
     with _conn(root) as con:
         q = ('SELECT owner, name, type, interval, tolerance, url, visibility, region,'
-             ' prefix, include_country, suffix, wide FROM custom_groups')
+             ' prefix, include_country, suffix, wide, sort_order FROM custom_groups')
         args = ()
         if owner is not None:
             q += ' WHERE owner = ?'
             args = (owner,)
-        q += ' ORDER BY owner, sort, rowid'
-        for own, name, gtype, interval, tolerance, url, vis, region, prefix, inc, suffix, wide in con.execute(q, args):
+        q += ' ORDER BY owner, sort_order, rowid'
+        for own, name, gtype, interval, tolerance, url, vis, region, prefix, inc, suffix, wide, so in con.execute(q, args):
             rec = {'name': name, 'type': gtype, 'interval': interval, 'tolerance': tolerance,
                    'owner': own, 'visibility': vis or 'private', 'region': region or '',
                    'prefix': _jload(prefix) or [], 'include_country': inc or '',
-                   'suffix': _jload(suffix) or [], 'wide': bool(wide)}
+                   'suffix': _jload(suffix) or [], 'wide': bool(wide),
+                   'sort_order': so if isinstance(so, int) else None}
             if url is not None:
                 rec['url'] = url
             out.append(rec)
@@ -609,16 +622,25 @@ def save_custom_groups_list(root, items, owner=None):
     items = uniq
     with _conn(root) as con:
         con.execute('DELETE FROM custom_groups WHERE owner = ?', (owner,))
+        _mx = 0
+        for it in items:
+            _so = it.get('sort_order')
+            if isinstance(_so, int) and _so >= 1:
+                _mx = max(_mx, _so)
         for i, it in enumerate(items):
+            _so = it.get('sort_order')
+            if not isinstance(_so, int) or _so < 1:
+                _mx += 1
+                _so = _mx
             con.execute(
                 'INSERT INTO custom_groups (owner, name, type, interval, tolerance, url, sort,'
-                ' visibility, region, prefix, include_country, suffix, wide)'
-                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                ' visibility, region, prefix, include_country, suffix, wide, sort_order)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 (owner, str(it.get('name', '')), str(it.get('type', 'select')),
                  it.get('interval'), it.get('tolerance'), it.get('url'), i,
                  str(it.get('visibility') or 'private'), str(it.get('region') or ''),
                  _jdump(it.get('prefix') or None), str(it.get('include_country') or ''),
-                 _jdump(it.get('suffix') or None), 1 if it.get('wide') else 0))
+                 _jdump(it.get('suffix') or None), 1 if it.get('wide') else 0, _so))
 
 
 # ---------------- fetch meta ----------------
