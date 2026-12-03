@@ -1227,7 +1227,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
 <li><b>构建日志</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。构建失败时先来这里看原因。</li>
 <li><b>账号管理</b>（仅管理员）：查看用户与邮箱，可禁用或删除账号（禁用后该用户无法登录，订阅链接停止提供）。</li>
-<li><b>账户信息</b>：查看自己的注册时间，修改邮箱与密码，或删除自己的账号（订阅链接、节点、分组等数据会一并删除）。</li>
+<li><b>账户信息</b>：查看自己的注册时间，修改邮箱与密码，或删除自己的账号（需输入确认文字；订阅链接、节点、分组等数据会一并删除）。</li>
 <li><b>设置</b>（仅管理员）：配置邮件发送（SMTP），用于邮箱验证与密码重置邮件。</li>
 </ul>
 </div></div>
@@ -1312,7 +1312,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><b>Personal Rules</b>: your own rules (e.g. send a domain direct or to a group); they take precedence over built-in rules.</li>
 <li><b>Build Log</b>: every build (manual/auto) with details, kept for 30 days. Check here first when a build fails.</li>
 <li><b>Accounts</b> (admin only): view users and their emails; disable or delete accounts (a disabled user cannot log in and their subscription links stop working).</li>
-<li><b>Account</b>: see your registration date, change your email or password, or delete your own account (all your links, nodes, groups and other data are removed with it).</li>
+<li><b>Account</b>: see your registration date, change your email or password, or delete your own account (type the confirmation text; all your links, nodes, groups and other data are removed with it).</li>
 <li><b>Settings</b> (admin only): configure outgoing mail (SMTP) for email verification and password resets.</li>
 </ul>
 </div></div>
@@ -1815,7 +1815,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','账户信息':'Account','状态':'Status','正常':'Active','已禁用':'Disabled','禁用':'Disable','启用':'Enable','已禁用':'Disabled','已启用':'Enabled','删除账号':'Delete Account','删除我的账号':'Delete My Account','修改邮箱':'Change Email','账号已删除':'Account deleted','删除失败':'Delete failed','请输入密码':'Please enter your password','输入密码确认':'Enter password to confirm','管理员账号不能删除。':'The admin account cannot be deleted.','管理员账号不能禁用':'The admin account cannot be disabled','只有管理员可以禁用账号':'Only the admin can disable accounts','账号已被禁用，请联系管理员':'Account disabled. Please contact the admin.','删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。':'Deleting removes all your subscription links, sources, nodes, groups, rules and build records. This cannot be undone.','此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。':'This cannot be undone: all your subscription links, sources, nodes, groups, rules and build records will be deleted.','联系管理员':'Contact Admin','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','确认文字不正确':'Confirmation text does not match','请输入「':'Type “','」确认删除':'” to confirm deletion','账户信息':'Account','状态':'Status','正常':'Active','已禁用':'Disabled','禁用':'Disable','启用':'Enable','已禁用':'Disabled','已启用':'Enabled','删除账号':'Delete Account','删除我的账号':'Delete My Account','修改邮箱':'Change Email','账号已删除':'Account deleted','删除失败':'Delete failed','请输入密码':'Please enter your password','输入密码确认':'Enter password to confirm','管理员账号不能删除。':'The admin account cannot be deleted.','管理员账号不能禁用':'The admin account cannot be disabled','只有管理员可以禁用账号':'Only the admin can disable accounts','账号已被禁用，请联系管理员':'Account disabled. Please contact the admin.','删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。':'Deleting removes all your subscription links, sources, nodes, groups, rules and build records. This cannot be undone.','此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。':'This cannot be undone: all your subscription links, sources, nodes, groups, rules and build records will be deleted.','联系管理员':'Contact Admin','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2295,13 +2295,14 @@ function renderAccount(){
 }
 
 function deleteMyAccount(){
+  const phrase = '我确定要删除账号' + ME;
   openModal('删除我的账号',
     `<div class="alert alert-danger py-2">此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。</div>
-     <div class="mb-3"><label class="form-label">输入密码确认</label><input type="password" class="form-control" id="m_del_pw" autocomplete="current-password"></div>`,
+     <div class="mb-3"><label class="form-label">请输入「${esc(phrase)}」确认删除</label><input type="text" class="form-control" id="m_del_confirm" autocomplete="off" placeholder="${esc(phrase)}"></div>`,
     async ()=>{
-      const pw = document.getElementById('m_del_pw').value;
-      if(!pw){ toast('请输入密码', true); return false; }
-      const r = await api('/api/account/delete', {password: pw});
+      const v = document.getElementById('m_del_confirm').value.trim();
+      if(v !== phrase){ toast('确认文字不正确', true); return false; }
+      const r = await api('/api/account/delete', {confirm: v});
       if(r && r.ok){ toast('账号已删除'); setTimeout(()=>{ location.href = P + '/'; }, 600); }
       else { toast(r?.error || '删除失败', true); return false; }
     });
@@ -3527,6 +3528,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
             if not name or not panel_db.delete_user(BASE, name):
                 return self.send_json(200, {'ok': False, 'error': '账号不存在'})
+            panel_db.log_op(BASE, me, 'delete_account_admin', name)
             purge_user_files(name)
             return self.send_json(200, {'ok': True})
 
@@ -3541,14 +3543,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {'ok': False, 'error': '账号不存在'})
             if disabled:
                 panel_db.bump_session_ver(BASE, name)
+            panel_db.log_op(BASE, me, 'disable_account' if disabled else 'enable_account', name)
             return self.send_json(200, {'ok': True})
 
         if path == '/api/account/delete':
             if is_admin_user(me):
                 return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
-            pw = str(data.get('password') or '')
-            if not verify_user_password(me, pw):
-                return self.send_json(200, {'ok': False, 'error': '密码不正确'})
+            if str(data.get('confirm') or '') != f'我确定要删除账号{me}':
+                return self.send_json(200, {'ok': False, 'error': '确认文字不正确'})
+            panel_db.log_op(BASE, me, 'delete_account_self', me)
             if not panel_db.delete_user(BASE, me):
                 return self.send_json(200, {'ok': False, 'error': '账号不存在'})
             purge_user_files(me)
