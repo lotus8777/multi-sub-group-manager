@@ -1515,7 +1515,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <button class="btn btn-outline-secondary btn-sm" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
-        <th onclick="sortBy('group','idx','renderGroups')" style="cursor:pointer"># <span data-sort-arrow="group:idx"></span></th>
+        <th onclick="sortBy('group','idx','renderGroups')" style="cursor:pointer">序号 <span data-sort-arrow="group:idx"></span></th>
         <th onclick="sortBy('group','name','renderGroups')" style="cursor:pointer">组名 <span data-sort-arrow="group:name"></span></th>
         <th onclick="sortBy('group','type','renderGroups')" style="cursor:pointer">类型 <span data-sort-arrow="group:type"></span></th>
         <th onclick="sortBy('group','visibility','renderGroups')" style="cursor:pointer">属性 <span data-sort-arrow="group:visibility"></span></th>
@@ -1723,7 +1723,7 @@ function sortBuiltin(key){
     if(el) el.textContent = builtinSort.key === k ? (builtinSort.dir > 0 ? '▲' : '▼') : '';
   });
 }
-const tableSorts = {};
+const tableSorts = {group: {key:'idx', dir:1}};
 function sortRows(rows, table, getters){
   const s = tableSorts[table];
   if(!s || !s.key || !getters[s.key]) return rows;
@@ -1752,7 +1752,7 @@ const I18N_EN = {
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
-'账号管理':'Accounts','设置':'Settings','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
+'账号管理':'Accounts','设置':'Settings','序号':'No.','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
 '主题：自动 / 浅色 / 深色（点击切换）':'Theme: Auto / Light / Dark (click to switch)',
 '纯净专线':'Clean Line','专线自动选择':'Premium Auto','自动选择':'Auto Select','漏网之鱼':'Catch-All','故障转移':'Fallback',
 '挖矿专用':'Mining','国家分组':'Country Groups','其他国家自动选择':'Other Countries Auto',
@@ -2493,50 +2493,56 @@ function srcEffPgroups(s){
   return Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
 }
 function renderGroups(){
-  const all = sortRows((groupState.groups || []).map((g,i)=>({...g, _i: i})), 'group', {
-    idx: g=>g._i, name: g=>COUNTRY_GROUPS.includes(g.name) ? '国家分组' : (g.name || ''),
-    type: g=>g.type || '', visibility: g=>g.visibility || '',
-  });
-  const rows = [];
-  const countrySeen = new Set();
-  let seq = 0;
+  const raw = (groupState.groups || []).map((g,i)=>({...g, _i: i}));
   const visBadge = v => v === 'public'
     ? '<span class="badge text-bg-primary">公共</span>'
     : '<span class="badge text-bg-secondary">私有</span>';
-  all.forEach(g=>{
+  // collapse country groups into one display row per owner, in server (sort) order
+  const items = [];
+  const countrySeen = new Set();
+  raw.forEach(g=>{
     if(COUNTRY_GROUPS.includes(g.name)){
       const key = g.owner || ME;
       if(countrySeen.has(key)) return;
       countrySeen.add(key);
-      seq++;
-      const cgs = all.filter(x=>COUNTRY_GROUPS.includes(x.name) && (x.owner || ME) === key);
-      const allPublic = cgs.every(x=>x.visibility === 'public');
-      const types = [...new Set(cgs.map(x=>x.type))];
-      const mine = isMine(g.owner);
+      const cgs = raw.filter(x=>COUNTRY_GROUPS.includes(x.name) && (x.owner || ME) === key);
+      items.push({country: true, g, cgs, _i: g._i,
+        name: '国家分组',
+        type: [...new Set(cgs.map(x=>x.type))].length === 1 ? cgs[0].type : '多种',
+        visibility: cgs.every(x=>x.visibility === 'public') ? 'public' : 'private'});
+      return;
+    }
+    items.push({country: false, g, _i: g._i, name: g.name || '', type: g.type || '', visibility: g.visibility || ''});
+  });
+  items.forEach((it,i)=>{ it.rank = i + 1; });
+  const sorted = sortRows(items, 'group', {
+    idx: it=>it.rank, name: it=>it.name, type: it=>it.type, visibility: it=>it.visibility,
+  });
+  const rows = sorted.map(it=>{
+    const g = it.g;
+    const mine = isMine(g.owner);
+    if(it.country){
       const ops = mine
         ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditCountryModal()"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delCountryGroups()"><i class="bi bi-trash"></i> 删除</button>`
         : '';
-      rows.push(`<tr>
-        <td>${seq}</td>
+      return `<tr>
+        <td>${it.rank}</td>
         <td><strong>国家分组</strong>${ownerBadge(g.owner)}</td>
-        <td><code>${esc(types.length === 1 ? types[0] : '多种')}</code></td>
-        <td>${visBadge(allPublic ? 'public' : 'private')}</td>
+        <td><code>${esc(it.type)}</code></td>
+        <td>${visBadge(it.visibility)}</td>
         <td>${ops}</td>
-      </tr>`);
-      return;
+      </tr>`;
     }
-    seq++;
-    const mine = isMine(g.owner);
     const ops = mine
       ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditGroupModal('${esc(g.name)}')"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delGroup('${esc(g.name)}')"><i class="bi bi-trash"></i> 删除</button>`
       : '';
-    rows.push(`<tr>
-      <td>${seq}</td>
+    return `<tr>
+      <td>${it.rank}</td>
       <td><strong>${esc(g.name)}</strong>${ownerBadge(g.owner)}</td>
       <td><code>${esc(g.type)}</code></td>
       <td>${visBadge(g.visibility)}</td>
       <td>${ops}</td>
-    </tr>`);
+    </tr>`;
   });
   document.getElementById('groupBody').innerHTML = rows.join('');
 }
