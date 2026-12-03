@@ -1638,7 +1638,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">构建记录</h2>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-      <thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead>
+      <thead><tr><th>序号</th><th>时间</th><th>类型</th><th>摘要</th></tr></thead>
       <tbody id="buildRecordsBody"></tbody>
     </table></div>
     <div id="buildPager" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2"></div>
@@ -2898,25 +2898,12 @@ function renderBuildRecords(){
   if(buildPage > pages) buildPage = pages;
   const start = (buildPage - 1) * BUILD_PAGE_SIZE;
   const pageRecs = buildRecords.slice(start, start + BUILD_PAGE_SIZE);
-  const today = new Date(); const pad = n=>String(n).padStart(2,'0');
-  const dayStr = d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-  const todayS = dayStr(today), yestS = dayStr(new Date(today - 86400000));
-  const counts = {};
-  buildRecords.forEach(rec=>{ const d = rec.time.slice(0,10); counts[d] = (counts[d]||0) + 1; });
-  let lastDay = '';
   tb.innerHTML = pageRecs.map((rec, j)=>{
     const i = start + j;
-    const day = rec.time.slice(0,10);
-    let head = '';
-    if(day !== lastDay){
-      lastDay = day;
-      const label = day === todayS ? '今天' : day === yestS ? '昨天' : day;
-      head = `<tr class="table-secondary"><td colspan="3"><strong>${label}</strong> <span class="text-secondary">（${counts[day]} 次构建）</span></td></tr>`;
-    }
     const badge = rec.trigger === 'manual' ? '<span class="badge text-bg-primary">手动构建</span>'
       : rec.trigger === 'auto' ? '<span class="badge text-bg-secondary">自动构建</span>'
       : '<span class="badge text-bg-light text-secondary">—</span>';
-    return head + `<tr data-i="${i}" onclick="selectBuildRecord(${i})" style="cursor:pointer"><td>${esc(rec.time.slice(11))}</td><td>${badge}</td><td>${esc(rec.summary||'')}</td></tr>`;
+    return `<tr data-i="${i}" onclick="selectBuildRecord(${i})" style="cursor:pointer"><td>${i + 1}</td><td>${esc(rec.time)}</td><td>${badge}</td><td>${esc(rec.summary||'')}</td></tr>`;
   }).join('');
   if(empty) empty.style.display = buildRecords.length ? 'none' : '';
   if(pager){
