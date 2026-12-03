@@ -663,6 +663,10 @@ def session_user(token: str):
         return None
     if not ver.isdigit() or int(ver) != panel_db.get_session_ver(BASE, username):
         return None
+    if panel_db.get_user_hash(BASE, username) is None:
+        return None  # 账号已删除：旧会话立即失效
+    if panel_db.is_disabled(BASE, username):
+        return None
     return username
 
 
@@ -2045,7 +2049,7 @@ function openChangePwModal(){
     const old_password = document.getElementById('cpOld').value;
     const new_password = document.getElementById('cpNew').value;
     const new_password2 = document.getElementById('cpNew2').value;
-    if(new_password.length < 6){ toast('新密码至少 8 位', true); return false; }
+    if(new_password.length < 8){ toast('新密码至少 8 位', true); return false; }
     if(new_password !== new_password2){ toast('两次输入的新密码不一致', true); return false; }
     const r = await api('/api/change_password', {old_password, new_password, new_password2});
     if(r && r.ok){ toast('密码已修改'); return true; }
@@ -3376,7 +3380,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not panel_db.peek_mail_token(BASE, 'reset', token):
                 return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
             if len(pw) < 8:
-                return reset_page('<div class="alert alert-danger py-2">新密码至少 6 位</div>')
+                return reset_page('<div class="alert alert-danger py-2">新密码至少 8 位</div>')
             if pw != pw2:
                 return reset_page('<div class="alert alert-danger py-2">两次输入的新密码不一致</div>')
             got = panel_db.consume_mail_token(BASE, 'reset', token)
