@@ -905,6 +905,15 @@ def set_user_email(root, username, email, verified):
                     (str(email), 1 if verified else 0, str(username)))
 
 
+def get_username_by_email(root, email):
+    """按邮箱（不分大小写）查用户名，未找到返回 None。邮箱在注册/绑定时已保证唯一。"""
+    init_db(root)
+    with _conn(root) as con:
+        row = con.execute('SELECT username FROM users WHERE email = ? COLLATE NOCASE',
+                          (str(email),)).fetchone()
+    return row[0] if row else None
+
+
 def get_user_email(root, username):
     """Returns (email, verified); email is None when unset."""
     init_db(root)
