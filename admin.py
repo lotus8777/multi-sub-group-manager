@@ -55,7 +55,7 @@ def admin_username():
 
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
-TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
+TAB_TITLES = {'sources': '订阅管理', 'nodes': '个人节点', 'upnodes': '机场节点',
               'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
@@ -367,7 +367,7 @@ def canonical_username(typed: str):
 
 
 def clean_groups(raw, region=''):
-    # 订阅不再分包：只保留 full；空列表补 full（单节点无分组即进全量）。
+    # 订阅不再分包：只保留 full；空列表补 full（个人节点无分组即进全量）。
     groups = [g for g in (raw or []) if g in VALID_NODE_GROUPS]
     if not groups:
         groups = ['full']
@@ -375,7 +375,7 @@ def clean_groups(raw, region=''):
 
 
 def region_for_groups(groups):
-    # 订阅不再分包：地区不再由分组推导（单节点地区由构建时按名称推导）。
+    # 订阅不再分包：地区不再由分组推导（个人节点地区由构建时按名称推导）。
     return ''
 
 
@@ -1294,7 +1294,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="lang-zh">
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-info-circle"></i> 这是什么</h2>
-<p class="mb-1">把多个机场订阅和零散的单节点合并成<b>一份</b>订阅，统一分组和分流规则，生成 Clash、V2Ray、Shadowrocket 三种格式。客户端只需要导入一份链接，就能用到全部节点，并按服务（Google、Meta、Claude、Apple、AI、YouTube 等）自动分流。</p>
+<p class="mb-1">把多个机场订阅和零散的个人节点合并成<b>一份</b>订阅，统一分组和分流规则，生成 Clash、V2Ray、Shadowrocket 三种格式。客户端只需要导入一份链接，就能用到全部节点，并按服务（Google、Meta、Claude、Apple、AI、YouTube 等）自动分流。</p>
 </div></div>
 
 <div class="card mb-3"><div class="card-body">
@@ -1306,7 +1306,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><span class="step-num">4</span><b>复制链接</b>：在主页的「HTTPS 订阅地址」里点击对应格式的链接即可复制。</li>
 <li><span class="step-num">5</span><b>导入客户端</b>：把链接粘贴到 Clash / Shadowrocket 等客户端的订阅（配置）里并更新，选好节点即可使用。</li>
 </ol>
-<p class="small text-secondary mb-0">没有机场订阅也可以只用「单节点」：粘贴节点分享链接（ss://、vmess://、vless://、trojan://、hysteria2://、anytls:// 等）添加，然后构建。</p>
+<p class="small text-secondary mb-0">没有机场订阅也可以只用「个人节点」：粘贴节点分享链接（ss://、vmess://、vless://、trojan://、hysteria2://、anytls:// 等）添加，然后构建。</p>
 </div></div>
 
 <div class="card mb-3"><div class="card-body">
@@ -1314,8 +1314,8 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <ul>
 <li><b>主页</b>：你的三条订阅链接（Clash / V2Ray / Shadowrocket，点击复制）、构建按钮、推荐客户端列表。</li>
 <li><b>订阅管理</b>：管理机场订阅源——添加、编辑、启用/停用；「拉取最新」可立即重新拉取该订阅的节点；编辑时可勾选该订阅的节点加入哪些策略组（默认加入全部公共组）。</li>
-<li><b>单节点</b>：粘贴分享链接添加零散节点，可改名、停用、设置加入的策略组。</li>
-<li><b>节点管理</b>：查看全部节点，按来源/国家/状态筛选和搜索；可改名、停用某个节点、调整它加入的策略组。改完记得重新构建。</li>
+<li><b>个人节点</b>：粘贴分享链接添加零散节点，可改名、停用、设置加入的策略组。</li>
+<li><b>机场节点</b>：查看全部节点，按来源/国家/状态筛选和搜索；可改名、停用某个节点、调整它加入的策略组。改完记得重新构建。</li>
 <li><b>分组管理</b>：策略组就是客户端里选节点的列表。类型有手动选择、自动选择（测速选最快）、故障转移（坏了自动换）。<b>公共组</b>是模板，新用户注册时自动获得一份；<b>私有组</b>只有自己可见。所有国家的组在界面上合并显示为一个「国家分组」。组里的「包含国家分组」勾上后，该组可直接选某个国家组。</li>
 <li><b>内置规则</b>：系统预置的分流规则（哪些域名/IP 走哪个组）。「默认分组」是系统默认，「当前分组」是你自己的设置，点「修改」可改；带「自定义」标记表示和默认不同。来源徽章：内联＝规则写在订阅里，链接＝客户端定时拉取的规则集，内置＝客户端自带数据。</li>
 <li><b>个人规则</b>：添加你自己的规则，例如让某个域名直连或走某个组，优先级高于内置规则。</li>
@@ -1380,7 +1380,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="lang-en" style="display:none">
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-info-circle"></i> What is this</h2>
-<p class="mb-1">Merge multiple airport subscriptions and loose single nodes into <b>one</b> subscription with unified groups and routing rules, generated in Clash, V2Ray and Shadowrocket formats. Import a single link in your client and route traffic per service (Google, Meta, Claude, Apple, AI, YouTube, …) automatically.</p>
+<p class="mb-1">Merge multiple airport subscriptions and loose personal nodes into <b>one</b> subscription with unified groups and routing rules, generated in Clash, V2Ray and Shadowrocket formats. Import a single link in your client and route traffic per service (Google, Meta, Claude, Apple, AI, YouTube, …) automatically.</p>
 </div></div>
 
 <div class="card mb-3"><div class="card-body">
@@ -1392,7 +1392,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <li><span class="step-num">4</span><b>Copy the link</b>: click a link under “HTTPS Subscription URLs” on Home to copy it.</li>
 <li><span class="step-num">5</span><b>Import into your client</b>: paste the link into Clash / Shadowrocket etc. as a subscription/profile and update.</li>
 </ol>
-<p class="small text-secondary mb-0">No airport subscription? Use “Single Nodes” instead: paste node share links (ss://, vmess://, vless://, trojan://, hysteria2://, anytls://, …), then build.</p>
+<p class="small text-secondary mb-0">No airport subscription? Use “Personal Nodes” instead: paste node share links (ss://, vmess://, vless://, trojan://, hysteria2://, anytls://, …), then build.</p>
 </div></div>
 
 <div class="card mb-3"><div class="card-body">
@@ -1400,7 +1400,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <ul>
 <li><b>Home</b>: your three subscription links (Clash / V2Ray / Shadowrocket, click to copy), the build button, and recommended clients.</li>
 <li><b>Subscriptions</b>: manage airport sources — add, edit, enable/disable; “Fetch Latest” re-pulls a source immediately; when editing, choose which groups its nodes join (all public groups by default).</li>
-<li><b>Single Nodes</b>: add loose nodes by share link; rename, disable, or set their groups.</li>
+<li><b>Personal Nodes</b>: add loose nodes by share link; rename, disable, or set their groups.</li>
 <li><b>Nodes</b>: browse all nodes, filter by source/country/status, search; rename, disable, or change group membership. Rebuild after changes.</li>
 <li><b>Groups</b>: policy groups are the node lists you pick from in the client — manual select, auto-select (fastest by latency), or fallback. <b>Public groups</b> are templates copied to new users at registration; <b>private groups</b> are visible only to you. All country groups appear as one “Country Groups” entry. “Include Country Groups” lets a group reference the country groups.</li>
 <li><b>Built-in Rules</b>: preset routing rules (which domains/IPs go to which group). “Default Group” is the system default, “Current Group” is yours — click “Modify” to change it; a “Custom” badge means it differs. Source badges: Inline = written into the subscription, Link = rule-sets the client fetches periodically, Built-in = client data.</li>
@@ -1543,10 +1543,10 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
     <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-house"></i> 主页</a>
     <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-globe2"></i> 订阅管理</a>
     <div class="dropdown">
-      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="nodes,upnodes"><i class="bi bi-hdd-stack"></i> 节点管理</button>
+      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="nodes,upnodes"><i class="bi bi-hdd-stack"></i> 机场节点</button>
       <ul class="dropdown-menu shadow">
-        <li><a class="dropdown-item" data-tab="nodes" href="__PREFIX__/nodes"><i class="bi bi-puzzle"></i> 单节点</a></li>
-        <li><a class="dropdown-item" data-tab="upnodes" href="__PREFIX__/upnodes"><i class="bi bi-hdd-stack"></i> 节点管理</a></li>
+        <li><a class="dropdown-item" data-tab="nodes" href="__PREFIX__/nodes"><i class="bi bi-puzzle"></i> 个人节点</a></li>
+        <li><a class="dropdown-item" data-tab="upnodes" href="__PREFIX__/upnodes"><i class="bi bi-hdd-stack"></i> 机场节点</a></li>
       </ul>
     </div>
     <div class="dropdown">
@@ -1603,7 +1603,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-nodes">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">单节点 <small class="text-secondary fw-normal">粘贴 V2Ray 链接，自动转成 Clash 节点，随订阅一起发布</small></h2>
+    <h2 class="card-title h5">个人节点 <small class="text-secondary fw-normal">粘贴 V2Ray 链接，自动转成 Clash 节点，随订阅一起发布</small></h2>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
         <th onclick="sortBy('node','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="node:enabled"></span></th>
@@ -1613,16 +1613,16 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <tbody id="nodeBody"></tbody>
     </table></div>
     <div class="d-flex flex-wrap gap-2 mt-3">
-      <button class="btn btn-primary" onclick="openAddNodeModal()"><i class="bi bi-plus-lg"></i> 添加单节点</button>
+      <button class="btn btn-primary" onclick="openAddNodeModal()"><i class="bi bi-plus-lg"></i> 添加个人节点</button>
     </div>
     <pre id="nodePreview" class="logbox border rounded p-2 mt-3" style="display:none"></pre>
-    <div class="small text-secondary mt-2">单节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。</div>
+    <div class="small text-secondary mt-2">个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。</div>
   </div></div>
   </div>
 
   <div class="tab-panel" id="tab-upnodes">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5 d-flex justify-content-between align-items-center">节点管理 <small class="text-secondary fw-normal">订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
+    <h2 class="card-title h5 d-flex justify-content-between align-items-center">机场节点 <small class="text-secondary fw-normal">订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
       <button class="btn btn-outline-secondary" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button></h2>
     <div class="d-flex flex-wrap gap-2 mb-2">
       <select id="upSource" class="form-select" style="width:auto" onchange="applyUpFilter()">
@@ -1651,7 +1651,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <tbody id="upBody"></tbody>
     </table></div>
     <div id="upEmpty" class="small text-secondary py-2" style="display:none">没有匹配的节点，换个关键字试试。</div>
-    <div class="small text-secondary mt-2">订阅已合并为一个全量包，不再按美国 / 日本 / 新加坡分包；点「禁用」可直接把节点从订阅中去掉（分组设置会保留，重新启用后恢复）。节点分组（策略组）决定节点加入 Clash 配置里的哪些策略组（自动选择 / 专线自动选择 / 纯净专线 / Meta / Claude / Apple / YouTube / Telegram / 漏网之鱼 / 故障转移），默认全部加入；点「节点分组」按钮编辑。地区按节点名称自动识别，国家自动选择组按地区生成。单节点请在「单节点」选项卡管理。</div>
+    <div class="small text-secondary mt-2">订阅已合并为一个全量包，不再按美国 / 日本 / 新加坡分包；点「禁用」可直接把节点从订阅中去掉（分组设置会保留，重新启用后恢复）。节点分组（策略组）决定节点加入 Clash 配置里的哪些策略组（自动选择 / 专线自动选择 / 纯净专线 / Meta / Claude / Apple / YouTube / Telegram / 漏网之鱼 / 故障转移），默认全部加入；点「节点分组」按钮编辑。地区按节点名称自动识别，国家自动选择组按地区生成。个人节点请在「个人节点」选项卡管理。</div>
   </div></div>
   </div>
 
@@ -1924,7 +1924,7 @@ function sortBy(table, key, fn){
 // ---- i18n (zh default; en via text-node dictionary) ----
 const I18N_EN = {
 '多订阅分组管理':'Multi-Subscription Group Manager',
-'主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','单节点':'Single Nodes','分组分流':'Groups & Rules',
+'主页':'Home','订阅管理':'Subscriptions','机场节点':'Airport Nodes','个人节点':'Personal Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
 '账号管理':'Accounts','设置':'Settings','序号':'No.','排序':'Order','更新规则':'Update Rules','确认文字不正确':'Confirmation text does not match','请输入「':'Type “','」确认删除':'” to confirm deletion','账户信息':'Account','状态':'Status','正常':'Active','已禁用':'Disabled','禁用':'Disable','启用':'Enable','已禁用':'Disabled','已启用':'Enabled','删除账号':'Delete Account','删除我的账号':'Delete My Account','修改邮箱':'Change Email','账号已删除':'Account deleted','删除失败':'Delete failed','请输入密码':'Please enter your password','输入密码确认':'Enter password to confirm','管理员账号不能删除。':'The admin account cannot be deleted.','管理员账号不能禁用':'The admin account cannot be disabled','只有管理员可以禁用账号':'Only the admin can disable accounts','账号已被禁用，请联系管理员':'Account disabled. Please contact the admin.','删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。':'Deleting removes all your subscription links, sources, nodes, groups, rules and build records. This cannot be undone.','此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。':'This cannot be undone: all your subscription links, sources, nodes, groups, rules and build records will be deleted.','联系管理员':'Contact Admin','重置订阅链接':'Reset Subscription Links','订阅链接已重置':'Subscription links reset','重置失败':'Reset failed','确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。':'Reset your subscription links? The old links stop working immediately and every client must import the new ones. Use this if you suspect a leak.','欢迎回来':'Welcome back','上午好':'Good morning','中午好':'Good noon','下午好':'Good afternoon','晚上好':'Good evening','夜深了':'Working late','上一页':'Prev','下一页':'Next','关闭':'Close','正在拉取规则文件并检测全部链接规则集，请稍候…':'Fetching rule files and checking all linked rule sets…','已更新':'Updated','沿用旧快照':'Old snapshot kept','正常':'OK','失效':'Broken','面板拉取的规则文件':'Rule files fetched by the panel','链接规则集检测':'Linked rule set check','序号（排序，数字越小越靠前）':'Order (smaller = earlier)','留空自动排到最后':'Leave empty to append at the end','序号（起始号，之后依次递增）':'Order (starting number, then increments)','注册码管理':'Reg Codes','退出登录':'Log Out','修改密码':'Change Password','用户菜单':'User Menu',
@@ -1937,7 +1937,7 @@ const I18N_EN = {
 '复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取最新':'Fetch Latest','拉取中':'Fetching','查看节点':'View Nodes',
 '重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
 '全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','绑定邮箱':'Bind Email','邮箱':'Email','已验证':'Verified','未验证':'Unverified','未绑定':'Not bound','当前邮箱':'Current Email','新邮箱（找回密码用）':'New Email (for password recovery)','保存后会向新邮箱发送验证邮件，点击邮件中的链接完成验证。':'A verification email will be sent to the new address; click the link in it to verify.','请输入邮箱':'Please enter an email','验证邮件已发送，请到邮箱点击链接完成验证':'Verification email sent — click the link in your email to verify.','邮箱已保存':'Email saved','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','请求太频繁，请稍后再试':'Too many requests. Please try again later.','邮件发送设置（SMTP）':'Mail (SMTP) Settings','SMTP 服务器':'SMTP Host','端口':'Port','加密方式':'Encryption','发件人名称':'From Name','账号':'Username','密码 / 密钥':'Password / Key','发件人邮箱':'From Email','留空不修改':'Leave blank to keep','已保存（留空不修改）':'Saved (leave blank to keep)','保存设置':'Save Settings','发送测试邮件':'Send Test Email','测试邮件已发送':'Test email sent','发送失败':'Send failed','保存失败':'Save failed','测试收件邮箱（留空发给自己）':'Test recipient (blank = yourself)','收件邮箱格式不正确':'Invalid recipient email','端口必须是数字':'Port must be a number','只有管理员可以修改邮件设置':'Only the admin can change mail settings','验证邮件发送失败：':'Failed to send verification email: ','生成注册码':'Generate Code',
-'添加注册码':'Add Code','添加订阅':'Add Subscription','添加单节点':'Add Single Node','添加规则':'Add Rule',
+'添加注册码':'Add Code','添加订阅':'Add Subscription','添加个人节点':'Add Personal Node','添加规则':'Add Rule',
 '添加个人规则':'Add Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
 '登录':'Log In','注册':'Register','编辑订阅源':'Edit Subscription','添加订阅源':'Add Subscription',
 '名称':'Name','订阅名称':'Subscription Name','订阅链接':'Subscription URL','节点链接':'Node Link','协议':'Protocol',
@@ -2000,10 +2000,10 @@ const I18N_EN = {
 '没有匹配的个人规则，换个关键字试试。':'No matching personal rules, try another keyword.','没有可更新的内容':'Nothing to update',
 '暂无注册账号':'No registered accounts','暂无注册码，点「生成注册码」或直接添加':'No reg codes yet. Click Generate Code or add one.',
 '（无成员列表）':'(no member list)','（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）':'(No build records yet. Click Build & Publish Now and your build log will be kept here.)',
-'确定删除该单节点？':'Delete this single node?','确定删除该订阅源？':'Delete this subscription source?',
+'确定删除该个人节点？':'Delete this personal node?','确定删除该订阅源？':'Delete this subscription source?',
 '确定把全部内置规则恢复默认吗？':'Reset all built-in rules to default?',
 '全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效':'All groups are editable. Public groups are auto-granted to new users; private groups are only visible to you. Click Build & Publish Now to apply.',
-'单节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。':'Single nodes are published with the full subscription. Policy groups decide which Clash groups a node joins (all by default). Click Build & Publish Now to apply.',
+'个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。':'Single nodes are published with the full subscription. Policy groups decide which Clash groups a node joins (all by default). Click Build & Publish Now to apply.',
 '订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效':'Upstream nodes: search, disable, move groups. Click Build & Publish Now to apply.',
 '修改内置规则目标；同时生效于 Clash 与 Shadowrocket':'Change built-in rule targets; applies to both Clash and Shadowrocket.',
 '高优先级；同时生效于 Clash 与 Shadowrocket':'High priority; applies to both Clash and Shadowrocket.',
@@ -2815,7 +2815,7 @@ function openEditCountryModal(){
 }
 function delCountryGroups(){
   const cgs = myCountryGroups();
-  confirmModal('确定删除全部 ' + cgs.length + ' 个国家分组？相关订阅源与单节点的国家组归属会一并清除。', async ()=>{
+  confirmModal('确定删除全部 ' + cgs.length + ' 个国家分组？相关订阅源与个人节点的国家组归属会一并清除。', async ()=>{
     for(const g of cgs){
       const r = await api('/api/groups/delete', {name: g.name});
       if(!r || !r.ok){ toast((r && r.error) || '删除失败', true); return; }
@@ -2886,14 +2886,14 @@ function delGroup(idx){
   const g = (groupState.groups||[])[idx];
   if(!g || !isMine(g.owner)){ toast('分组不存在', true); return; }
   const name = g.name;
-  confirmModal('确定删除分组「'+name+'」？相关订阅源与单节点的该组归属会一并清除，指向它的规则构建时会自动改走漏网之鱼。', async ()=>{
+  confirmModal('确定删除分组「'+name+'」？相关订阅源与个人节点的该组归属会一并清除，指向它的规则构建时会自动改走漏网之鱼。', async ()=>{
     const r = await api('/api/groups/delete', {name});
     if(r && r.ok){ toast('已删除'); load(); loadGroups(); } else toast(r?.error||'删除失败', true);
   });
 }
 
 function openAddNodeModal(){
-  openModal('添加单节点',
+  openModal('添加个人节点',
     `<div class="mb-3"><label class="form-label">节点链接</label><input type="text" class="form-control font-monospace" id="m_n_link" placeholder="粘贴 vless:// / vmess:// / trojan:// / ss:// / hysteria2:// 链接"></div>
      <div class="mb-3"><label class="form-label">名称（留空用链接里的名字）</label><input type="text" class="form-control" id="m_n_name"></div>
      <div class="mb-3"><label class="form-label">加入的策略组</label>${pgCheckboxes('m-n-pg', PUBLIC_PGROUPS)}</div>`,
@@ -2907,7 +2907,7 @@ function openAddNodeModal(){
       if(r && r.ok){
         const pv=document.getElementById('nodePreview');
         pv.style.display='block'; pv.textContent='已转换为 Clash 节点：\n' + r.yaml;
-        toast('单节点已添加：' + r.node.name);
+        toast('个人节点已添加：' + r.node.name);
         load();
       } else { toast(r?.error||'添加失败', true); return false; }
     }, '添加');
@@ -2915,7 +2915,7 @@ function openAddNodeModal(){
 function openEditNodeModal(id){
   const n = state.nodes.find(x=>x.id===id);
   if(!n) return;
-  openModal('编辑单节点 — ' + n.name,
+  openModal('编辑个人节点 — ' + n.name,
     `<div class="mb-3"><label class="form-label">名称</label><input type="text" class="form-control" value="${esc(n.name)}" readonly></div>
      <div class="mb-3"><label class="form-label">协议</label><input type="text" class="form-control" value="${esc(n.type)}" readonly></div>
      <div class="mb-3"><label class="form-label">服务器</label><input type="text" class="form-control" value="${esc(n.server)}" readonly></div>
@@ -2977,7 +2977,7 @@ async function toggleNode(id, enabled){
   if(r && r.ok){ toast(enabled?'已启用':'已停用'); load(); } else toast(r?.error||'操作失败', true);
 }
 function delNode(id){
-  confirmModal('确定删除该单节点？', async ()=>{
+  confirmModal('确定删除该个人节点？', async ()=>{
     const r = await api('/api/nodes/delete', {id});
     if(r && r.ok){ toast('已删除'); load(); } else toast(r?.error||'删除失败', true);
   });
@@ -4169,7 +4169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if g.get(k):
                             g[k] = [name if x == old_name else x for x in g[k]]
             save_groups(items, me)
-            if name != old_name:  # 改名同步：源/单节点/节点覆盖的 pgroups + 规则目标
+            if name != old_name:  # 改名同步：源/个人节点/节点覆盖的 pgroups + 规则目标
                 try:
                     srcs = panel_db.load_sources_list(BASE, me)
                     ch = False
@@ -4221,7 +4221,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if name not in [g['name'] for g in items]:
                 return self.send_json(404, {'error': '自定义组不存在'})
             save_groups([g for g in items if g['name'] != name], me)
-            # 清理引用：订阅源与单节点的 pgroups 里去掉该组名
+            # 清理引用：订阅源与个人节点的 pgroups 里去掉该组名
             try:
                 srcs = panel_db.load_sources_list(BASE, me)
                 changed = False
