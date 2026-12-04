@@ -1832,11 +1832,11 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <div class="d-flex gap-2">
       <a class="btn btn-outline-primary" href="__PREFIX__/guide" target="_blank"><i class="bi bi-book"></i> 使用说明</a>
       <button class="btn btn-outline-danger" onclick="resetSubToken()"><i class="bi bi-arrow-repeat"></i> 重置订阅链接</button>
-      <button class="btn btn-primary" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
+      <button class="btn btn-primary" id="btnRebuild" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
       </div>
     </div>
     <div id="noSourceAlert" class="alert alert-warning mt-3 mb-0" style="display:none">
-      <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接，构建出的订阅将没有节点。请至少添加一个订阅链接。
+      <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。
       <a class="alert-link" href="__PREFIX__/sources">去添加</a>
     </div>
     <div id="subLinks" class="mt-3"></div>
@@ -1962,7 +1962,7 @@ const I18N_EN = {
 '我的 V2Ray/Shadowrocket 订阅':'My V2Ray/Shadowrocket Subscription','我的 Shadowrocket 原生规则 (.conf)':'My Shadowrocket Rules (.conf)',
 '推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
 '节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
-'无节点成员':'No members','请至少添加一个订阅链接':'Please add at least one subscription link','（北京时间）':'(Beijing Time)',
+'无节点成员':'No members','请至少添加一个订阅链接':'Please add at least one subscription link','请先添加订阅链接或个人节点':'Add a subscription link or a personal node first','还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。':'No subscription links or personal nodes yet — the built subscription would have no nodes. Please add at least one.','（北京时间）':'(Beijing Time)',
 '原密码':'Current Password','新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password',
 '密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '注册码（留空自动生成）':'Reg Code (blank = auto-generate)','允许数量（0=不限）':'Max Uses (0 = unlimited)',
@@ -2326,7 +2326,11 @@ function renderSubsExtras(){
   const el = document.getElementById('noSourceAlert');
   if(!el || !state) return;
   const own = (state.sources||[]).filter(s=>!s.owner||s.owner===ME);
-  el.style.display = own.length ? 'none' : '';
+  const ownNodes = (state.nodes||[]).filter(n=>!n.owner||n.owner===ME);
+  const nothingToBuild = !own.length && !ownNodes.length;
+  el.style.display = nothingToBuild ? '' : 'none';
+  const btn = document.getElementById('btnRebuild');
+  if(btn){ btn.disabled = nothingToBuild; btn.title = nothingToBuild ? '请先添加订阅链接或个人节点' : ''; }
 }
 
 async function api(path, body=null){
@@ -3160,6 +3164,8 @@ function resetSubToken(){
   });
 }
 async function rebuild(){
+  const _btn = document.getElementById('btnRebuild');
+  if(_btn && _btn.disabled){ toast('请先添加订阅链接或个人节点', true); return; }
   if(ACTIVE_TAB !== 'log'){ location.href = P + '/log?rebuild=1'; return; }
   toast('正在拉取并构建订阅，请稍候...');
   document.getElementById('buildLog').textContent='正在执行 publish.py --force ...';
@@ -4261,6 +4267,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/rebuild':
             cmd = [sys.executable, str(BASE / 'publish.py'), '--force']
             is_adm = is_admin_user(me)
+            if not is_adm and not panel_db.load_sources_list(BASE, me) and not panel_db.load_single_nodes_list(BASE, me):
+                msg = '还没有订阅链接或个人节点，请先添加后再构建'
+                return self.send_json(200, {'ok': False, 'code': 400, 'error': msg, 'output': msg})
             now_ts = time.time()
             with _RATE_LOCK:
                 if me in _BUILDING_USERS:
