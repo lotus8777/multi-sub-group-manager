@@ -2305,7 +2305,7 @@ function showClients(k){
   clientPlatform = k;
   renderClientPlatforms();
   const title = document.getElementById('clientListTitle');
-  if(title) title.textContent = CLIENTS[k].label + ' 客户端';
+  if(title) title.textContent = CLIENTS[k].label + (PANEL_LANG === 'en' ? ' Clients' : ' 客户端');
   const el = document.getElementById('clientList');
   if(!el) return;
   el.innerHTML = '<div class="d-flex flex-wrap gap-2">' + CLIENTS[k].apps.map(([name, url, icon])=>
@@ -2318,10 +2318,17 @@ function renderSubsExtras(){
   const wt = document.getElementById('welcomeTitle'), ws = document.getElementById('welcomeSub');
   if(wt && ws){
     const now = new Date(), h = now.getHours();
-    const greet = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
-    wt.textContent = greet + '，' + ME;
-    const wk = ['日','一','二','三','四','五','六'][now.getDay()];
-    ws.textContent = `今天是 ${now.getFullYear()} 年 ${now.getMonth()+1} 月 ${now.getDate()} 日 星期${wk} · 订阅每 6 小时自动更新，点击下方链接即可复制到客户端`;
+    if(PANEL_LANG === 'en'){
+      const greet = h < 6 ? 'Up late' : h < 12 ? 'Good morning' : h < 14 ? 'Good noon' : h < 18 ? 'Good afternoon' : 'Good evening';
+      wt.textContent = greet + ', ' + ME;
+      const wk = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()];
+      ws.textContent = `Today is ${wk}, ${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()} · Subscriptions refresh every 6 hours — click a link below to copy it to your client`;
+    } else {
+      const greet = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
+      wt.textContent = greet + '，' + ME;
+      const wk = ['日','一','二','三','四','五','六'][now.getDay()];
+      ws.textContent = `今天是 ${now.getFullYear()} 年 ${now.getMonth()+1} 月 ${now.getDate()} 日 星期${wk} · 订阅每 6 小时自动更新，点击下方链接即可复制到客户端`;
+    }
   }
   const el = document.getElementById('noSourceAlert');
   if(!el || !state) return;
