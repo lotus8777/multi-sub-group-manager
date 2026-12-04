@@ -207,12 +207,34 @@ def purge_user_files(name: str):
             pass
 
 
-def make_session(username: str = None) -> str:
+SESSION_IDLE_TTL = 1800          # 默认 30 分钟无操作失效
+SESSION_ABS_MAX_TTL = 12 * 3600  # 默认会话绝对上限 12 小时
+SESSION_REMEMBER_TTL = 7 * 86400 # 勾选“记住登录 7 天”有效期
+SESSION_REFRESH_INTERVAL = 60    # 滑动续期节流间隔（秒）
+
+
+def make_session(username: str = None, remember: bool = False, abs_exp: int = None) -> str:
     username = username or admin_username()
-    exp = str(int(time.time()) + 7 * 86400)
-    payload = f"{exp}|{username}|{panel_db.get_session_ver(BASE, username)}"
+    now = int(time.time())
+    if remember:
+        a_exp = now + SESSION_REMEMBER_TTL
+        i_exp = a_exp
+        rem = '1'
+    else:
+        a_exp = int(abs_exp) if abs_exp else (now + SESSION_ABS_MAX_TTL)
+        i_exp = min(now + SESSION_IDLE_TTL, a_exp)
+        rem = '0'
+    payload = f"{i_exp}|{a_exp}|{username}|{panel_db.get_session_ver(BASE, username)}|{rem}"
     sig = hmac.new(CFG['session_secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
+
+
+def build_session_cookie(username: str, remember: bool = False, abs_exp: int = None) -> str:
+    tok = make_session(username, remember=remember, abs_exp=abs_exp)
+    base = f"adm_sess={tok}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict"
+    if remember:
+        return f"{base}; Max-Age={SESSION_REMEMBER_TTL}"
+    return base
 
 
 CAPTCHA_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -717,8 +739,8 @@ def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
             + ''.join(cards) + page_js + '</div></body></html>')
 
 
-def session_user(token: str):
-    """校验会话并返回用户名；无效返回 None。格式 exp|username|session_ver（改密码后旧会话失效）。"""
+def parse_session(token: str):
+    """校验会话并返回信息字典；无效返回 None。格式 idle_exp|abs_exp|username|session_ver|remember。"""
     if not token or '.' not in token:
         return None
     payload, sig = token.rsplit('.', 1)
@@ -726,18 +748,30 @@ def session_user(token: str):
     if not hmac.compare_digest(sig, expected):
         return None
     parts = payload.split('|')
-    if len(parts) != 3:
+    if len(parts) != 5:
         return None
-    exp, username, ver = parts
-    if not exp.isdigit() or int(exp) < int(time.time()):
+    idle_exp_s, abs_exp_s, username, ver, rem_s = parts
+    now = int(time.time())
+    if not idle_exp_s.isdigit() or not abs_exp_s.isdigit():
+        return None
+    idle_exp = int(idle_exp_s)
+    abs_exp = int(abs_exp_s)
+    if idle_exp < now or abs_exp < now:
         return None
     if not ver.isdigit() or int(ver) != panel_db.get_session_ver(BASE, username):
+        return None
+    if rem_s not in ('0', '1'):
         return None
     if panel_db.get_user_hash(BASE, username) is None:
         return None  # 账号已删除：旧会话立即失效
     if panel_db.is_disabled(BASE, username):
         return None
-    return username
+    return {'username': username, 'idle_exp': idle_exp, 'abs_exp': abs_exp, 'remember': rem_s == '1'}
+
+
+def session_user(token: str):
+    info = parse_session(token)
+    return info['username'] if info else None
 
 
 def verify_session(token: str) -> bool:
@@ -789,6 +823,7 @@ __ERR__
 <div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
+<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="remember" value="1" id="rememberMe"><label class="form-check-label small" for="rememberMe">记住登录 7 天</label></div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
 <div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div><div class="text-center mt-2"><a class="auth-link fs-4" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github"></i></a></div>
 </form>
@@ -798,7 +833,7 @@ __ERR__
 <script>
 const I18N_EN = {
 '多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username','用户名或邮箱':'Username or Email',
-'请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
+'请输入密码':'Enter password','登录':'Log In','记住登录 7 天':'Remember me for 7 days','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
 '密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','注册码':'Reg Code','注册':'Register',
@@ -3222,11 +3257,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     pass
         return peer
 
-    def current_user(self):
+    def current_session(self):
         c = http.cookies.SimpleCookie(self.headers.get('Cookie'))
         if 'adm_sess' not in c:
             return None
-        return session_user(c['adm_sess'].value)
+        return parse_session(c['adm_sess'].value)
+
+    def current_user(self):
+        info = self.current_session()
+        if not info:
+            return None
+        if not info['remember'] and getattr(self, '_refreshed_cookie', None) is None:
+            now = int(time.time())
+            if info['idle_exp'] - now < SESSION_IDLE_TTL - SESSION_REFRESH_INTERVAL and now < info['abs_exp']:
+                self._refreshed_cookie = build_session_cookie(info['username'], remember=False, abs_exp=info['abs_exp'])
+        return info['username']
 
     def is_authed(self):
         return self.current_user() is not None
@@ -3247,9 +3292,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._security_headers()
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
-        if cookies:
-            for ck in cookies:
-                self.send_header('Set-Cookie', ck)
+        ck_list = list(cookies) if cookies else []
+        ref = getattr(self, '_refreshed_cookie', None)
+        if ref and not any(c.startswith('adm_sess=') for c in ck_list):
+            ck_list.append(ref)
+        for ck in ck_list:
+            self.send_header('Set-Cookie', ck)
         self.end_headers()
         self.wfile.write(data)
 
@@ -3259,9 +3307,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._security_headers()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
-        if cookies:
-            for ck in cookies:
-                self.send_header('Set-Cookie', ck)
+        ck_list = list(cookies) if cookies else []
+        ref = getattr(self, '_refreshed_cookie', None)
+        if ref and not any(c.startswith('adm_sess=') for c in ck_list):
+            ck_list.append(ref)
+        for ck in ck_list:
+            self.send_header('Set-Cookie', ck)
         self.end_headers()
         self.wfile.write(data)
 
@@ -3579,7 +3630,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     panel_db.rate_fail(BASE, rkey)
                     return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 panel_db.rate_clear(BASE, rkey)
-                ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
+                remember = (form.get('remember') or [''])[0] in ('1', 'on', 'true')
+                ck = build_session_cookie(sess_user or username, remember=remember)
                 self.send_response(302)
                 self._security_headers()
                 self.send_header('Set-Cookie', ck)
@@ -3776,8 +3828,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if is_admin_user(me) and 'pass_hash' in CFG:
                 CFG.pop('pass_hash', None)
                 panel_db.save_config(BASE, CFG)
+            cur_sess = self.current_session()
             panel_db.bump_session_ver(BASE, me)
-            ck = f"adm_sess={make_session(me)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
+            ck = build_session_cookie(me, remember=bool(cur_sess and cur_sess['remember']))
             return self.send_json(200, {'ok': True}, cookies=[ck])
         if path == '/api/email/bind':
             email = str(data.get('email') or '').strip()

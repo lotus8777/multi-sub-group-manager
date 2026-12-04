@@ -1169,8 +1169,8 @@ def build_user(owner, force, stamp):
 
     sel = [n for n in nodes if in_slice(n, 'full')]
     cfg, total, ai = build(sel, True, owner, nodes)
-    fb = next(g['proxies'] for g in cfg['proxy-groups'] if g['name'] == '故障转移')
-    mn = next(g['proxies'] for g in cfg['proxy-groups'] if g['name'] == '挖矿专用')
+    fb = next((g['proxies'] for g in cfg['proxy-groups'] if g['name'] == '故障转移'), [])
+    mn = next((g['proxies'] for g in cfg['proxy-groups'] if g['name'] == '挖矿专用'), [])
 
     # Shadowrocket 节点导入文件（每行一条明文 URI）；香港节点也放进 SR 节点包
     sel_names = {n['proxy']['name'] for n in sel}
