@@ -22,9 +22,9 @@ if [ ! -f "$DATA_DIR/panel.db" ]; then
   python3 "$APP_DIR/init_panel.py" "$APP_DIR"
 fi
 
-# 数据目录归 app 用户（panel.db 0600，产物目录权限由 publish.py 收紧）
-chown -R app:app "$DATA_DIR"
-if [ -f "$DATA_DIR/panel.db" ]; then
+# 数据目录归 app 用户（-P 不跟随符号链接；panel.db 拒绝符号链接再设 0600）
+chown -RP app:app "$DATA_DIR"
+if [ -f "$DATA_DIR/panel.db" ] && [ ! -L "$DATA_DIR/panel.db" ]; then
   chmod 600 "$DATA_DIR/panel.db"
 fi
 

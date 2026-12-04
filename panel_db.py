@@ -819,16 +819,22 @@ def rate_get(root, key):
 def rate_fail(root, key, limit=5, lock_secs=900):
     import time as _time
     init_db(root)
-    count, lock_until = rate_get(root, key)
-    count += 1
-    if count >= limit:
-        lock_until = int(_time.time()) + lock_secs
-        count = 0
+    now = int(_time.time())
+    init_lock = now + lock_secs if limit <= 1 else 0
+    init_cnt = 0 if limit <= 1 else 1
     with _conn(root) as con:
-        con.execute('INSERT INTO rate_state (key, count, lock_until) VALUES (?, ?, ?)'
-                    ' ON CONFLICT(key) DO UPDATE SET count=excluded.count, lock_until=excluded.lock_until',
-                    (str(key), count, lock_until))
-    return count, lock_until
+        con.execute('DELETE FROM rate_state WHERE lock_until > 0 AND lock_until <= ? AND count = 0', (now,))
+        con.execute(
+            'INSERT INTO rate_state (key, count, lock_until) VALUES (?, ?, ?)'
+            ' ON CONFLICT(key) DO UPDATE SET'
+            ' count = CASE WHEN (CASE WHEN rate_state.lock_until > 0 AND rate_state.lock_until <= ? THEN 0 ELSE rate_state.count END) + 1 >= ? THEN 0'
+            '              ELSE (CASE WHEN rate_state.lock_until > 0 AND rate_state.lock_until <= ? THEN 0 ELSE rate_state.count END) + 1 END,'
+            ' lock_until = CASE WHEN (CASE WHEN rate_state.lock_until > 0 AND rate_state.lock_until <= ? THEN 0 ELSE rate_state.count END) + 1 >= ? THEN ?'
+            '                   WHEN rate_state.lock_until > 0 AND rate_state.lock_until <= ? THEN 0'
+            '                   ELSE rate_state.lock_until END',
+            (str(key), init_cnt, init_lock, now, limit, now, now, limit, now + lock_secs, now))
+        row = con.execute('SELECT count, lock_until FROM rate_state WHERE key = ?', (str(key),)).fetchone()
+    return (int(row[0]), int(row[1])) if row else (0, 0)
 
 
 def rate_clear(root, key):
@@ -948,14 +954,26 @@ def peek_mail_token(root, kind, raw):
 
 
 def consume_mail_token(root, kind, raw):
-    """Validate and consume a token (also invalidates the user's other tokens of this kind)."""
-    got = peek_mail_token(root, kind, raw)
-    if not got:
+    """Validate and atomically consume a token (also invalidates the user's other tokens of this kind)."""
+    if not raw:
         return None
+    init_db(root)
+    th = _token_hash(raw)
+    now = int(time.time())
     with _conn(root) as con:
+        cur = con.execute('UPDATE mail_tokens SET used = 1'
+                          ' WHERE token_hash = ? AND kind = ? AND used = 0 AND expires >= ?',
+                          (th, str(kind), now))
+        if cur.rowcount != 1:
+            return None
+        row = con.execute('SELECT username, email FROM mail_tokens'
+                          ' WHERE token_hash = ? AND kind = ?',
+                          (th, str(kind))).fetchone()
+        if not row:
+            return None
         con.execute('UPDATE mail_tokens SET used = 1 WHERE kind = ? AND username = ?',
-                    (str(kind), got[0]))
-    return got
+                    (str(kind), row[0]))
+    return row[0], row[1]
 
 
 def delete_user_data(root, username):

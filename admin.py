@@ -4,12 +4,14 @@ import hmac
 import html
 import http.cookies
 import http.server
+import ipaddress
 import json
 import os
 import pathlib
 import re
 import smtplib
 import ssl
+import threading
 from email.message import EmailMessage
 from email.utils import formataddr
 import urllib.request
@@ -42,7 +44,7 @@ if not CFG:  # 首次迁移兜底：从旧 admin_config.json 导入后以数据�
         panel_db.save_config(BASE, CFG)
 VALID_NODE_GROUPS = ['full']  # 订阅已合并为一个全量包，不再分包
 # 统一分组模型：全部分组都是数据库记录（公共组副本 + 私有组），不再有内置组常量。
-PREFIX = CFG['path_prefix'].rstrip('/')
+PREFIX = str(CFG.get('path_prefix', '/panel')).rstrip('/')
 ADMIN_USER = panel_db.ADMIN_USER  # fallback name only; real admin = first registered user
 _OWNER_DEFAULT = object()
 
@@ -54,7 +56,7 @@ def admin_username():
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
 TAB_TITLES = {'sources': '订阅管理', 'nodes': '单节点', 'upnodes': '节点管理',
-              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'account': '账户信息', 'settings': '设置', 'log': '构建日志'}
+              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'log': '构建日志'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -122,6 +124,15 @@ LAST_BUILD = {}  # username -> ts（同一用户手动构建的最小间隔）
 BUILD_INTERVAL = 600  # 10 分钟
 LAST_FETCH = {}  # username -> ts（同一用户单源拉取的最小间隔）
 FETCH_INTERVAL = 600  # 10 分钟
+_RATE_LOCK = threading.Lock()
+_RATE_MAX_KEYS = 4096
+_BUILD_SEM = threading.Semaphore(2)
+_BUILDING_USERS = set()
+
+
+def _cap_dict(d: dict, max_keys: int = _RATE_MAX_KEYS):
+    while len(d) > max_keys:
+        d.pop(next(iter(d)), None)
 
 
 def js_json(obj) -> str:
@@ -130,19 +141,54 @@ def js_json(obj) -> str:
             .replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026'))
 
 
-def hash_password(pw: str, salt: str = None) -> str:
-    return hashlib.pbkdf2_hmac('sha256', pw.encode(), (salt or CFG['salt']).encode(), 100000).hex()
+PBKDF2_ITERATIONS = 600000
 
 
-def verify_password(pw: str) -> bool:
-    return hmac.compare_digest(hash_password(pw), CFG['pass_hash'])
+def make_password_hash(pw: str):
+    """生成每用户独立 16 字节 salt 与 600k 迭代 PBKDF2-SHA256 自描述哈希，返回 (stored_hash, salt)。"""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), PBKDF2_ITERATIONS).hex()
+    return f'pbkdf2_sha256${PBKDF2_ITERATIONS}${salt}${digest}', salt
+
+
+def hash_password(pw: str, salt: str = None, iterations: int = 100000) -> str:
+    return hashlib.pbkdf2_hmac('sha256', pw.encode(), (salt or CFG.get('salt') or '').encode(), iterations).hex()
+
+
+def _verify_stored_hash(pw: str, stored: str, salt: str = None):
+    if not stored:
+        return False, False
+    if stored.startswith('pbkdf2_sha256$'):
+        parts = stored.split('$', 3)
+        if len(parts) != 4 or not parts[1].isdigit():
+            return False, False
+        iters = int(parts[1])
+        digest = hashlib.pbkdf2_hmac('sha256', pw.encode(), parts[2].encode(), iters).hex()
+        return hmac.compare_digest(digest, parts[3]), iters < PBKDF2_ITERATIONS
+    ok = hmac.compare_digest(hash_password(pw, salt, 100000), stored)
+    return ok, ok
 
 
 def verify_user_password(username: str, pw: str) -> bool:
     stored = panel_db.get_user_hash(BASE, username)
     if not stored:
         return False
-    return hmac.compare_digest(hash_password(pw, panel_db.get_user_salt(BASE, username)), stored)
+    ok, needs_upgrade = _verify_stored_hash(pw, stored, panel_db.get_user_salt(BASE, username))
+    if ok and needs_upgrade:
+        new_hash, new_salt = make_password_hash(pw)
+        panel_db.set_user_password(BASE, username, new_hash, new_salt)
+    return ok
+
+
+def verify_password(pw: str) -> bool:
+    """管理员留空用户名登录：校验管理员账号独立哈希，仅在未建账号的旧库兜底 config.pass_hash。"""
+    adm = admin_username()
+    if panel_db.get_user_hash(BASE, adm):
+        return verify_user_password(adm, pw)
+    legacy = CFG.get('pass_hash')
+    if not legacy:
+        return False
+    return _verify_stored_hash(pw, legacy, CFG.get('salt'))[0]
 
 
 def purge_user_files(name: str):
@@ -181,25 +227,26 @@ def make_captcha():
 
 
 USED_CAPTCHAS = {}  # sig -> exp（验证码一次性：成功校验后作废，防重放）
-_CAPTCHA_LOCK = threading.Lock()
 
 
 def verify_captcha(cookie_val: str, answer: str) -> bool:
     try:
         exp_s, sig = str(cookie_val or '').split('.', 1)
-        if int(exp_s) < time.time():
+        exp = int(exp_s)
+        if exp < time.time():
             return False
         expect = hmac.new(CFG['session_secret'].encode(),
                           f'{str(answer or "").strip().lower()}|{exp_s}'.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expect, sig):
             return False
-        with _CAPTCHA_LOCK:
+        with _RATE_LOCK:
             if sig in USED_CAPTCHAS:
                 return False
-            USED_CAPTCHAS[sig] = int(exp_s)
             _now = int(time.time())
             for _k in [k for k, v in USED_CAPTCHAS.items() if v < _now]:
                 del USED_CAPTCHAS[_k]
+            USED_CAPTCHAS[sig] = exp
+            _cap_dict(USED_CAPTCHAS, 8192)
         return True
     except Exception:
         return False
@@ -292,17 +339,22 @@ def send_reset_email(username: str, email: str):
 
 def mail_rate_ok(*keys) -> bool:
     now = time.time()
-    for key in keys:
-        rec = MAIL_REQS.get(key)
-        if rec and now - rec[1] < 3600 and rec[0] >= 3:
-            return False
-    for key in keys:
-        rec = MAIL_REQS.get(key)
-        if not rec or now - rec[1] >= 3600:
-            MAIL_REQS[key] = [1, now]
-        else:
-            rec[0] += 1
-    return True
+    with _RATE_LOCK:
+        if len(MAIL_REQS) >= _RATE_MAX_KEYS:
+            for k in [k for k, v in MAIL_REQS.items() if now - v[1] >= 3600]:
+                del MAIL_REQS[k]
+        for key in keys:
+            rec = MAIL_REQS.get(key)
+            if rec and now - rec[1] < 3600 and rec[0] >= 3:
+                return False
+        for key in keys:
+            rec = MAIL_REQS.get(key)
+            if not rec or now - rec[1] >= 3600:
+                MAIL_REQS[key] = [1, now]
+            else:
+                rec[0] += 1
+        _cap_dict(MAIL_REQS)
+        return True
 
 
 def canonical_username(typed: str):
@@ -893,12 +945,26 @@ REGISTER_FORM = """<form method="POST" action="__PREFIX__/register">
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="密码（至少 8 位）" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock-fill"></i></span><input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-envelope"></i></span><input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-key"></i></span><input type="text" class="form-control" name="reg_code" placeholder="注册码（向管理员索取）" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
 <div class="d-flex gap-2 mb-3">
 <div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">注册</button>
 </form>"""
+
+
+def register_form_html():
+    """注册页主体：只有存在可用注册码时才给出表单，否则提示未开放注册。
+
+    注意：调用方必须先替换 __FORM__ 再替换 __PREFIX__，否则表单里的
+    __PREFIX__（action / 验证码图片地址）会原样残留。
+    """
+    if panel_db.any_reg_code_open(BASE):
+        return REGISTER_FORM
+    return ('<div class="alert alert-warning py-2">当前未开放注册：'
+            '需要管理员提供有效注册码才能注册。</div>'
+            '<a class="auth-link d-block text-center" href="__PREFIX__/">返回登录</a>')
 
 
 FORGOT_HTML = """<!DOCTYPE html>
@@ -1502,12 +1568,13 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li><span class="dropdown-item-text fw-bold"><i class="bi bi-person-circle"></i> <span id="menuUsername"></span></span></li>
         <li><hr class="dropdown-divider"></li>
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
+        <li id="menuAdminRegCodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
         <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
         <li><a class="dropdown-item" href="__PREFIX__/account"><i class="bi bi-person-vcard"></i> 账户信息</a></li>
         <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
         <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item" href="__PREFIX__/logout"><i class="bi bi-box-arrow-right"></i> 退出登录</a></li>
+        <li><form method="POST" action="__PREFIX__/logout" class="m-0"><button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right"></i> 退出登录</button></form></li>
       </ul>
     </div>
   </div>
@@ -1667,6 +1734,21 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <th style="width:190px">操作</th></tr></thead>
       <tbody id="usersBody"></tbody>
     </table></div>
+  </div></div>
+  </div>
+
+  <div class="tab-panel" id="tab-regcodes">
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="card-title h5 d-flex justify-content-between align-items-center">注册码 <small class="text-secondary fw-normal">注册必须凭有效注册码；没有可用注册码时注册页不提供表单</small>
+      <button class="btn btn-outline-secondary" onclick="loadRegCodes()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+      <thead><tr>
+        <th>注册码</th><th>可用次数</th><th>已用</th><th>状态</th><th>备注</th><th>创建时间</th><th style="width:230px">操作</th></tr></thead>
+      <tbody id="regCodesBody"></tbody>
+    </table></div>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+      <button class="btn btn-primary" onclick="openAddRegCodeModal()"><i class="bi bi-plus-lg"></i> 新增注册码</button>
+    </div>
   </div></div>
   </div>
 
@@ -1987,7 +2069,7 @@ function applyI18N(){
 applyI18N();
 // ---- /i18n ----
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'account', 'settings', 'log'];
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'account', 'settings', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
@@ -2129,8 +2211,8 @@ function checkedValues(cls){
 }
 
 function initSelects(){
-  document.getElementById('subLinks').innerHTML = SUBS.map(([label, url])=>
-    `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${label}</strong><br><code class="text-break">${url}</code></span><button class="btn btn-outline-secondary text-nowrap" onclick="navigator.clipboard.writeText('${url}');toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
+  document.getElementById('subLinks').innerHTML = SUBS.map(([label, url], i)=>
+    `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${esc(label)}</strong><br><code class="text-break">${esc(url)}</code></span><button class="btn btn-outline-secondary text-nowrap" onclick="navigator.clipboard.writeText(SUBS[${i}][1]);toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
   ).join('');
   showClients('ios');
 }
@@ -2308,6 +2390,80 @@ async function testSmtp(){
 async function toggleUserDisabled(name, disabled){
   const r = await api('/api/users/toggle_disabled', {username: name, disabled});
   if(r && r.ok){ toast(disabled ? '已禁用' : '已启用'); load(); } else toast(r?.error || '操作失败', true);
+}
+
+// ---- 注册码管理（仅管理员）。用索引传参，不把注册码拼进内联 onclick：
+//      esc() 会把 ' 编成 &#39;，HTML 解析器在 JS 执行前会解码回 '，直接拼接可逃逸 JS 字符串 ----
+let regCodes = [];
+async function loadRegCodes(){
+  const tb = document.getElementById('regCodesBody');
+  if(!tb) return;
+  const r = await api('/api/reg_codes');
+  if(!r || !r.codes){
+    regCodes = [];
+    tb.innerHTML = `<tr><td colspan="7" class="text-danger">${esc((r && r.error) || '加载失败')}</td></tr>`;
+    return;
+  }
+  regCodes = r.codes;
+  renderRegCodes();
+}
+function renderRegCodes(){
+  const tb = document.getElementById('regCodesBody');
+  if(!tb) return;
+  tb.innerHTML = regCodes.length ? regCodes.map((c, i)=>`<tr>
+    <td><code class="text-break">${esc(c.code)}</code></td>
+    <td>${c.max_uses ? esc(String(c.max_uses)) : '<span class="text-secondary">不限</span>'}</td>
+    <td>${esc(String(c.used))}</td>
+    <td>${c.enabled ? '<span class="badge text-bg-success">启用</span>' : '<span class="badge text-bg-secondary">已停用</span>'}</td>
+    <td class="text-secondary">${esc(c.note || '')}</td>
+    <td>${esc((c.created || '').replace('T', ' ').slice(0, 19))}</td>
+    <td style="white-space:nowrap">
+      <button class="btn btn-sm btn-outline-secondary" onclick="openEditRegCodeModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
+      <button class="btn btn-sm ${c.enabled ? 'btn-outline-warning' : 'btn-outline-success'}" onclick="toggleRegCode(${i}, ${!c.enabled})">${c.enabled ? '停用' : '启用'}</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="delRegCode(${i})"><i class="bi bi-trash"></i> 删除</button>
+    </td></tr>`).join('')
+    : '<tr><td colspan="7" class="text-secondary">还没有注册码，点「新增注册码」创建；没有可用注册码时注册页不提供表单</td></tr>';
+}
+function _regCodeMaxUses(){
+  const raw = (document.getElementById('rcMax').value || '').trim();
+  const n = parseInt(raw === '' ? '0' : raw, 10);
+  if(isNaN(n) || n < 0 || n > 100000){ toast('可用次数必须是 0–100000 的整数', true); return null; }
+  return n;
+}
+function openAddRegCodeModal(){
+  const body = `<div class="mb-3"><label class="form-label">注册码（留空自动生成）</label><input type="text" class="form-control" id="rcCode" autocomplete="off" spellcheck="false" placeholder="留空则随机生成"></div>
+  <div class="mb-3"><label class="form-label">可用次数（0 = 不限）</label><input type="number" class="form-control" id="rcMax" min="0" max="100000" value="1"></div>
+  <div class="mb-1"><label class="form-label">备注</label><input type="text" class="form-control" id="rcNote" maxlength="100" placeholder="可选，例如：给朋友"></div>`;
+  openModal('新增注册码', body, async ()=>{
+    const max_uses = _regCodeMaxUses(); if(max_uses === null) return false;
+    const r = await api('/api/reg_codes/add', {code: document.getElementById('rcCode').value.trim(), max_uses, note: document.getElementById('rcNote').value.trim()});
+    if(r && r.ok){ toast('已新增注册码：' + r.code); loadRegCodes(); return true; }
+    toast(r?.error || '新增失败', true); return false;
+  }, '新增');
+}
+function openEditRegCodeModal(i){
+  const c = regCodes[i]; if(!c) return;
+  const body = `<div class="mb-3"><label class="form-label">注册码</label><div><code class="text-break">${esc(c.code)}</code></div></div>
+  <div class="mb-3"><label class="form-label">可用次数（0 = 不限）</label><input type="number" class="form-control" id="rcMax" min="0" max="100000" value="${esc(String(c.max_uses))}"></div>
+  <div class="mb-1"><label class="form-label">备注</label><input type="text" class="form-control" id="rcNote" maxlength="100" value="${esc(c.note || '')}"></div>`;
+  openModal('编辑注册码', body, async ()=>{
+    const max_uses = _regCodeMaxUses(); if(max_uses === null) return false;
+    const r = await api('/api/reg_codes/update', {code: c.code, max_uses, note: document.getElementById('rcNote').value.trim()});
+    if(r && r.ok){ toast('已保存'); loadRegCodes(); return true; }
+    toast(r?.error || '保存失败', true); return false;
+  });
+}
+async function toggleRegCode(i, enabled){
+  const c = regCodes[i]; if(!c) return;
+  const r = await api('/api/reg_codes/toggle', {code: c.code, enabled});
+  if(r && r.ok){ toast(enabled ? '已启用' : '已停用'); loadRegCodes(); } else toast(r?.error || '操作失败', true);
+}
+function delRegCode(i){
+  const c = regCodes[i]; if(!c) return;
+  confirmModal(`确定删除注册码 ${c.code}？已经用它注册的账号不受影响。`, async ()=>{
+    const r = await api('/api/reg_codes/delete', {code: c.code});
+    if(r && r.ok){ toast('已删除'); loadRegCodes(); } else toast(r?.error || '删除失败', true);
+  });
 }
 
 function renderAccount(){
@@ -2600,7 +2756,7 @@ function renderGroups(){
       </tr>`;
     }
     const ops = mine
-      ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditGroupModal('${esc(g.name)}')"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delGroup('${esc(g.name)}')"><i class="bi bi-trash"></i> 删除</button>`
+      ? `<button class="btn btn-outline-secondary btn-sm me-1" onclick="openEditGroupModal(${it._i})"><i class="bi bi-pencil"></i> 编辑</button><button class="btn btn-outline-danger btn-sm" onclick="delGroup(${it._i})"><i class="bi bi-trash"></i> 删除</button>`
       : '';
     return `<tr>
       <td>${it.rank}</td>
@@ -2713,9 +2869,10 @@ function openAddGroupModal(){
     else { toast(r?.error||'新建失败', true); return false; }
   }, '新建');
 }
-function openEditGroupModal(name){
-  const g = (groupState.groups||[]).find(x=>x.name === name && isMine(x.owner));
-  if(!g){ toast('分组不存在', true); return; }
+function openEditGroupModal(idx){
+  const g = (groupState.groups||[])[idx];
+  if(!g || !isMine(g.owner)){ toast('分组不存在', true); return; }
+  const name = g.name;
   openModal('编辑分组 — ' + name, groupModalHtml(g), async ()=>{
     const body = groupModalBody(g);
     if(!body.name){ toast('请填写组名', true); return false; }
@@ -2725,7 +2882,10 @@ function openEditGroupModal(name){
     else { toast(r?.error||'保存失败', true); return false; }
   }, '保存');
 }
-function delGroup(name){
+function delGroup(idx){
+  const g = (groupState.groups||[])[idx];
+  if(!g || !isMine(g.owner)){ toast('分组不存在', true); return; }
+  const name = g.name;
   confirmModal('确定删除分组「'+name+'」？相关订阅源与单节点的该组归属会一并清除，指向它的规则构建时会自动改走漏网之鱼。', async ()=>{
     const r = await api('/api/groups/delete', {name});
     if(r && r.ok){ toast('已删除'); load(); loadGroups(); } else toast(r?.error||'删除失败', true);
@@ -2771,7 +2931,7 @@ function openEditNodeModal(id){
 function openBuiltinModal(key){
   const b = (state.builtin||[]).find(x=>x.key===key);
   if(!b){ toast('规则不存在', true); return; }
-  const opts = sel => TARGETS.map(t=>`<option value="${t}" ${t===sel?'selected':''}>${t}</option>`).join('');
+  const opts = sel => TARGETS.map(t=>`<option value="${esc(t)}" ${t===sel?'selected':''}>${esc(t)}</option>`).join('');
   const defField = IS_ADMIN
     ? `<div class="mb-3"><label class="form-label">默认分组（管理员）</label><select class="form-select" id="m_b_default">${opts(b.default)}</select><div class="form-text">改默认分组对全部用户生效。</div></div>`
     : '';
@@ -2914,9 +3074,9 @@ async function resetUpnode(id){
 
 function openAddRuleModal(){
   openModal('添加个人规则',
-    `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_r_type">${RULE_TYPES.map(x=>`<option value="${x}">${x}</option>`).join('')}</select></div>
+    `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_r_type">${RULE_TYPES.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div>
      <div class="mb-3"><label class="form-label">匹配内容</label><input type="text" class="form-control" id="m_r_val" placeholder="域名/关键词/IP-CIDR (如 example.com)"></div>
-     <div class="mb-3"><label class="form-label">目标策略</label><select class="form-select" id="m_r_tgt">${TARGETS.map(x=>`<option value="${x}">${x}</option>`).join('')}</select></div>
+     <div class="mb-3"><label class="form-label">目标策略</label><select class="form-select" id="m_r_tgt">${TARGETS.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div>
      <div class="mb-3"><label class="form-label">备注（可选）</label><input type="text" class="form-control" id="m_r_cmt"></div>`,
     async ()=>{
       const value=document.getElementById('m_r_val').value.trim();
@@ -3016,9 +3176,10 @@ async function rebuild(){
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
 { const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
-if(!IS_ADMIN){ ['menuAdminUsers','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegCodes','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'log') loadBuildLog();
+if(ACTIVE_TAB === 'regcodes') loadRegCodes();
 if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
   history.replaceState(null, '', P + '/log'); rebuild();
 }
@@ -3030,10 +3191,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         peer = self.client_address[0]
         trusted = {x.strip() for x in str(CFG.get('trusted_proxies') or '').split(',') if x.strip()}
         trusted |= {x.strip() for x in os.environ.get('TRUSTED_PROXIES', '').split(',') if x.strip()}
-        if peer in ('127.0.0.1', '::1') or peer in trusted:
-            xri = self.headers.get('X-Real-IP')
+        if peer in trusted:
+            xff = self.headers.get('X-Forwarded-For')
+            if xff:
+                for hop in reversed([h.strip() for h in xff.split(',') if h.strip()]):
+                    if hop in trusted:
+                        continue
+                    try:
+                        return str(ipaddress.ip_address(hop))
+                    except ValueError:
+                        break
+            xri = (self.headers.get('X-Real-IP') or '').strip()
             if xri:
-                return xri.strip()
+                try:
+                    return str(ipaddress.ip_address(xri))
+                except ValueError:
+                    pass
         return peer
 
     def current_user(self):
@@ -3123,6 +3296,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 data = cand.read_bytes()
                 self.send_response(200)
                 self._security_headers()
+                self.send_header('Cache-Control', 'no-store, private')
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Disposition', f'attachment; filename="{user}.{ext}"')
                 self.send_header('Content-Length', str(len(data)))
@@ -3235,15 +3409,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
-            form = REGISTER_FORM
-            return self.send_html(200, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '').replace('__FORM__', form))
+            return self.send_html(200, REGISTER_HTML.replace('__FORM__', register_form_html()).replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/logout':
-            self.send_response(302)
-            self._security_headers()
-            self.send_header('Set-Cookie', f'adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0')
-            self.send_header('Location', PREFIX + '/')
-            self.end_headers()
-            return
+            if not self.is_authed():
+                self.send_response(302)
+                self._security_headers()
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            confirm = (f'<p class="mb-3">确认退出当前账号？</p>'
+                       f'<form method="POST" action="{PREFIX}/logout">'
+                       f'<button type="submit" class="btn btn-primary w-100">退出登录</button></form>')
+            return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', confirm))
         if path == '/airport':
             if not self.is_authed():
                 self.send_response(302)
@@ -3320,6 +3497,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not me:
                 return self.send_json(401, {'error': 'unauthorized'})
             return self.send_json(200, {'groups': load_groups(me)})
+        if path == '/api/reg_codes':
+            me = self.current_user()
+            if not me:
+                return self.send_json(401, {'error': 'unauthorized'})
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            return self.send_json(200, {'codes': panel_db.load_reg_codes_list(BASE)})
         self.send_error(404)
 
     def do_POST(self):
@@ -3328,10 +3512,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path = PREFIX + '/'
         if PREFIX and path.startswith(PREFIX + '/'):
             path = path[len(PREFIX):]
-        length = int(self.headers.get('Content-Length', 0))
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            return self.send_json(400, {'error': 'invalid content-length'})
+        if length < 0:
+            return self.send_json(400, {'error': 'invalid content-length'})
         if length > 1048576:
             return self.send_json(413, {'error': 'payload too large'})
-        raw = self.rfile.read(length).decode('utf-8', errors='replace')
+        raw = self.rfile.read(length).decode('utf-8', errors='replace') if length else ''
+
+        if path == '/logout':
+            me = self.current_user()
+            if me:
+                panel_db.bump_session_ver(BASE, me)
+            self.send_response(302)
+            self._security_headers()
+            self.send_header('Set-Cookie', f"adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+            self.send_header('Location', PREFIX + '/')
+            self.end_headers()
+            return
 
         if path == '/login':
             ip = self.client_ip()
@@ -3355,9 +3555,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if ok:
                 sess_user = canonical_username(username) if username else admin_username()
                 if panel_db.is_disabled(BASE, sess_user or username):
+                    panel_db.rate_fail(BASE, rkey)
                     return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
                 if _em and not _ev:
+                    panel_db.rate_fail(BASE, rkey)
                     return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 panel_db.rate_clear(BASE, rkey)
                 ck = f"adm_sess={make_session(sess_user or username)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
@@ -3442,11 +3644,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             username = got[0]
             if not panel_db.get_user_hash(BASE, username):
                 return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', '<div class="alert alert-danger py-2">链接无效或已过期，请重新申请</div>'))
-            _salt = secrets.token_hex(8)
-            new_hash = hash_password(pw, _salt)
+            new_hash, _salt = make_password_hash(pw)
             panel_db.set_user_password(BASE, username, new_hash, _salt)
-            if is_admin_user(username):
-                CFG['pass_hash'] = hash_password(pw)
+            if is_admin_user(username) and 'pass_hash' in CFG:
+                CFG.pop('pass_hash', None)
                 panel_db.save_config(BASE, CFG)
             panel_db.bump_session_ver(BASE, username)
             return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
@@ -3455,14 +3656,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rkey = f'reg:{ip}'
             _cnt, _lock = panel_db.rate_get(BASE, rkey)
             def reg_page(err, code=200):
-                return self.send_html(code, REGISTER_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', err).replace('__FORM__', REGISTER_FORM))
+                return self.send_html(code, REGISTER_HTML.replace('__FORM__', register_form_html()).replace('__PREFIX__', PREFIX).replace('__ERR__', err))
             if _lock > time.time():
                 return reg_page('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>', 429)
             today = time.strftime('%Y-%m-%d')
-            day_rec = REG_DAILY.get(ip, [today, 0])
-            if day_rec[0] != today:
-                day_rec = [today, 0]
-            if day_rec[1] >= REG_DAILY_LIMIT:
+            with _RATE_LOCK:
+                if len(REG_DAILY) >= _RATE_MAX_KEYS:
+                    for _k in [k for k, v in REG_DAILY.items() if v[0] != today]:
+                        del REG_DAILY[_k]
+                day_rec = list(REG_DAILY.get(ip) or [today, 0])
+                if day_rec[0] != today:
+                    day_rec = [today, 0]
+                daily_full = day_rec[1] >= REG_DAILY_LIMIT
+            if daily_full:
                 return reg_page('<div class="alert alert-danger py-2">该 IP 今日注册次数已达上限，请明天再试</div>', 429)
             def reg_fail(msg):
                 panel_db.rate_fail(BASE, rkey)
@@ -3475,6 +3681,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     cap_cookie = _part[4:]
             if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
                 return reg_fail('验证码不正确')
+            # 注册码：无效 / 已用完 / 已停用 一律同一句文案，不透露注册码状态以外的账号信息
+            reg_code = re.sub(r'\s', '', str((form.get('reg_code') or [''])[0]))[:64]
+            if not panel_db.check_reg_code(BASE, reg_code):
+                return reg_fail('注册码无效或已用完')
             username = (form.get('username') or [''])[0].strip()
             pw = (form.get('password') or [''])[0]
             pw2 = (form.get('password2') or [''])[0]
@@ -3488,14 +3698,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not valid_email(email):
                 return reg_fail('邮箱格式不正确')
             if panel_db.get_user_by_email(BASE, email):
-                return reg_fail('邮箱已被使用')
-            from datetime import datetime, timezone
+                return reg_fail('用户名或邮箱已被注册')
             created = datetime.now(timezone.utc).isoformat()
-            _salt = secrets.token_hex(8)
-            if not panel_db.create_user(BASE, username, hash_password(pw, _salt), created, salt=_salt):
-                return reg_fail('用户名已存在')
-            day_rec[1] += 1
-            REG_DAILY[ip] = day_rec
+            new_hash, _salt = make_password_hash(pw)
+            if not panel_db.create_user(BASE, username, new_hash, created, salt=_salt):
+                return reg_fail('用户名或邮箱已被注册')
+            # 账号建好后再原子扣减注册码；并发下注册码可能刚好被用完，此时回滚账号，不留无码账号
+            if not panel_db.use_reg_code(BASE, reg_code):
+                panel_db.delete_user(BASE, username)
+                return reg_fail('注册码无效或已用完')
+            with _RATE_LOCK:
+                cur_day = list(REG_DAILY.get(ip) or [today, 0])
+                if cur_day[0] != today:
+                    cur_day = [today, 0]
+                cur_day[1] += 1
+                REG_DAILY[ip] = cur_day
+                _cap_dict(REG_DAILY)
             panel_db.copy_public_groups(BASE, username)
             panel_db.rate_clear(BASE, rkey)
             if mail_configured():
@@ -3533,14 +3751,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = verify_password(old_pw)
             if not ok:
                 return self.send_json(400, {'error': '原密码不正确'})
-            _salt = secrets.token_hex(8)
-            new_hash = hash_password(new_pw, _salt)
+            new_hash, _salt = make_password_hash(new_pw)
             if panel_db.get_user_hash(BASE, me):
                 panel_db.set_user_password(BASE, me, new_hash, _salt)
             else:
                 panel_db.create_user(BASE, me, new_hash, time.strftime('%Y-%m-%d %H:%M:%S'), salt=_salt)
-            if is_admin_user(me):
-                CFG['pass_hash'] = hash_password(new_pw)
+            if is_admin_user(me) and 'pass_hash' in CFG:
+                CFG.pop('pass_hash', None)
                 panel_db.save_config(BASE, CFG)
             panel_db.bump_session_ver(BASE, me)
             ck = f"adm_sess={make_session(me)}; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
@@ -3618,6 +3835,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
             panel_db.log_op(BASE, me, 'disable_account' if disabled else 'enable_account', name)
             return self.send_json(200, {'ok': True})
 
+        # ---- 注册码管理（仅管理员；注册码即注册凭证，明文存取） ----
+        if path in ('/api/reg_codes/add', '/api/reg_codes/update', '/api/reg_codes/toggle',
+                    '/api/reg_codes/delete'):
+            if not is_admin_user(me):
+                return self.send_json(403, {'error': '只有管理员可以管理注册码'})
+            code = re.sub(r'\s', '', str(data.get('code') or ''))[:64]
+            if path == '/api/reg_codes/add':
+                code = code or secrets.token_urlsafe(12)
+                try:
+                    max_uses = max(0, min(100000, int(data.get('max_uses') or 0)))
+                except (TypeError, ValueError):
+                    return self.send_json(400, {'error': '可用次数必须是数字'})
+                note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
+                if not panel_db.add_reg_code(BASE, code, max_uses, note,
+                                             datetime.now(timezone.utc).isoformat()):
+                    return self.send_json(400, {'error': '注册码已存在'})
+                panel_db.log_op(BASE, me, 'reg_code_add', code)
+                return self.send_json(200, {'ok': True, 'code': code})
+            if path == '/api/reg_codes/update':
+                try:
+                    max_uses = max(0, min(100000, int(data.get('max_uses') or 0)))
+                except (TypeError, ValueError):
+                    return self.send_json(400, {'error': '可用次数必须是数字'})
+                note = re.sub(r'[\r\n]', '', str(data.get('note') or '')).strip()[:100]
+                if not code or not panel_db.update_reg_code(BASE, code, max_uses, note):
+                    return self.send_json(404, {'error': '注册码不存在'})
+                panel_db.log_op(BASE, me, 'reg_code_update', code)
+                return self.send_json(200, {'ok': True})
+            if not code:
+                return self.send_json(400, {'error': '缺少注册码'})
+            if path == '/api/reg_codes/toggle':
+                enabled = bool(data.get('enabled'))
+                if not panel_db.set_reg_code_enabled(BASE, code, enabled):
+                    return self.send_json(404, {'error': '注册码不存在'})
+                panel_db.log_op(BASE, me, 'reg_code_enable' if enabled else 'reg_code_disable', code)
+                return self.send_json(200, {'ok': True})
+            if not panel_db.delete_reg_code(BASE, code):
+                return self.send_json(404, {'error': '注册码不存在'})
+            panel_db.log_op(BASE, me, 'reg_code_delete', code)
+            return self.send_json(200, {'ok': True})
+
         if path == '/api/account/delete':
             if is_admin_user(me):
                 return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
@@ -3632,11 +3890,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == '/api/sources/fetch':
             if not is_admin_user(me):
-                last = LAST_FETCH.get(me, 0)
-                wait = FETCH_INTERVAL - (time.time() - last)
+                now_ts = time.time()
+                with _RATE_LOCK:
+                    last = LAST_FETCH.get(me, 0)
+                    wait = FETCH_INTERVAL - (now_ts - last)
+                    if wait <= 0:
+                        LAST_FETCH[me] = now_ts
+                        _cap_dict(LAST_FETCH)
                 if wait > 0:
                     return self.send_json(200, {'ok': False, 'error': f'拉取太频繁，请 {int(wait) + 1} 秒后再试'})
-                LAST_FETCH[me] = time.time()
             ok, res = fetch_one_source(data.get('id', ''), me)
             if ok:
                 return self.send_json(200, {'ok': True, 'count': res})
@@ -3983,25 +4245,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/rules/refresh':
             if not is_admin_user(me):
                 return self.send_json(403, {'error': '只有管理员可以更新规则集'})
-            import build_configs as _bc
-            files = _bc.fetch_external_rules()
-            links = _bc.check_rule_links()
-            env = dict(os.environ, BUILD_TRIGGER='manual')
-            p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=300, env=env)
-            return self.send_json(200, {'ok': p.returncode == 0, 'files': files, 'links': links, 'output': (p.stdout + p.stderr)[-2000:]})
+            if not _BUILD_SEM.acquire(timeout=5):
+                return self.send_json(429, {'error': '当前构建任务繁忙，请稍后再试'})
+            try:
+                import build_configs as _bc
+                files = _bc.fetch_external_rules()
+                links = _bc.check_rule_links()
+                env = dict(os.environ, BUILD_TRIGGER='manual')
+                p = subprocess.run([sys.executable, str(BASE / 'publish.py'), '--force'], cwd=str(BASE), capture_output=True, text=True, timeout=300, env=env)
+                return self.send_json(200, {'ok': p.returncode == 0, 'files': files, 'links': links, 'output': (p.stdout + p.stderr)[-2000:]})
+            finally:
+                _BUILD_SEM.release()
 
         if path == '/api/rebuild':
             cmd = [sys.executable, str(BASE / 'publish.py'), '--force']
-            if not is_admin_user(me):
-                last = LAST_BUILD.get(me, 0)
-                wait = BUILD_INTERVAL - (time.time() - last)
-                if wait > 0:
-                    msg = f'构建太频繁，请 {int(wait // 60) + 1} 分钟后再试（系统每 6 小时自动构建）'
+            is_adm = is_admin_user(me)
+            now_ts = time.time()
+            with _RATE_LOCK:
+                if me in _BUILDING_USERS:
+                    msg = '当前已有构建正在进行中，请稍候'
                     return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
-                LAST_BUILD[me] = time.time()
-                cmd += ['--only-user', me]
-            env = dict(os.environ, BUILD_TRIGGER='manual')
-            p = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True, timeout=180, env=env)
+                if not is_adm:
+                    last = LAST_BUILD.get(me, 0)
+                    wait = BUILD_INTERVAL - (now_ts - last)
+                    if wait > 0:
+                        msg = f'构建太频繁，请 {int(wait // 60) + 1} 分钟后再试（系统每 6 小时自动构建）'
+                        return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
+                    LAST_BUILD[me] = now_ts
+                    _cap_dict(LAST_BUILD)
+                    cmd += ['--only-user', me]
+                _BUILDING_USERS.add(me)
+            try:
+                if not _BUILD_SEM.acquire(timeout=5):
+                    msg = '当前构建任务繁忙，请稍后再试'
+                    return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
+                try:
+                    env = dict(os.environ, BUILD_TRIGGER='manual')
+                    p = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True, timeout=180, env=env)
+                finally:
+                    _BUILD_SEM.release()
+            finally:
+                with _RATE_LOCK:
+                    _BUILDING_USERS.discard(me)
             out = ''
             try:
                 out = (BASE / 'users_out' / me / 'build.log').read_text(encoding='utf-8', errors='ignore')[-8000:]
@@ -4020,8 +4305,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             message = shortmsg
         if explain is None:
             explain = longmsg
-        body = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{code} {message}</title></head>'
-                f'<body><h1>{code} {message}</h1><p>{explain}</p></body></html>').encode('utf-8', 'replace')
+        safe_msg = html.escape(str(message))
+        safe_exp = html.escape(str(explain))
+        body = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{code} {safe_msg}</title></head>'
+                f'<body><h1>{code} {safe_msg}</h1><p>{safe_exp}</p></body></html>').encode('utf-8', 'replace')
         self.send_response(code, message)
         self._security_headers()
         self.send_header('Content-Type', 'text/html; charset=utf-8')

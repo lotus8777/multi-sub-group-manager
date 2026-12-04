@@ -39,22 +39,18 @@ def main():
     if not pw or len(pw) < 8:
         print('密码至少 8 位，已取消')
         return 1
-    salt = secrets.token_hex(16)
-    pw_hash = hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 100000).hex()
     cfg = {
-        'salt': salt,
-        'pass_hash': pw_hash,
         'session_secret': secrets.token_hex(32),
         'path_prefix': '/panel',
-        'airport_token': secrets.token_urlsafe(16),
-        'self_token': secrets.token_urlsafe(16),
         'domain': 'example.com',
         'google_first_node': '',
     }
     panel_db.save_config(root, cfg)
     created = datetime.now(timezone.utc).isoformat()
-    user_salt = secrets.token_hex(8)
-    user_hash = hashlib.pbkdf2_hmac('sha256', pw.encode(), user_salt.encode(), 100000).hex()
+    user_salt = secrets.token_hex(16)
+    iters = 600000
+    digest = hashlib.pbkdf2_hmac('sha256', pw.encode(), user_salt.encode(), iters).hex()
+    user_hash = f'pbkdf2_sha256${iters}${user_salt}${digest}'
     if not panel_db.create_user(root, username, user_hash, created, salt=user_salt):
         print(f'创建管理员账号失败：用户名 {username} 已存在')
         return 1
@@ -68,7 +64,7 @@ def main():
     print(f'管理员账号：{username}（用该用户名 + 密码登录；用户名留空 + 同一密码也可登录）')
     print('请修改 config 表里的 domain 为你的域名（面板首页订阅链接用），path_prefix 为面板路径前缀（独立站点可用空字符串）。')
     print('启动面板：python3 admin.py  （监听 127.0.0.1:8088，建议用 nginx 反代并加 HTTPS）')
-    print('公共分组与内置规则已作为初始数据存入数据库，导入节点后可直接构建；其他用户可直接注册（需验证邮箱）。')
+    print('公共分组与内置规则已作为初始数据存入数据库，导入节点后可直接构建；其他用户凭管理员生成的注册码注册（需验证邮箱）。')
     return 0
 
 
