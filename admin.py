@@ -790,7 +790,7 @@ __ERR__
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
-<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div><div class="text-center mt-2"><a class="auth-link fs-4" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a></div>
 </form>
 </div>
 </div>
@@ -1372,9 +1372,9 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-chat-dots"></i> 联系管理员</h2>
 <p>使用中遇到问题？联系网站管理员：</p>
-<p class="d-flex gap-2"><a class="btn btn-outline-primary" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><a class="btn btn-outline-dark" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a></p>
 <p>本项目开源在 GitHub：<a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a>（欢迎 Star / 提 Issue）</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram 二维码" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
+<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a></p>
 </div></div>
 </div>
 
@@ -1459,9 +1459,9 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <div class="card mb-3"><div class="card-body">
 <h2><i class="bi bi-chat-dots"></i> Contact the Admin</h2>
 <p>Having trouble? Contact the site admin:</p>
-<p class="d-flex gap-2"><a class="btn btn-outline-primary" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><a class="btn btn-outline-dark" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a></p>
 <p>This project is open source on GitHub: <a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a> (stars and issues welcome)</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram QR code" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
+<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a></p>
 </div></div>
 </div>
 
