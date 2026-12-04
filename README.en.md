@@ -4,6 +4,8 @@
 
 A lightweight self-hosted panel: pull multiple subscriptions (Clash format), merge and clean them, then regenerate subscriptions with your own policy groups and routing rules, outputting **Clash / V2Ray / Shadowrocket** formats. Pure Python standard library + PyYAML, all data in SQLite (`panel.db`), no framework dependencies.
 
+> **Live demo**: [3x4y.us.ci](https://3x4y.us.ci/) — invite code `FFSEY3CESF` (20 spots, first come first served)
+
 ## Features
 
 - **Multi-user**: registration by registration code (admin generates / disables / deletes codes under "Registration Codes" in the user menu, or through the `/api/reg_codes/*` endpoints; the registration page shows no form while no usable code exists); the first registered user automatically becomes admin; each user's data (sources, nodes, groups, rules) is fully isolated — admin can view everything but cannot modify others' data; per-user subscription links (token is the credential), download filename is the username; email verification and password reset by email (admin configures SMTP under Accounts, e.g. Brevo)
