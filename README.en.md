@@ -28,7 +28,7 @@ python3 init_panel.py        # create panel.db, set admin username and password 
 python3 admin.py             # listens on 127.0.0.1:8088
 ```
 
-Open `http://127.0.0.1:8088/panel/` (path prefix from the `path_prefix` config key, default `/panel`; use an empty string for a standalone site) and log in with the admin username and password set at initialization. Public groups and built-in rules are already seeded in the database — add a subscription source or a single node, then click "Build & Publish". Other users register with a code the admin generates under "Registration Codes" in the user menu (the registration page shows no form while no usable code exists).
+Open `http://127.0.0.1:8088/panel/` (path prefix from the `path_prefix` config key, default `/panel`; use an empty string for a standalone site) and log in with the admin username and password set at initialization. Public groups and built-in rules are already seeded in the database — add a subscription source or a personal node, then click "Build & Publish". Other users register with a code the admin generates under "Registration Codes" in the user menu (the registration page shows no form while no usable code exists).
 
 > The panel listens on localhost by default (override with env vars `PANEL_BIND` / `PANEL_PORT`); put nginx with HTTPS in front of it. Subscriptions are served by the panel per user token (`/sub/<token>/clash|v2ray|sr/rules`), or run `publish.py` to publish build outputs to a static directory (env vars `AIRPORT_PUB` / `AIRPORT_USERS_PUB`, optional `SYNC_HOST` to sync to another server).
 
