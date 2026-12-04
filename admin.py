@@ -783,7 +783,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 </div>
 <form method="POST" action="__PREFIX__/login">
 __ERR__
-<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名" autocomplete="username" autofocus></div>
+<div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-person"></i></span><input type="text" class="form-control" name="username" placeholder="用户名或邮箱" autocomplete="username" autofocus></div>
 <div class="input-group mb-3"><span class="input-group-text"><i class="bi bi-lock"></i></span><input type="password" class="form-control" name="password" placeholder="请输入密码" autocomplete="current-password" required></div>
 <div class="d-flex gap-2 mb-3">
 <div class="input-group flex-grow-1"><span class="input-group-text"><i class="bi bi-shield-check"></i></span><input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required></div>
@@ -3537,6 +3537,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ip = self.client_ip()
             form = urllib.parse.parse_qs(raw)
             _uname = (form.get('username') or [''])[0].strip()
+            if '@' in _uname:
+                _by_email = panel_db.get_username_by_email(BASE, _uname)
+                if _by_email:
+                    _uname = _by_email
             rkey = f'login:{ip}|{_uname.lower()}'
             _cnt, _lock = panel_db.rate_get(BASE, rkey)
             if _lock > time.time():
@@ -3550,7 +3554,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 panel_db.rate_fail(BASE, rkey)
                 return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">验证码不正确</div>'))
             pw = (form.get('password') or [''])[0]
-            username = (form.get('username') or [''])[0].strip()
+            username = _uname  # 已把邮箱解析为用户名（见上）
             ok = verify_user_password(username, pw) if username else verify_password(pw)
             if ok:
                 sess_user = canonical_username(username) if username else admin_username()
