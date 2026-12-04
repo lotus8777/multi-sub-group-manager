@@ -877,6 +877,7 @@ function toggleLang(){
     if(v && I18N_EN[v.trim()] !== undefined) el.setAttribute('title', I18N_EN[v.trim()]);
   });
 })();
+window.addEventListener('pageshow',function(e){if(e.persisted)location.reload();});
 </script>
 </body></html>"""
 
@@ -3290,6 +3291,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = html.encode('utf-8')
         self.send_response(code)
         self._security_headers()
+        self.send_header('Cache-Control', 'no-store, private')
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         ck_list = list(cookies) if cookies else []
@@ -3305,6 +3307,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
         self._security_headers()
+        self.send_header('Cache-Control', 'no-store, private')
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         ck_list = list(cookies) if cookies else []
