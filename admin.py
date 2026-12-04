@@ -1562,6 +1562,9 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
     <a class="panel-link" data-tab="log" href="__PREFIX__/log"><i class="bi bi-journal-text"></i> 构建日志</a>
   </nav>
   <div class="header-actions">
+    <a class="circle-btn" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a>
+    <a class="circle-btn" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a>
+    <a class="circle-btn" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github"></i></a>
     <button type="button" class="circle-btn" onclick="toggleLang()" title="Language / 语言"><span id="langBtnLabel">EN</span></button>
     <button type="button" class="circle-btn" onclick="cycleTheme()" title="主题：自动 / 浅色 / 深色（点击切换）"><span id="themeCycleIcon">A</span></button>
     <div class="dropdown">
