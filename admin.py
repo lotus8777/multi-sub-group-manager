@@ -3026,7 +3026,7 @@ function renderUpnodes(){
     <td><code>${esc(n.type)}</code></td>
     <td>${esc(upDisplayRegion(n))}${n.overridden && n.auto_region ? ` <span class="text-secondary small">(自动:${esc(n.auto_region)})</span>` : ''}</td>
     <td>${pgBadges}</td>
-    <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button> ${n.overridden?`<button class="btn btn-outline-secondary btn-sm" onclick="resetUpnode('${n.id}')"><i class="bi bi-arrow-counterclockwise"></i> 重置</button>`:''}`:''}</td>
+    <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button>`:''}</td>
   </tr>`;
   }).join('');
   applyUpFilter();
@@ -3067,11 +3067,6 @@ function openEditUpModal(id){
       if(r && r.ok){ toast(pgroups.length?'策略组已更新':'已移出全部策略组'); loadUpnodes(); } else { toast(r?.error||'更新失败', true); return false; }
     });
 }
-async function resetUpnode(id){
-  const r = await api('/api/upstream_nodes/reset', {id});
-  if(r && r.ok){ toast('已恢复默认'); loadUpnodes(); } else toast(r?.error||'操作失败', true);
-}
-
 function openAddRuleModal(){
   openModal('添加个人规则',
     `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_r_type">${RULE_TYPES.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div>
