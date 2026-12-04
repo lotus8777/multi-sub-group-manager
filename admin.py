@@ -291,7 +291,7 @@ def send_mail(to_addr: str, subject: str, body: str):
     user = str(CFG.get('smtp_user') or '').strip()
     pw = str(CFG.get('smtp_pass') or '')
     msg = EmailMessage()
-    msg['From'] = formataddr((str(CFG.get('mail_from_name') or '多订阅分组管理'), from_addr))
+    msg['From'] = formataddr((str(CFG.get('mail_from_name') or '多订阅分组分流系统'), from_addr))
     msg['To'] = to_addr
     msg['Subject'] = subject
     msg.set_content(body)
@@ -324,8 +324,8 @@ def send_verify_email(username: str, email: str):
     link = _mail_link('/verify-email', token)
     body = (f"你好，{username}：\n\n"
             f"请点击下面的链接验证你的邮箱（24 小时内有效）：\n{link}\n\n"
-            f"验证后即可用邮箱找回密码。如果这不是你本人的操作，请忽略这封邮件。\n\n多订阅分组管理")
-    return send_mail(email, '验证你的邮箱 - 多订阅分组管理', body)
+            f"验证后即可用邮箱找回密码。如果这不是你本人的操作，请忽略这封邮件。\n\n多订阅分组分流系统")
+    return send_mail(email, '验证你的邮箱 - 多订阅分组分流系统', body)
 
 
 def send_reset_email(username: str, email: str):
@@ -333,8 +333,8 @@ def send_reset_email(username: str, email: str):
     link = _mail_link('/reset', token)
     body = (f"你好，{username}：\n\n"
             f"你申请了重置密码，请点击下面的链接设置新密码（30 分钟内有效，只能用一次）：\n{link}\n\n"
-            f"如果这不是你本人的操作，请忽略这封邮件，你的密码不会被修改。\n\n多订阅分组管理")
-    return send_mail(email, '重置密码 - 多订阅分组管理', body)
+            f"如果这不是你本人的操作，请忽略这封邮件，你的密码不会被修改。\n\n多订阅分组分流系统")
+    return send_mail(email, '重置密码 - 多订阅分组分流系统', body)
 
 
 def mail_rate_ok(*keys) -> bool:
@@ -746,7 +746,7 @@ def verify_session(token: str) -> bool:
 
 LOGIN_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>多订阅分组管理登录</title>
+<title>多订阅分组分流系统登录</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
@@ -778,7 +778,7 @@ html[data-bs-theme=light] .auth-card .form-control:focus{background:rgba(255,255
 <div class="p-4 p-sm-5">
 <div class="text-center">
 <div class="auth-logo"><img src="__PREFIX__/static/kitty-icon.png" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.outerHTML='<i class=\'bi bi-globe2\'></i>'"></div>
-<div class="auth-title">多订阅分组管理</div>
+<div class="auth-title">多订阅分组分流系统</div>
 <div class="auth-sub">订阅融合与分流规则管理</div>
 </div>
 <form method="POST" action="__PREFIX__/login">
@@ -797,7 +797,7 @@ __ERR__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
+'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
@@ -891,7 +891,7 @@ __FORM__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'多订阅分组管理登录':'Multi-Subscription Group Manager Login','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
+'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
@@ -1019,7 +1019,7 @@ __ERR__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
@@ -1119,7 +1119,7 @@ __ERR__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
@@ -1214,7 +1214,7 @@ __MSG__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组管理':'Multi-Subscription Group Manager','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
+'忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','重置密码':'Reset Password','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules',
 '用户名或邮箱':'Username or Email','验证码':'Captcha','验证码不正确':'Incorrect captcha','发送重置链接':'Send Reset Link','点击刷新验证码':'Click to refresh captcha',
 '如果该账号存在且绑定了已验证的邮箱，重置链接已发送，请查收（30 分钟内有效）':'If the account exists and has a verified email, a reset link has been sent (valid 30 minutes).',
 '重发验证邮件':'Resend Verification Email','发送验证邮件':'Send Verification Email','如果该账号存在且邮箱未验证，验证邮件已发送，请查收':'If the account exists and its email is unverified, a verification email has been sent.',
@@ -1266,7 +1266,7 @@ function toggleLang(){
 
 GUIDE_HTML = """<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>使用说明 · 多订阅分组管理</title>
+<title>使用说明 · 多订阅分组分流系统</title>
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
@@ -1284,7 +1284,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 </head><body>
 <div class="guide-wrap">
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-<h1 class="h4 mb-0"><i class="bi bi-book text-warning"></i> <span class="lang-zh">多订阅分组管理 · 使用说明</span><span class="lang-en" style="display:none">Multi-Subscription Group Manager · User Guide</span></h1>
+<h1 class="h4 mb-0"><i class="bi bi-book text-warning"></i> <span class="lang-zh">多订阅分组分流系统 · 使用说明</span><span class="lang-en" style="display:none">Multi-Subscription Group Routing System · User Guide</span></h1>
 <div class="d-flex gap-2">
 <button type="button" class="btn btn-outline-secondary rounded-pill" onclick="toggleLang()"><span id="langBtnLabel">EN</span></button>
 <a class="btn btn-primary rounded-pill" href="__PREFIX__/"><i class="bi bi-house"></i> <span class="lang-zh">返回首页</span><span class="lang-en" style="display:none">Home</span></a>
@@ -1476,7 +1476,7 @@ function toggleLang(){
 }
 (function(){
   if(PANEL_LANG !== 'en') return;
-  document.title = 'User Guide · Multi-Subscription Group Manager';
+  document.title = 'User Guide · Multi-Subscription Group Routing System';
   const lbl = document.getElementById('langBtnLabel');
   if(lbl) lbl.textContent = '中';
   document.querySelectorAll('.lang-zh').forEach(el=>el.style.display='none');
@@ -1488,7 +1488,7 @@ function toggleLang(){
 
 APP_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>__TAB_TITLE__ · 多订阅分组管理</title>
+<title>__TAB_TITLE__ · 多订阅分组分流系统</title>
 <link rel="icon" href="__PREFIX__/static/kitty-icon.png">
 <script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
@@ -1540,7 +1540,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 .badge-toggle{cursor:pointer}
 </style></head><body>
 <header class="panel-header">
-  <div class="logo-pill"><img class="logo-kitty" src="__PREFIX__/static/kitty-icon.png" alt="" onerror="this.remove()"><i class="bi bi-globe2"></i> 多订阅分组管理</div>
+  <div class="logo-pill"><img class="logo-kitty" src="__PREFIX__/static/kitty-icon.png" alt="" onerror="this.remove()">多订阅分组分流系统</div>
   <nav class="panel-links">
     <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-house"></i> 主页</a>
     <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-globe2"></i> 订阅管理</a>
@@ -1789,7 +1789,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <div class="col-md-4"><label class="form-label">SMTP 服务器</label><input type="text" class="form-control" id="smtpHost" placeholder="smtp-relay.brevo.com"></div>
       <div class="col-md-2"><label class="form-label">端口</label><input type="text" class="form-control" id="smtpPort" placeholder="587"></div>
       <div class="col-md-3"><label class="form-label">加密方式</label><select class="form-select" id="smtpTls"><option value="starttls">STARTTLS</option><option value="ssl">SSL</option><option value="none">无</option></select></div>
-      <div class="col-md-3"><label class="form-label">发件人名称</label><input type="text" class="form-control" id="smtpFromName" placeholder="多订阅分组管理"></div>
+      <div class="col-md-3"><label class="form-label">发件人名称</label><input type="text" class="form-control" id="smtpFromName" placeholder="多订阅分组分流系统"></div>
       <div class="col-md-4"><label class="form-label">账号</label><input type="text" class="form-control" id="smtpUser" autocomplete="off"></div>
       <div class="col-md-4"><label class="form-label">密码 / 密钥</label><input type="password" class="form-control" id="smtpPass" autocomplete="new-password" placeholder="留空不修改"></div>
       <div class="col-md-4"><label class="form-label">发件人邮箱</label><input type="email" class="form-control" id="smtpFrom" placeholder="you@example.com"></div>
@@ -1925,7 +1925,7 @@ function sortBy(table, key, fn){
 
 // ---- i18n (zh default; en via text-node dictionary) ----
 const I18N_EN = {
-'多订阅分组管理':'Multi-Subscription Group Manager',
+'多订阅分组分流系统':'Multi-Subscription Group Routing System',
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','机场节点':'Airport Nodes','个人节点':'Personal Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
@@ -3792,7 +3792,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             CFG['smtp_host'] = str(data.get('host') or '').strip()[:200]
             CFG['smtp_from'] = str(data.get('from') or '').strip()[:200]
             CFG['smtp_user'] = str(data.get('user') or '').strip()[:200]
-            CFG['mail_from_name'] = str(data.get('from_name') or '').strip()[:100] or '多订阅分组管理'
+            CFG['mail_from_name'] = str(data.get('from_name') or '').strip()[:100] or '多订阅分组分流系统'
             tls = str(data.get('tls') or 'starttls').lower()
             CFG['smtp_tls'] = tls if tls in ('starttls', 'ssl', 'none') else 'starttls'
             try:
@@ -3811,8 +3811,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 to_addr = panel_db.get_user_email(BASE, me)[0] or ''
             if not valid_email(to_addr):
                 return self.send_json(400, {'error': '收件邮箱格式不正确'})
-            ok, err = send_mail(to_addr, '测试邮件 - 多订阅分组管理',
-                                '这是一封来自多订阅分组管理的测试邮件，说明邮件发送设置正常。')
+            ok, err = send_mail(to_addr, '测试邮件 - 多订阅分组分流系统',
+                                '这是一封来自多订阅分组分流系统的测试邮件，说明邮件发送设置正常。')
             if not ok:
                 return self.send_json(200, {'ok': False, 'error': err})
             return self.send_json(200, {'ok': True})
