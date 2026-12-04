@@ -1,4 +1,4 @@
-# Multi-Subscription Group Manager — Subscription Merging & Routing Rules Panel
+# Multi-Subscription Group Routing System — Subscription Merging & Routing Rules Panel
 
 [简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md)
 
