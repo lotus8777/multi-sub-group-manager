@@ -790,14 +790,14 @@ __ERR__
 <img class="cap-img" src="__PREFIX__/captcha" alt="验证码" title="点击刷新验证码" onclick="this.src='__PREFIX__/captcha?t='+Date.now()">
 </div>
 <button type="submit" class="btn auth-btn w-100">登录</button>
-<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div><div class="text-center mt-2"><a class="auth-link fs-4" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a></div>
+<div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div><div class="text-center mt-2"><a class="auth-link fs-4" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github"></i></a></div>
 </form>
 </div>
 </div>
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
+'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username','用户名或邮箱':'Username or Email',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
@@ -891,7 +891,7 @@ __FORM__
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
 <script>
 const I18N_EN = {
-'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username',
+'多订阅分组分流系统登录':'Multi-Subscription Group Routing System Login','多订阅分组分流系统':'Multi-Subscription Group Routing System','订阅融合与分流规则管理':'Subscription Merging & Routing Rules','用户名':'Username','用户名或邮箱':'Username or Email',
 '请输入密码':'Enter password','登录':'Log In','注册账号':'Create Account','用户名或密码错误':'Wrong username or password',
 '验证码':'Captcha','验证码不正确':'Incorrect captcha','点击刷新验证码':'Click to refresh captcha','使用说明':'User Guide','忘记密码':'Forgot Password','重发验证邮件':'Resend Verification Email','邮箱尚未验证，请点击验证邮件中的链接完成验证；没收到可':'Email not verified yet — click the link in the verification email; or','重新发送验证邮件':'resend the verification email','邮箱（找回密码用）':'Email (for password recovery)','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','密码已重置，请登录':'Password reset. Please log in.','注册成功，验证邮件已发送，请查收并点击链接完成验证':'Registered. A verification email has been sent — click the link to verify.',
 '尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
@@ -1374,7 +1374,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <p>使用中遇到问题？联系网站管理员：</p>
 <p>本项目开源在 GitHub：<a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a>（欢迎 Star / 提 Issue）</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram 二维码" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
-<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a></p>
+<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a><a class="btn btn-outline-secondary btn-lg" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github fs-4"></i></a></p>
 </div></div>
 </div>
 
@@ -1461,7 +1461,7 @@ code{background:rgba(216,27,96,.12);padding:.05rem .35rem;border-radius:6px}
 <p>Having trouble? Contact the site admin:</p>
 <p>This project is open source on GitHub: <a href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank">lotus8777/multi-sub-group-manager</a> (stars and issues welcome)</p>
 <img src="__PREFIX__/static/tg-qr.png" alt="Telegram QR code" style="width:160px;height:160px;border-radius:12px" onerror="this.remove()">
-<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a></p>
+<p class="d-flex gap-2 mt-3 mb-0"><a class="btn btn-outline-primary btn-lg" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram fs-4"></i></a><a class="btn btn-outline-dark btn-lg" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x fs-4"></i></a><a class="btn btn-outline-secondary btn-lg" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github fs-4"></i></a></p>
 </div></div>
 </div>
 
@@ -1945,7 +1945,7 @@ const I18N_EN = {
 '名称':'Name','订阅名称':'Subscription Name','订阅链接':'Subscription URL','节点链接':'Node Link','协议':'Protocol',
 '服务器':'Server','端口':'Port','类型':'Type','组名':'Group Name','属性':'Visibility','备注':'Note','备注（可选）':'Note (optional)',
 '状态':'Status','操作':'Actions','分组':'Groups','节点数':'Nodes','最后拉取':'Last Fetched','创建时间':'Created',
-'注册时间':'Registered','用户名':'Username','所属用户':'Owner','匹配':'Match','匹配内容':'Match Value',
+'注册时间':'Registered','用户名':'Username','用户名或邮箱':'Username or Email','所属用户':'Owner','匹配':'Match','匹配内容':'Match Value',
 '目标策略':'Target','当前目标':'Current Target','默认目标':'Default Target','地区':'Region','地区过滤':'Region Filter',
 '引用国家组':'Include Country Group','节点信息':'Node Info','加入的策略组':'Policy Groups','系统':'System','客户端':'Clients',
 '服务':'Service','节点排序':'Sort Nodes','已用数量':'Used','允许数量':'Max Uses','注册码':'Reg Code',
