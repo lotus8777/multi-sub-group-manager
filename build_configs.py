@@ -255,7 +255,8 @@ def check_rule_links():
                 n = sum(1 for ln in data.decode('utf-8', 'ignore').splitlines()
                         if ln.strip() and not ln.strip().startswith(('#', 'payload:')))
                 return {'name': name, 'ok': True, 'detail': f'{n} 条'}
-            return {'name': name, 'ok': True, 'detail': f'{len(data) / 1024:.0f} KB'}
+            kb = len(data) / 1024
+            return {'name': name, 'ok': True, 'detail': f'{kb:.1f} KB' if kb < 1 else f'{kb:.0f} KB'}
         except Exception as e:
             return {'name': name, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:120]}
 
@@ -383,22 +384,41 @@ RULE_SETS = [
     ('Steam', 'S'), ('Telegram', 'S'), ('TikTok', 'S'),
 ]
 
-# Loyalsoldier/clash-rules (release 分支, payload 文本格式)：替换 HosheaPDNX 同类规则集
-# (AD/Apple-Site/Google-Site/GFWList/China/Telegram-IP/Local)，其余服务类规则集保留 HosheaPDNX。
-LOYAL_BASE = 'https://cdn.jsdmirror.com/gh/Loyalsoldier/clash-rules@release'
-LOYAL_SETS = [
-    ('reject', 'domain'), ('icloud', 'domain'), ('apple', 'domain'), ('google', 'domain'),
-    ('proxy', 'domain'), ('direct', 'domain'), ('private', 'domain'), ('gfw', 'domain'),
-    ('greatfire', 'domain'), ('tld-not-cn', 'domain'), ('telegramcidr', 'ipcidr'),
-    ('cncidr', 'ipcidr'), ('lancidr', 'ipcidr'), ('applications', 'classical'),
+# MetaCubeX 官方每日构建的 .mrs 二进制规则集（domain / ipcidr 全部原生 .mrs；
+# 注：Loyalsoldier 的 google.txt 仅含大陆可直连 Google 子域名、不含 google.com，
+# 此处 google 改用 MetaCubeX 全量 geosite/google.mrs，完整覆盖 google.com 等全系域名）。
+METACUBEX_MRS_BASE = 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@meta/geo'
+METACUBEX_MRS_SETS = [
+    ('reject', 'domain', 'geosite/category-ads-all.mrs'),
+    ('icloud', 'domain', 'geosite/icloud.mrs'),
+    ('apple', 'domain', 'geosite/apple-cn.mrs'),
+    ('google', 'domain', 'geosite/google.mrs'),
+    ('proxy', 'domain', 'geosite/geolocation-!cn.mrs'),
+    ('direct', 'domain', 'geosite/cn.mrs'),
+    ('private', 'domain', 'geosite/private.mrs'),
+    ('gfw', 'domain', 'geosite/gfw.mrs'),
+    ('greatfire', 'domain', 'geosite/greatfire.mrs'),
+    ('tld-not-cn', 'domain', 'geosite/tld-!cn.mrs'),
+    ('telegramcidr', 'ipcidr', 'geoip/telegram.mrs'),
+    ('cncidr', 'ipcidr', 'geoip/cn.mrs'),
+    ('lancidr', 'ipcidr', 'geoip/private.mrs'),
 ]
+# Mihomo 的 .mrs 格式仅支持 domain 与 ipcidr，不支持 classical（PROCESS-NAME 等进程规则），
+# 故 applications 保留 Loyalsoldier YAML 规则集并使用正确的 format: yaml。
+LOYAL_BASE = 'https://cdn.jsdmirror.com/gh/Loyalsoldier/clash-rules@release'
 
 
-def loyal_providers():
-    return {name: {'type': 'http', 'behavior': behavior, 'format': 'text',
-                   'url': f'{LOYAL_BASE}/{name}.txt', 'path': f'./ruleset/{name}.txt',
-                   'proxy': 'DIRECT', 'interval': 86400}
-            for name, behavior in LOYAL_SETS}
+def extra_providers():
+    out = {name: {'type': 'http', 'behavior': behavior, 'format': 'mrs',
+                  'url': f'{METACUBEX_MRS_BASE}/{rel}', 'path': f'./ruleset/{name}.mrs',
+                  'proxy': 'DIRECT', 'interval': 86400}
+           for name, behavior, rel in METACUBEX_MRS_SETS}
+    out['applications'] = {
+        'type': 'http', 'behavior': 'classical', 'format': 'yaml',
+        'url': f'{LOYAL_BASE}/applications.txt', 'path': './ruleset/applications.yaml',
+        'proxy': 'DIRECT', 'interval': 86400,
+    }
+    return out
 
 
 def make_providers(fmt='mrs'):
@@ -413,7 +433,7 @@ def make_providers(fmt='mrs'):
 
 
 PROVIDERS = make_providers('mrs')
-PROVIDERS.update(loyal_providers())
+PROVIDERS.update(extra_providers())
 
 # Meta-Site 不在 V2.0.0 标签里（该标签无 Meta 目录），用提交哈希固定版本
 PROVIDERS['Meta-Site'] = {

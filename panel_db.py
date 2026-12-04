@@ -329,6 +329,8 @@ def _seed_builtin_rules(con):
         con.execute('INSERT OR IGNORE INTO builtin_rules (key, label, match, default_target, sort)'
                     ' VALUES (?, ?, ?, ?, ?)',
                     (e['key'], e.get('label', ''), e.get('match', ''), e.get('default', ''), i))
+        con.execute('UPDATE builtin_rules SET label = ?, match = ?, sort = ? WHERE key = ?',
+                    (e.get('label', ''), e.get('match', ''), i, e['key']))
     flag = con.execute("SELECT value FROM config WHERE key = 'builtin_rules_seeded'").fetchone()
     if not flag:
         # 一次性迁移：旧版 config.builtin_defaults（管理员改过的默认分组）并入表
