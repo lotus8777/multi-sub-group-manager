@@ -2800,6 +2800,12 @@ function renderOverview(){
         <div class="kpi-sub">${pubSub}</div>
       </a>`;
   }
+  const noteEl = document.getElementById('overviewSubNote');
+  if(noteEl){
+    noteEl.innerHTML = ov.airports_enabled === 0
+      ? `<i class="bi bi-pause-circle"></i><span>${PANEL_LANG === 'en' ? 'No enabled subscription URLs — 6-hour auto-build is paused until an airport source is enabled.' : '当前无已启用的订阅地址，已暂停每 6 小时自动构建；添加并启用订阅地址后自动恢复'}</span>`
+      : `<i class="bi bi-clock"></i><span>${PANEL_LANG === 'en' ? 'Auto-fetches & publishes every 6 hours; manually publish after source/node/policy edits.' : '系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布'}</span>`;
+  }
 }
 
 async function retryOverviewSource(sid, btn){

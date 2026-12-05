@@ -40,6 +40,20 @@ if '--only-user' in sys.argv:
     _i = sys.argv.index('--only-user')
     if _i + 1 < len(sys.argv):
         _only_user = sys.argv[_i + 1]
+_is_auto = ('--force' not in sys.argv) and (os.environ.get('BUILD_TRIGGER') != 'manual')
+_admin_user = None
+_active_users = None
+if _is_auto:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import node_loader
+    import panel_db
+    _admin_user = panel_db.get_admin_user(ROOT)
+    _targets = [_only_user] if _only_user else ([_admin_user] + [u for u in panel_db.list_usernames(ROOT) if u != _admin_user])
+    _active_users = {u for u in _targets if node_loader.load_sources(ROOT, u)}
+    if not _active_users:
+        print('[跳过自动构建] 暂无已启用的订阅地址，跳过本次 6 小时自动构建')
+        sys.exit(0)
 _build_args = ['--force'] if '--force' in sys.argv else []
 if _only_user:
     _build_args += ['--user', _only_user]
@@ -55,7 +69,7 @@ for pat in ('merged_*.yaml', 'shadowrocket_*.txt', 'shadowrocket_*.conf', 'v2ray
         except Exception:
             pass
 
-if not _only_user:
+if not _only_user and (_active_users is None or _admin_user in _active_users):
     for key in ('full',):
         ym = sorted(ROOT.glob(f'merged_{key}_*.yaml'))
         if ym:
@@ -82,6 +96,8 @@ if users_out.is_dir():
             continue
         if _only_user and udir.name != _only_user:
             continue
+        if _active_users is not None and udir.name not in _active_users:
+            continue
         dest = USERS_PUB / udir.name
         dest.mkdir(parents=True, exist_ok=True)
         for name in ('merged.yaml', 'shadowrocket_nodes.txt', 'shadowrocket_rules.conf'):
@@ -99,7 +115,7 @@ if users_out.is_dir():
 # ---- 可选：同步订阅文件到另一台服务器 ----
 # 尽力而为：同步失败只警告，不影响本地发布。
 SYNC_HOST = os.environ.get('SYNC_HOST', '')
-if SYNC_HOST and not _only_user:
+if SYNC_HOST and not _only_user and (_active_users is None or _admin_user in _active_users):
     SYNC_PORT = os.environ.get('SYNC_PORT', '22')
     SYNC_KEY = os.environ.get('SYNC_KEY', str(pathlib.Path.home() / '.ssh' / 'id_ed25519'))
     SYNC_DEST = os.environ.get('SYNC_DEST', '/opt/sub-server/airport/')

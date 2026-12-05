@@ -1222,17 +1222,13 @@ def save_user_log(owner, text):
 
 def main():
     force = '--force' in sys.argv
+    is_auto = (os.environ.get('BUILD_TRIGGER') != 'manual') and (not force)
     only_user = None
     if '--user' in sys.argv:
         _i = sys.argv.index('--user')
         if _i + 1 < len(sys.argv):
             only_user = sys.argv[_i + 1]
     stamp = date.today().strftime('%m%d')
-    gbuf = io.StringIO()
-    with contextlib.redirect_stdout(gbuf):
-        fetch_external_rules()
-    global_out = gbuf.getvalue()
-    print(global_out, end='')
     _admin = panel_db.get_admin_user(ROOT)
     if only_user:
         if only_user not in panel_db.list_usernames(ROOT):
@@ -1241,6 +1237,22 @@ def main():
         owners = [only_user]
     else:
         owners = [_admin] + [u for u in panel_db.list_usernames(ROOT) if u != _admin]
+    if is_auto:
+        active_owners = []
+        for owner in owners:
+            if load_sources(ROOT, owner):
+                active_owners.append(owner)
+            else:
+                print(f'[跳过自动构建] 用户 {owner} 没有已启用的订阅地址')
+        if not active_owners:
+            print('[跳过自动构建] 所有用户均无已启用的订阅地址，跳过本次构建')
+            return
+        owners = active_owners
+    gbuf = io.StringIO()
+    with contextlib.redirect_stdout(gbuf):
+        fetch_external_rules()
+    global_out = gbuf.getvalue()
+    print(global_out, end='')
     for owner in owners:
         buf = io.StringIO()
         try:
