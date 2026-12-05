@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS custom_groups (
     wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name));
 CREATE TABLE IF NOT EXISTS fetch_meta (
     owner TEXT NOT NULL DEFAULT 'admin', sid TEXT, time TEXT, count INTEGER,
-    ok INTEGER, error TEXT, PRIMARY KEY (owner, sid));
+    ok INTEGER, error TEXT, last_ok_time TEXT, prev_count INTEGER,
+    PRIMARY KEY (owner, sid));
 CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
     sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
@@ -153,7 +154,8 @@ _OWNED_TABLES = {
                       ' wide INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name))',
                       ['name', 'type', 'interval', 'tolerance', 'url', 'sort']),
     'fetch_meta': ('(owner TEXT NOT NULL DEFAULT \'admin\', sid TEXT, time TEXT,'
-                   ' count INTEGER, ok INTEGER, error TEXT, PRIMARY KEY (owner, sid))',
+                   ' count INTEGER, ok INTEGER, error TEXT, last_ok_time TEXT,'
+                   ' prev_count INTEGER, PRIMARY KEY (owner, sid))',
                    ['sid', 'time', 'count', 'ok', 'error']),
 }
 
@@ -193,6 +195,12 @@ def _migrate(con):
         for (_rid,) in con.execute('SELECT rowid FROM custom_groups WHERE owner = ? AND sort_order IS NULL ORDER BY sort, rowid', (_own,)).fetchall():
             _mx += 1
             con.execute('UPDATE custom_groups SET sort_order = ? WHERE rowid = ?', (_mx, _rid))
+    _fm_cols = _table_cols(con, 'fetch_meta')
+    if 'last_ok_time' not in _fm_cols:
+        con.execute('ALTER TABLE fetch_meta ADD COLUMN last_ok_time TEXT')
+    if 'prev_count' not in _fm_cols:
+        con.execute('ALTER TABLE fetch_meta ADD COLUMN prev_count INTEGER')
+    con.execute('UPDATE fetch_meta SET last_ok_time = time WHERE ok = 1 AND last_ok_time IS NULL')
     # users: admin flag — the first registered user is the (only) admin
     if 'is_admin' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
@@ -665,10 +673,11 @@ def load_fetch_meta(root, owner=None):
     owner = owner or get_admin_user(root)
     out = {}
     with _conn(root) as con:
-        for sid, ts, count, ok, error in con.execute(
-                'SELECT sid, time, count, ok, error FROM fetch_meta WHERE owner = ?',
+        for sid, ts, count, ok, error, last_ok_time, prev_count in con.execute(
+                'SELECT sid, time, count, ok, error, last_ok_time, prev_count FROM fetch_meta WHERE owner = ?',
                 (owner,)):
-            rec = {'time': ts, 'count': count, 'ok': bool(ok)}
+            rec = {'time': ts, 'count': count, 'ok': bool(ok),
+                   'last_ok_time': last_ok_time, 'prev_count': prev_count}
             if error is not None:
                 rec['error'] = error
             out[sid] = rec
@@ -682,10 +691,11 @@ def save_fetch_meta(root, meta, owner=None):
         con.execute('DELETE FROM fetch_meta WHERE owner = ?', (owner,))
         for sid, rec in (meta or {}).items():
             con.execute(
-                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
-                ' VALUES (?, ?, ?, ?, ?, ?)',
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error, last_ok_time, prev_count)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 (owner, str(sid), rec.get('time'), rec.get('count'),
-                 1 if rec.get('ok') else 0, rec.get('error')))
+                 1 if rec.get('ok') else 0, rec.get('error'),
+                 rec.get('last_ok_time'), rec.get('prev_count')))
 
 
 def record_fetch(root, sid, ok, count=None, error=None, owner=None):
@@ -695,15 +705,24 @@ def record_fetch(root, sid, ok, count=None, error=None, owner=None):
     now = datetime.now(timezone.utc).isoformat()
     with _conn(root) as con:
         if ok:
+            row = con.execute(
+                'SELECT count, prev_count FROM fetch_meta WHERE owner = ? AND sid = ?',
+                (owner, str(sid))).fetchone()
+            new_prev = None
+            if row is not None:
+                old_count, old_prev = row
+                new_prev = old_count if old_count is not None else old_prev
             con.execute(
-                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
-                ' VALUES (?, ?, ?, ?, 1, NULL)'
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error, last_ok_time, prev_count)'
+                ' VALUES (?, ?, ?, ?, 1, NULL, ?, ?)'
                 ' ON CONFLICT(owner, sid) DO UPDATE SET time=excluded.time,'
-                ' count=excluded.count, ok=1, error=NULL', (owner, str(sid), now, count))
+                ' count=excluded.count, ok=1, error=NULL,'
+                ' last_ok_time=excluded.last_ok_time, prev_count=excluded.prev_count',
+                (owner, str(sid), now, count, now, new_prev))
         else:
             con.execute(
-                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error)'
-                ' VALUES (?, ?, ?, NULL, 0, ?)'
+                'INSERT INTO fetch_meta (owner, sid, time, count, ok, error, last_ok_time, prev_count)'
+                ' VALUES (?, ?, ?, NULL, 0, ?, NULL, NULL)'
                 ' ON CONFLICT(owner, sid) DO UPDATE SET time=excluded.time, ok=0,'
                 ' error=excluded.error',
                 (owner, str(sid), now, str(error)[:200]))

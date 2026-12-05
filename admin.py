@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import hashlib
 import hmac
 import html
@@ -22,9 +23,10 @@ import yaml
 from v2link import node_signature, parse_link
 
 import panel_db
+import qr_png
 from rule_overrides import OVERRIDABLE_KEYS, OVERRIDABLE_RULES, key_pairs
 from node_loader import (COUNTRY_GROUP_CODES, auto_groups, load_custom_groups, load_node_overrides,
-                         load_upstream_nodes, public_group_names, save_node_overrides, valid_pgroups)
+                         load_upstream_nodes, public_group_names, region_of, save_node_overrides, valid_pgroups)
 import secrets
 import socketserver
 import subprocess
@@ -55,8 +57,8 @@ def admin_username():
 
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
-TAB_TITLES = {'sources': '订阅管理', 'nodes': '个人节点', 'upnodes': '机场节点',
-              'groups': '分组管理', 'rules-builtin': '内置规则', 'rules-personal': '个人规则', 'subs': '主页', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'log': '构建日志'}
+TAB_TITLES = {'sources': '机场来源', 'nodes': '个人节点', 'upnodes': '机场节点',
+              'groups': '策略组管理', 'rules-builtin': '内置分流规则', 'rules-personal': '个人分流规则', 'subs': '运营总览', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'log': '发布记录'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -544,22 +546,44 @@ def save_fetch_meta(meta, owner=_OWNER_DEFAULT):
     panel_db.save_fetch_meta(BASE, meta, owner)
 
 
+_SNAPSHOT_CACHE = {}  # (path_str, mtime_ns, size) -> (count, countries)
+
+
 def _snapshot_meta(owner, sid):
-    """无拉取记录时从快照推导：节点数 + 文件修改时间。"""
+    """从快照推导：节点数、国家覆盖分布与文件修改时间（带 mtime 缓存）。"""
     p = BASE / '_subs' / f'{owner}__{sid}.yaml'
     if not p.exists():
         return None
     try:
-        data = yaml.safe_load(p.read_text(encoding='utf-8'))
-        count = len(data.get('proxies') or []) if isinstance(data, dict) else 0
-        ts = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat()
-        return {'time': ts, 'count': count, 'ok': True}
+        st = p.stat()
+        ck = (str(p), st.st_mtime_ns, st.st_size)
+        cached = _SNAPSHOT_CACHE.get(ck)
+        if cached is None:
+            data = yaml.safe_load(p.read_text(encoding='utf-8'))
+            proxies = data.get('proxies') or [] if isinstance(data, dict) else []
+            count = len(proxies)
+            cc = {}
+            for pr in proxies:
+                if not isinstance(pr, dict):
+                    continue
+                code = region_of(str(pr.get('name') or ''))
+                if code:
+                    cc[code] = cc.get(code, 0) + 1
+            countries = [{'code': k, 'count': v} for k, v in sorted(cc.items(), key=lambda kv: (-kv[1], kv[0]))]
+            if len(_SNAPSHOT_CACHE) >= 200:
+                _SNAPSHOT_CACHE.clear()
+            _SNAPSHOT_CACHE[ck] = (count, countries)
+        else:
+            count, countries = cached
+        ts = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+        return {'time': ts, 'mtime': st.st_mtime, 'count': count, 'ok': True,
+                'last_ok_time': ts, 'countries': countries}
     except Exception:
         return None
 
 
 def fetch_meta_all(sources):
-    """{owner:sid -> 拉取记录}；按来源的 owner 分别读取（管理员视图含所有用户）。"""
+    """{owner:sid -> 拉取记录}；按来源的 owner 分别读取（含国家分布、上次成功时间与变化数）。"""
     metas = {}
     out = {}
     for s in sources:
@@ -571,17 +595,29 @@ def fetch_meta_all(sources):
             metas[owner] = load_fetch_meta(owner)
         meta = metas[owner]
         key = f'{owner}:{sid}'
+        sm = _snapshot_meta(owner, sid)
         if sid in meta:
             entry = dict(meta[sid])
-            if entry.get('count') is None:  # 拉取失败且无历史计数时用快照节点数兜底
-                sm = _snapshot_meta(owner, sid)
-                if sm:
-                    entry['count'] = sm['count']
-            out[key] = entry
+            if entry.get('count') is None and sm:  # 拉取失败且无历史计数时用快照节点数兜底
+                entry['count'] = sm['count']
+        elif sm:
+            entry = dict(sm)
         else:
-            sm = _snapshot_meta(owner, sid)
-            if sm:
-                out[key] = sm
+            continue
+        entry['countries'] = sm['countries'] if sm else []
+        if not entry.get('last_ok_time'):
+            if entry.get('ok'):
+                entry['last_ok_time'] = entry.get('time')
+            elif sm:
+                entry['last_ok_time'] = sm['time']
+        cnt = entry.get('count')
+        prev_cnt = entry.get('prev_count')
+        if type(cnt) is int and type(prev_cnt) is int:
+            entry['delta'] = cnt - prev_cnt
+        else:
+            entry['delta'] = None
+        entry['snapshot_mtime'] = sm['mtime'] if sm else None
+        out[key] = entry
     return out
 
 
@@ -594,8 +630,6 @@ def fetch_one_source(raw_sid, owner=_OWNER_DEFAULT):
     it = next((s for s in sources if re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', ''))) == sid), None)
     if not it:
         return False, '订阅源不存在'
-    meta = load_fetch_meta(owner)
-    now = datetime.now(timezone.utc).isoformat()
     try:
         import build_configs as _bc
         ctx = ssl.create_default_context()
@@ -612,15 +646,108 @@ def fetch_one_source(raw_sid, owner=_OWNER_DEFAULT):
         tmp.write_text(text, encoding='utf-8', newline='\n')
         tmp.replace(path)
         count = len(data['proxies'])
-        meta[sid] = {'time': now, 'count': count, 'ok': True}
-        save_fetch_meta(meta, owner)
+        panel_db.record_fetch(BASE, sid, True, count=count, owner=owner)
         return True, count
     except Exception as e:
         msg = '返回内容不是有效的 Clash 配置' if isinstance(e, yaml.YAMLError) else str(e)[:200]
-        prev = meta.get(sid) or {}
-        meta[sid] = {'time': now, 'count': prev.get('count'), 'ok': False, 'error': msg}
-        save_fetch_meta(meta, owner)
+        panel_db.record_fetch(BASE, sid, False, error=msg, owner=owner)
         return False, msg
+
+
+def _build_overview(me, sources, nodes, fetch_meta, builtin):
+    """计算首页运营总览的健康指标、异常源列表与待发布状态。"""
+    airports_total = len(sources)
+    airports_enabled = sum(1 for s in sources if s.get('enabled', True))
+    failed_sources = []
+    for s in sources:
+        if not s.get('enabled', True):
+            continue
+        owner = s.get('owner') or me
+        sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', '')))
+        fm = fetch_meta.get(f'{owner}:{sid}') or {}
+        if fm.get('ok') is False:
+            failed_sources.append({
+                'id': s.get('id'),
+                'name': s.get('name') or sid,
+                'error': fm.get('error') or '拉取失败',
+                'time': fm.get('time'),
+                'last_ok_time': fm.get('last_ok_time'),
+                'count': fm.get('count'),
+            })
+    up_nodes, _ = load_upstream_nodes(BASE, me)
+    up_total = len(up_nodes)
+    up_enabled = sum(1 for n in up_nodes if n.get('enabled', True))
+    up_disabled = up_total - up_enabled
+    up_modified = sum(1 for n in up_nodes if n.get('overridden'))
+    personal_total = len(nodes)
+    personal_enabled = sum(1 for n in nodes if n.get('enabled', True))
+    groups_count = len(load_groups(me))
+
+    last_publish_time = None
+    last_publish_trigger = ''
+    last_publish_summary = ''
+    logf = BASE / 'users_out' / me / 'build.log'
+    if logf.is_file():
+        text = logf.read_text(encoding='utf-8', errors='replace')
+        pat = re.compile(r'^===== (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) 构建（用户 (.+?)）=====$', re.M)
+        matches = list(pat.finditer(text))
+        if matches:
+            last_m = matches[-1]
+            last_publish_time = last_m.group(1)
+            who = last_m.group(2)
+            if who.endswith(' · 手动'):
+                last_publish_trigger = 'manual'
+            elif who.endswith(' · 自动'):
+                last_publish_trigger = 'auto'
+            body = text[last_m.end():]
+            m = re.search(r'merged\.yaml: 节点 (\d+)', body)
+            if m:
+                last_publish_summary = f"节点 {m.group(1)}"
+            if '[无变化]' in body:
+                last_publish_summary = '无变化'
+            fails = body.count('[拉取失败]')
+            if fails:
+                last_publish_summary = (last_publish_summary + ' · ' if last_publish_summary else '') + f"{fails} 个源拉取失败"
+
+    merged_path = user_merged_path(me)
+    if not last_publish_time and merged_path and merged_path.is_file():
+        last_publish_time = datetime.fromtimestamp(merged_path.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+
+    pending_publish = any(b.get('live') and b.get('live') != b.get('effective') for b in builtin)
+    if not pending_publish:
+        if merged_path and merged_path.is_file():
+            merged_mtime = merged_path.stat().st_mtime
+            for s in sources:
+                if not s.get('enabled', True):
+                    continue
+                owner = s.get('owner') or me
+                sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(s.get('id', '')))
+                fm = fetch_meta.get(f'{owner}:{sid}') or {}
+                sm_mtime = fm.get('snapshot_mtime')
+                if sm_mtime and sm_mtime > merged_mtime + 1:
+                    pending_publish = True
+                    break
+        elif airports_enabled > 0 or personal_enabled > 0:
+            pending_publish = True
+
+    return {
+        'airports_total': airports_total,
+        'airports_enabled': airports_enabled,
+        'airports_failed': len(failed_sources),
+        'failed_sources': failed_sources,
+        'up_total': up_total,
+        'up_enabled': up_enabled,
+        'up_disabled': up_disabled,
+        'up_modified': up_modified,
+        'personal_total': personal_total,
+        'personal_enabled': personal_enabled,
+        'nodes_available': up_enabled + personal_enabled,
+        'groups_count': groups_count,
+        'last_publish_time': last_publish_time,
+        'last_publish_trigger': last_publish_trigger,
+        'last_publish_summary': last_publish_summary,
+        'pending_publish': pending_publish,
+    }
 
 
 def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
@@ -1532,36 +1659,114 @@ APP_HTML = r"""<!DOCTYPE html>
 <style>
 .url-cell{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.btn-primary{--bs-btn-bg:#D81B60;--bs-btn-border-color:#D81B60;--bs-btn-hover-bg:#C2185B;--bs-btn-hover-border-color:#C2185B;--bs-btn-active-bg:#AD1457;--bs-btn-active-border-color:#AD1457;--bs-btn-disabled-bg:#D81B60;--bs-btn-disabled-border-color:#D81B60}
-html[data-bs-theme=light]{--bs-body-bg:#fff}
-html[data-bs-theme=light] body{background:#fff}
-.panel-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1rem;padding:.9rem 1.25rem;position:sticky;top:0;z-index:1030}
-.logo-pill{justify-self:start;background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:10px;padding:.5rem .9rem;font-weight:700;font-size:1.05rem;color:#D81B60;box-shadow:0 2px 10px rgba(0,0,0,.06);white-space:nowrap}
-html[data-bs-theme=dark] .logo-pill{color:#EC407A}
-.panel-links{display:flex;flex-wrap:wrap;gap:.15rem;background:var(--bs-body-bg);border:1px solid var(--bs-border-color);border-radius:24px;padding:.3rem;box-shadow:0 2px 10px rgba(0,0,0,.06);max-width:100%}
+:root{
+  --console-accent:#2563EB;
+  --console-accent-hover:#1D4ED8;
+  --console-accent-soft:rgba(37,99,235,.10);
+  --console-accent-border:rgba(37,99,235,.32);
+  --console-surface:#FFFFFF;
+  --console-surface-alt:#F8FAFC;
+  --console-ok:#16A34A;
+  --console-ok-soft:rgba(22,163,74,.12);
+  --console-err:#DC2626;
+  --console-err-soft:rgba(220,38,38,.12);
+  --console-warn:#D97706;
+  --console-warn-soft:rgba(217,119,6,.14);
+}
+html[data-bs-theme=light]{
+  --bs-body-bg:#F1F5F9;
+  --bs-body-color:#0F172A;
+  --bs-secondary-bg:#E2E8F0;
+  --bs-tertiary-bg:#F8FAFC;
+  --bs-border-color:#CBD5E1;
+  --bs-primary:#2563EB;
+  --bs-primary-rgb:37,99,235;
+}
+html[data-bs-theme=dark]{
+  --console-accent:#3B82F6;
+  --console-accent-hover:#2563EB;
+  --console-accent-soft:rgba(59,130,246,.14);
+  --console-accent-border:rgba(59,130,246,.42);
+  --console-surface:#111B2E;
+  --console-surface-alt:#162033;
+  --console-ok:#22C55E;
+  --console-ok-soft:rgba(34,197,94,.16);
+  --console-err:#EF4444;
+  --console-err-soft:rgba(239,68,68,.16);
+  --console-warn:#F59E0B;
+  --console-warn-soft:rgba(245,158,11,.16);
+  --bs-body-bg:#0B1120;
+  --bs-body-color:#E2E8F0;
+  --bs-secondary-bg:#162033;
+  --bs-tertiary-bg:#111827;
+  --bs-border-color:#243247;
+  --bs-card-bg:#111B2E;
+  --bs-modal-bg:#111B2E;
+  --bs-dropdown-bg:#111B2E;
+  --bs-table-bg:transparent;
+  --bs-primary:#3B82F6;
+  --bs-primary-rgb:59,130,246;
+}
+body{background:var(--bs-body-bg);color:var(--bs-body-color);font-variant-numeric:tabular-nums}
+.btn-primary{--bs-btn-bg:var(--console-accent);--bs-btn-border-color:var(--console-accent);--bs-btn-hover-bg:var(--console-accent-hover);--bs-btn-hover-border-color:var(--console-accent-hover);--bs-btn-active-bg:#1E40AF;--bs-btn-active-border-color:#1E40AF;--bs-btn-disabled-bg:var(--console-accent);--bs-btn-disabled-border-color:var(--console-accent)}
+.btn-outline-primary{--bs-btn-color:var(--console-accent);--bs-btn-border-color:var(--console-accent);--bs-btn-hover-bg:var(--console-accent);--bs-btn-hover-border-color:var(--console-accent);--bs-btn-active-bg:var(--console-accent-hover);--bs-btn-active-border-color:var(--console-accent-hover)}
+.panel-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1rem;padding:.75rem 1.25rem;position:sticky;top:0;z-index:1030;background:rgba(241,245,249,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--bs-border-color)}
+html[data-bs-theme=dark] .panel-header{background:rgba(11,17,32,.86)}
+.logo-pill{justify-self:start;background:var(--console-surface);border:1px solid var(--bs-border-color);border-radius:10px;padding:.42rem .85rem;font-weight:700;font-size:.98rem;color:var(--bs-body-color);box-shadow:0 2px 8px rgba(0,0,0,.08);white-space:nowrap;display:flex;align-items:center;gap:.45rem}
+.logo-brand-icon{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:0 0 auto;opacity:.9}
+.panel-links{display:flex;flex-wrap:wrap;gap:.2rem;background:var(--console-surface);border:1px solid var(--bs-border-color);border-radius:12px;padding:.25rem;box-shadow:0 2px 8px rgba(0,0,0,.06);max-width:100%}
 button.panel-link{background:none;border:none;cursor:pointer;font:inherit}
-.panel-link{color:#6B7A8F;text-decoration:none;padding:.4rem .8rem;border-radius:999px;white-space:nowrap;font-size:.92rem;display:flex;align-items:center;gap:.35rem}
-.panel-link:hover{color:#D81B60;background:#FDE7F1}
-.panel-link.active{color:#D81B60;font-weight:700;background:#FBDCE9;box-shadow:inset 0 0 0 1px #F48FB1}
-html[data-bs-theme=dark] .panel-link{color:#9aa7ba}
-html[data-bs-theme=dark] .panel-link:hover,html[data-bs-theme=dark] .panel-link.active{color:#EC407A;background:rgba(236,64,122,.14);box-shadow:inset 0 0 0 1px rgba(236,64,122,.4)}
-.header-actions{justify-self:end;display:flex;align-items:center;gap:.6rem}
-.circle-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--bs-border-color);background:var(--bs-body-bg);color:var(--bs-body-color);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.06);text-decoration:none;cursor:pointer;font-weight:700;flex:0 0 auto}
-.circle-btn:hover{color:#D81B60}
-.user-btn{background:#FCE4EE;color:#D81B60}
-html[data-bs-theme=dark] .user-btn{background:rgba(236,64,122,.15);color:#EC407A}
+.panel-link{color:#64748B;text-decoration:none;padding:.38rem .78rem;border-radius:8px;white-space:nowrap;font-size:.9rem;display:flex;align-items:center;gap:.35rem;transition:all .15s}
+.panel-link:hover{color:var(--console-accent);background:var(--console-accent-soft)}
+.panel-link.active{color:var(--console-accent);font-weight:600;background:var(--console-accent-soft);box-shadow:inset 0 0 0 1px var(--console-accent-border)}
+html[data-bs-theme=dark] .panel-link{color:#94A3B8}
+.header-actions{justify-self:end;display:flex;align-items:center;gap:.5rem}
+.circle-btn{width:38px;height:38px;border-radius:10px;border:1px solid var(--bs-border-color);background:var(--console-surface);color:var(--bs-body-color);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.06);text-decoration:none;cursor:pointer;font-weight:700;flex:0 0 auto;font-size:.9rem}
+.circle-btn:hover{color:var(--console-accent);border-color:var(--console-accent-border)}
+.user-btn{background:var(--console-accent-soft);color:var(--console-accent);border-color:var(--console-accent-border)}
 .dropdown-menu{border-radius:12px;border:1px solid var(--bs-border-color);padding:.4rem;min-width:210px}
 .dropdown-item{border-radius:8px;padding:.5rem .7rem}
-.dropdown-item:active{background:#D81B60}
-.dropdown-item.active{background:#D81B60;color:#fff}
-.panel-main{padding:.5rem 1.25rem 2.5rem}
-.card{border-radius:16px;border:1px solid var(--bs-border-color);box-shadow:0 2px 12px rgba(0,0,0,.04)}
-.card-body{padding:1.5rem}
-.welcome-card{background:linear-gradient(120deg,#FFF6F9,#FDE9F1)}
-html[data-bs-theme=dark] .welcome-card{background:linear-gradient(120deg,rgba(240,98,146,.16),rgba(240,98,146,.05))}
-.welcome-img{width:150px;height:96px;object-fit:cover;border-radius:14px;flex:0 0 auto}
-.logo-kitty{width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:-6px;margin-right:.35rem}
-.card-title{font-size:1.15rem;font-weight:600}
+.dropdown-item:active,.dropdown-item.active{background:var(--console-accent);color:#fff}
+.panel-main{padding:1rem 1.25rem 2.5rem;max-width:1440px;margin:0 auto}
+.card{border-radius:14px;border:1px solid var(--bs-border-color);background:var(--console-surface);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.card-body{padding:1.25rem}
+.card-title{font-size:1.08rem;font-weight:600}
+.pipeline-bar{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;padding:.55rem .85rem;background:var(--console-surface);border:1px solid var(--bs-border-color);border-radius:12px}
+.pipeline-label{font-size:.78rem;color:#64748B;font-weight:600;margin-right:.25rem}
+html[data-bs-theme=dark] .pipeline-label{color:#94A3B8}
+.pipeline-step{display:inline-flex;align-items:center;gap:.35rem;padding:.28rem .65rem;border-radius:8px;border:1px solid var(--bs-border-color);background:var(--console-surface-alt);color:var(--bs-body-color);text-decoration:none;font-size:.82rem;transition:all .15s}
+.pipeline-step:hover{border-color:var(--console-accent-border);color:var(--console-accent)}
+.pipeline-step.active{background:var(--console-accent-soft);border-color:var(--console-accent);color:var(--console-accent);font-weight:600}
+.pipeline-arrow{color:#64748B;font-size:.78rem}
+.kpi-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.75rem}
+@media (max-width:1199.98px){.kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:575.98px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi-card{display:flex;flex-direction:column;justify-content:space-between;background:var(--console-surface);border:1px solid var(--bs-border-color);border-top:3px solid var(--console-accent);border-radius:12px;padding:.9rem 1rem;cursor:pointer;text-decoration:none;color:inherit;transition:transform .12s,border-color .15s,box-shadow .15s}
+.kpi-card:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.kpi-card.kpi-ok{border-top-color:var(--console-ok)}
+.kpi-card.kpi-err{border-top-color:var(--console-err)}
+.kpi-card.kpi-warn{border-top-color:var(--console-warn)}
+.kpi-title{font-size:.8rem;color:#64748B;display:flex;align-items:center;justify-content:space-between;gap:.4rem}
+html[data-bs-theme=dark] .kpi-title{color:#94A3B8}
+.kpi-val{font-size:1.55rem;font-weight:700;line-height:1.25;margin:.3rem 0 .2rem}
+.kpi-val.kpi-val-sm{font-size:1.12rem;line-height:1.45}
+.kpi-sub{font-size:.78rem;color:#64748B}
+html[data-bs-theme=dark] .kpi-sub{color:#94A3B8}
+.anomaly-banner{background:var(--console-err-soft);border:1px solid rgba(239,68,68,.45);border-left:4px solid var(--console-err);border-radius:12px;padding:.85rem 1rem}
+.anomaly-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem;padding:.55rem .75rem;border-radius:9px;background:var(--console-surface);border:1px solid rgba(239,68,68,.28)}
+.anomaly-item + .anomaly-item{margin-top:.5rem}
+.badge-ok{background:var(--console-ok-soft);color:var(--console-ok);border:1px solid rgba(34,197,94,.35);font-weight:600}
+.badge-err{background:var(--console-err-soft);color:var(--console-err);border:1px solid rgba(239,68,68,.4);font-weight:600}
+.badge-warn{background:var(--console-warn-soft);color:var(--console-warn);border:1px solid rgba(245,158,11,.4);font-weight:600}
+.badge-muted{background:rgba(148,163,184,.15);color:#94A3B8;border:1px solid rgba(148,163,184,.28);font-weight:500}
+.pg-summary{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.25rem}
+.pg-chip{display:inline-block;padding:.15rem .45rem;border-radius:6px;font-size:.75rem;background:var(--console-surface-alt);border:1px solid var(--bs-border-color);color:var(--bs-body-color);white-space:nowrap}
+.pg-more-btn{display:inline-block;padding:.15rem .48rem;border-radius:6px;font-size:.75rem;font-weight:600;background:var(--console-accent-soft);border:1px solid var(--console-accent-border);color:var(--console-accent);cursor:pointer;white-space:nowrap;line-height:1.25}
+.pg-more-btn:hover{background:var(--console-accent);color:#fff}
+.bulk-bar{display:none;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.6rem .85rem;margin-bottom:.75rem;border-radius:10px;background:var(--console-accent-soft);border:1px solid var(--console-accent-border)}
+.bulk-bar.active{display:flex}
+.impact-note{font-size:.8rem;color:#64748B;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+html[data-bs-theme=dark] .impact-note{color:#94A3B8}
 @media (max-width:991.98px){
   .panel-header{grid-template-columns:1fr auto;grid-template-areas:"logo actions" "nav nav"}
   .logo-pill{grid-area:logo}
@@ -1574,28 +1779,32 @@ html[data-bs-theme=dark] .welcome-card{background:linear-gradient(120deg,rgba(24
 .sub-panel.active{display:block}
 pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 .badge-toggle{cursor:pointer}
+.sub-qr-btn{background:#fff;border:1px solid var(--bs-border-color);border-radius:10px;padding:4px;cursor:pointer;flex:0 0 auto;line-height:0;transition:border-color .15s,box-shadow .15s}
+.sub-qr-btn:hover{border-color:var(--console-accent);box-shadow:0 2px 8px rgba(37,99,235,.22)}
+.sub-qr-btn img{width:88px;height:88px;display:block;image-rendering:pixelated;border-radius:6px}
+.qr-modal-img{display:block;width:240px;max-width:100%;height:auto;image-rendering:pixelated;background:#fff;padding:6px;border-radius:12px;border:1px solid var(--bs-border-color);margin:0 auto}
 </style></head><body>
 <header class="panel-header">
-  <div class="logo-pill"><img class="logo-kitty" src="__PREFIX__/static/kitty-icon.png" alt="" onerror="this.remove()">多订阅分组分流系统</div>
+  <div class="logo-pill"><img class="logo-brand-icon" src="__PREFIX__/static/kitty-icon.png" alt="" onerror="this.remove()">多订阅分组分流系统</div>
   <nav class="panel-links">
-    <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-house"></i> 主页</a>
-    <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-globe2"></i> 订阅管理</a>
+    <a class="panel-link" data-tab="subs" href="__PREFIX__/subs"><i class="bi bi-speedometer2"></i> 运营总览</a>
+    <a class="panel-link" data-tab="sources" href="__PREFIX__/sources"><i class="bi bi-cloud-arrow-down"></i> 机场来源</a>
     <div class="dropdown">
-      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="nodes,upnodes"><i class="bi bi-hdd-stack"></i> 节点管理</button>
+      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="upnodes,nodes"><i class="bi bi-hdd-network"></i> 节点资源</button>
       <ul class="dropdown-menu shadow">
-        <li><a class="dropdown-item" data-tab="nodes" href="__PREFIX__/nodes"><i class="bi bi-puzzle"></i> 个人节点</a></li>
         <li><a class="dropdown-item" data-tab="upnodes" href="__PREFIX__/upnodes"><i class="bi bi-hdd-stack"></i> 机场节点</a></li>
+        <li><a class="dropdown-item" data-tab="nodes" href="__PREFIX__/nodes"><i class="bi bi-puzzle"></i> 个人节点</a></li>
       </ul>
     </div>
     <div class="dropdown">
-      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="groups,rules-builtin,rules-personal"><i class="bi bi-signpost-split"></i> 分组分流</button>
+      <button type="button" class="panel-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-group="groups,rules-builtin,rules-personal"><i class="bi bi-diagram-3"></i> 策略与规则</button>
       <ul class="dropdown-menu shadow">
-        <li><a class="dropdown-item" data-tab="groups" href="__PREFIX__/groups"><i class="bi bi-people"></i> 分组管理</a></li>
-        <li><a class="dropdown-item" data-tab="rules-builtin" href="__PREFIX__/rules-builtin"><i class="bi bi-list-check"></i> 内置规则</a></li>
-        <li><a class="dropdown-item" data-tab="rules-personal" href="__PREFIX__/rules-personal"><i class="bi bi-pencil-square"></i> 个人规则</a></li>
+        <li><a class="dropdown-item" data-tab="groups" href="__PREFIX__/groups"><i class="bi bi-people"></i> 策略组管理</a></li>
+        <li><a class="dropdown-item" data-tab="rules-builtin" href="__PREFIX__/rules-builtin"><i class="bi bi-list-check"></i> 内置分流规则</a></li>
+        <li><a class="dropdown-item" data-tab="rules-personal" href="__PREFIX__/rules-personal"><i class="bi bi-pencil-square"></i> 个人分流规则</a></li>
       </ul>
     </div>
-    <a class="panel-link" data-tab="log" href="__PREFIX__/log"><i class="bi bi-journal-text"></i> 构建日志</a>
+    <a class="panel-link" data-tab="log" href="__PREFIX__/log"><i class="bi bi-clock-history"></i> 发布记录</a>
   </nav>
   <div class="header-actions">
     <a class="circle-btn" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a>
@@ -1621,41 +1830,58 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   </div>
 </header>
 <main class="panel-main">
+  <div id="pipelineBar" class="pipeline-bar mb-3"></div>
 
   <div class="tab-panel" id="tab-sources">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">订阅源</h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h2 class="card-title h5 mb-1">机场来源</h2>
+        <div class="impact-note"><i class="bi bi-diagram-2"></i><span>拉取并合并上游订阅源，直接影响「节点资源」与后续策略组分配（需发布生效）</span></div>
+      </div>
+      <button class="btn btn-primary" onclick="openAddSourceModal()"><i class="bi bi-plus-lg"></i> 添加订阅</button>
+    </div>
+    <div id="srcAnomalyZone" class="mb-3" style="display:none"></div>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
-        <th onclick="sortBy('src','idx')" style="cursor:pointer"># <span data-sort-arrow="src:idx"></span></th>
-        <th onclick="sortBy('src','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="src:enabled"></span></th>
+        <th onclick="sortBy('src','status')" style="cursor:pointer">状态 <span data-sort-arrow="src:status"></span></th>
         <th onclick="sortBy('src','name')" style="cursor:pointer">名称 <span data-sort-arrow="src:name"></span></th>
-        <th onclick="sortBy('src','groups')" style="cursor:pointer">分组 <span data-sort-arrow="src:groups"></span></th>
         <th onclick="sortBy('src','count')" style="cursor:pointer">节点数 <span data-sort-arrow="src:count"></span></th>
-        <th onclick="sortBy('src','time')" style="cursor:pointer">最后拉取 <span data-sort-arrow="src:time"></span></th>
+        <th onclick="sortBy('src','countries')" style="cursor:pointer">覆盖国家 <span data-sort-arrow="src:countries"></span></th>
+        <th onclick="sortBy('src','last_ok')" style="cursor:pointer">最后成功时间 <span data-sort-arrow="src:last_ok"></span></th>
+        <th onclick="sortBy('src','delta')" style="cursor:pointer">变化数 <span data-sort-arrow="src:delta"></span></th>
+        <th onclick="sortBy('src','groups')" style="cursor:pointer">策略组 <span data-sort-arrow="src:groups"></span></th>
         <th>操作</th></tr></thead>
       <tbody id="srcBody"></tbody>
     </table></div>
-    <div class="d-flex flex-wrap gap-2 mt-3">
-      <button class="btn btn-primary" onclick="openAddSourceModal()"><i class="bi bi-plus-lg"></i> 添加订阅</button>
-    </div>
   </div></div>
   </div>
 
   <div class="tab-panel" id="tab-nodes">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">个人节点 <small class="text-secondary fw-normal">粘贴 V2Ray 链接，自动转成 Clash 节点，随订阅一起发布</small></h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h2 class="card-title h5 mb-1">个人节点 <small class="text-secondary fw-normal">粘贴分享链接，自动转为 Clash 节点并随订阅发布</small></h2>
+        <div class="impact-note"><i class="bi bi-diagram-2"></i><span>影响链路：个人节点 → 策略组 → 订阅发布</span></div>
+      </div>
+      <button class="btn btn-primary" onclick="openAddNodeModal()"><i class="bi bi-plus-lg"></i> 添加个人节点</button>
+    </div>
+    <div id="nodeBulkBar" class="bulk-bar">
+      <span class="fw-semibold small" id="nodeBulkCount">已选 0 个</span>
+      <button type="button" class="btn btn-sm btn-outline-success" onclick="batchPersonalAction('enable')"><i class="bi bi-check-circle"></i> 批量启用</button>
+      <button type="button" class="btn btn-sm btn-outline-warning" onclick="batchPersonalAction('disable')"><i class="bi bi-pause-circle"></i> 批量停用</button>
+      <button type="button" class="btn btn-sm btn-primary" onclick="openBatchPersonalGroupModal()"><i class="bi bi-diagram-3"></i> 批量分组</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" onclick="clearNodeSelection()">清空选择</button>
+    </div>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
+        <th style="width:36px"><input class="form-check-input" type="checkbox" id="nodeCheckAll" onchange="toggleSelectAllNodes(this.checked)" title="全选"></th>
         <th onclick="sortBy('node','enabled')" style="cursor:pointer">状态 <span data-sort-arrow="node:enabled"></span></th>
         <th onclick="sortBy('node','name')" style="cursor:pointer">名称 <span data-sort-arrow="node:name"></span></th>
-        <th onclick="sortBy('node','groups')" style="cursor:pointer">分组 <span data-sort-arrow="node:groups"></span></th>
+        <th onclick="sortBy('node','groups')" style="cursor:pointer">策略组 <span data-sort-arrow="node:groups"></span></th>
         <th>操作</th></tr></thead>
       <tbody id="nodeBody"></tbody>
     </table></div>
-    <div class="d-flex flex-wrap gap-2 mt-3">
-      <button class="btn btn-primary" onclick="openAddNodeModal()"><i class="bi bi-plus-lg"></i> 添加个人节点</button>
-    </div>
     <pre id="nodePreview" class="logbox border rounded p-2 mt-3" style="display:none"></pre>
     <div class="small text-secondary mt-2">个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。</div>
   </div></div>
@@ -1663,8 +1889,13 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-upnodes">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5 d-flex justify-content-between align-items-center">机场节点 <small class="text-secondary fw-normal">订阅节点：搜索、停用、移动分组；改完需点“立即构建并发布订阅”生效</small>
-      <button class="btn btn-outline-secondary" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button></h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div>
+        <h2 class="card-title h5 mb-1">机场节点 <small class="text-secondary fw-normal">搜索、停用、批量分配策略组；改完需发布生效</small></h2>
+        <div class="impact-note"><i class="bi bi-diagram-2"></i><span>来自「机场来源」快照，支持多选批量启用/停用/分配策略组，变更将在下次构建发布后写入订阅</span></div>
+      </div>
+      <button class="btn btn-outline-secondary" onclick="loadUpnodes()"><i class="bi bi-arrow-clockwise"></i> 刷新列表</button>
+    </div>
     <div class="d-flex flex-wrap gap-2 mb-2">
       <select id="upSource" class="form-select" style="width:auto" onchange="applyUpFilter()">
         <option value="all">全部来源</option>
@@ -1681,25 +1912,40 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       </select>
     </div>
     <div id="upStats" class="small text-secondary mb-2"></div>
+    <div id="upBulkBar" class="bulk-bar">
+      <span class="fw-semibold small" id="upBulkCount">已选 0 个</span>
+      <button type="button" class="btn btn-sm btn-outline-primary" onclick="selectAllFilteredUp()"><i class="bi bi-check2-square"></i> 全选当前筛选</button>
+      <button type="button" class="btn btn-sm btn-outline-success" onclick="batchUpAction('enable')"><i class="bi bi-check-circle"></i> 批量启用</button>
+      <button type="button" class="btn btn-sm btn-outline-warning" onclick="batchUpAction('disable')"><i class="bi bi-pause-circle"></i> 批量停用</button>
+      <button type="button" class="btn btn-sm btn-primary" onclick="openBatchUpGroupModal()"><i class="bi bi-diagram-3"></i> 批量分组</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="batchUpAction('reset')"><i class="bi bi-arrow-counterclockwise"></i> 恢复默认</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" onclick="clearUpSelection()">清空选择</button>
+    </div>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
+        <th style="width:36px"><input class="form-check-input" type="checkbox" id="upCheckAll" onchange="toggleSelectAllVisibleUp(this.checked)" title="全选当前筛选"></th>
         <th onclick="sortBy('up','enabled','renderUpnodes')" style="cursor:pointer">状态 <span data-sort-arrow="up:enabled"></span></th>
         <th onclick="sortBy('up','name','renderUpnodes')" style="cursor:pointer">名称 <span data-sort-arrow="up:name"></span></th>
         <th onclick="sortBy('up','type','renderUpnodes')" style="cursor:pointer">协议 <span data-sort-arrow="up:type"></span></th>
         <th onclick="sortBy('up','region','renderUpnodes')" style="cursor:pointer">地区 <span data-sort-arrow="up:region"></span></th>
-        <th onclick="sortBy('up','groups','renderUpnodes')" style="cursor:pointer">分组 <span data-sort-arrow="up:groups"></span></th>
+        <th onclick="sortBy('up','groups','renderUpnodes')" style="cursor:pointer">策略组 <span data-sort-arrow="up:groups"></span></th>
         <th>操作</th></tr></thead>
       <tbody id="upBody"></tbody>
     </table></div>
     <div id="upEmpty" class="small text-secondary py-2" style="display:none">没有匹配的节点，换个关键字试试。</div>
-    <div class="small text-secondary mt-2">订阅已合并为一个全量包，不再按美国 / 日本 / 新加坡分包；点「禁用」可直接把节点从订阅中去掉（分组设置会保留，重新启用后恢复）。节点分组（策略组）决定节点加入 Clash 配置里的哪些策略组（自动选择 / 专线自动选择 / 纯净专线 / Meta / Claude / Apple / YouTube / Telegram / 漏网之鱼 / 故障转移），默认全部加入；点「节点分组」按钮编辑。地区按节点名称自动识别，国家自动选择组按地区生成。个人节点请在「个人节点」选项卡管理。</div>
+    <div class="small text-secondary mt-2">节点状态与策略组修改保存在覆盖规则中，点击「立即构建并发布订阅」后写入最终订阅。</div>
   </div></div>
   </div>
 
   <div class="tab-panel" id="tab-groups">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5 d-flex justify-content-between align-items-center">分组管理 <small class="text-secondary fw-normal">全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效</small>
-      <button class="btn btn-outline-secondary" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button></h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div>
+        <h2 class="card-title h5 mb-1">策略组管理 <small class="text-secondary fw-normal">全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效</small></h2>
+        <div class="impact-note"><i class="bi bi-diagram-2"></i><span>策略组聚合「节点资源」并被「分流规则」引用，调整后需在运营总览或发布记录页重新发布</span></div>
+      </div>
+      <button class="btn btn-outline-secondary" onclick="loadGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+    </div>
     <div class="table-responsive"><table class="table table-hover align-middle">
       <thead><tr>
         <th onclick="sortBy('group','idx','renderGroups')" style="cursor:pointer">序号 <span data-sort-arrow="group:idx"></span></th>
@@ -1719,8 +1965,8 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-rules-builtin">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">内置规则 <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
-      <div class="text-secondary small mb-2">改目标后需点“立即构建并发布订阅”生效</div>
+    <h2 class="card-title h5 mb-1">内置分流规则 <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
+      <div class="impact-note mb-2"><i class="bi bi-diagram-2"></i><span>影响链路：内置规则目标 → 策略组 → 订阅发布（改目标后需重新构建并发布生效）</span></div>
       <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
         <input id="builtinFilter" class="form-control" placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT" style="flex:1;min-width:240px" oninput="applyBuiltinFilter()">
         <button class="btn btn-outline-primary" id="btnRefreshRules" onclick="refreshRules()"><i class="bi bi-cloud-arrow-down"></i> 更新规则</button>
@@ -1742,7 +1988,8 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-rules-personal">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">个人规则 <small class="text-secondary fw-normal">高优先级；同时生效于 Clash 与 Shadowrocket</small></h2>
+    <h2 class="card-title h5 mb-1">个人分流规则 <small class="text-secondary fw-normal">高优先级；同时生效于 Clash 与 Shadowrocket</small></h2>
+      <div class="impact-note mb-2"><i class="bi bi-diagram-2"></i><span>影响链路：个人规则（优先匹配）→ 策略组 → 订阅发布</span></div>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <input id="ruleFilter" class="form-control" placeholder="筛选：类型 / 匹配内容 / 目标 / 备注，例如 apple、DOMAIN" style="flex:1;min-width:240px" oninput="applyPersonalFilter()">
       </div>
@@ -1843,7 +2090,13 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-log">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">构建记录</h2>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div>
+        <h2 class="card-title h5 mb-1">发布记录</h2>
+        <div class="impact-note"><i class="bi bi-diagram-2"></i><span>汇总机场来源、节点资源与策略分流规则，生成最终 Clash / V2Ray / Shadowrocket 订阅</span></div>
+      </div>
+      <button class="btn btn-primary" id="btnLogRebuild" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
+    </div>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0">
       <thead><tr><th>序号</th><th>时间</th><th>类型</th><th>摘要</th></tr></thead>
       <tbody id="buildRecordsBody"></tbody>
@@ -1858,25 +2111,23 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   </div>
 
   <div class="tab-panel" id="tab-subs">
-  <div class="card mb-3 welcome-card"><div class="card-body d-flex justify-content-between align-items-center gap-3">
-    <div>
-      <h2 class="h4 mb-1" id="welcomeTitle">欢迎回来</h2>
-      <div class="text-secondary" id="welcomeSub">订阅每 6 小时自动更新 · 点击下方链接即可复制到客户端</div>
-    </div>
-    <img class="welcome-img" src="__PREFIX__/static/kitty-welcome.jpg" alt="Hello Kitty" onerror="this.remove()">
-  </div></div>
+  <div id="anomalyZone" class="mb-3" style="display:none"></div>
+  <div id="noSourceAlert" class="alert alert-warning mb-3" style="display:none">
+    <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。
+    <a class="alert-link" href="__PREFIX__/sources">去添加</a>
+  </div>
+  <div id="healthKpis" class="kpi-grid mb-3"></div>
   <div class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-      <h2 class="card-title h5 mb-0">HTTPS 订阅地址（点击复制）</h2>
-      <div class="d-flex gap-2">
+      <div>
+        <h2 class="card-title h5 mb-1">HTTPS 订阅地址（复制或扫码导入）</h2>
+        <div class="impact-note" id="overviewSubNote"><i class="bi bi-clock"></i><span>系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布</span></div>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
       <a class="btn btn-outline-primary" href="__PREFIX__/guide" target="_blank"><i class="bi bi-book"></i> 使用说明</a>
       <button class="btn btn-outline-danger" onclick="resetSubToken()"><i class="bi bi-arrow-repeat"></i> 重置订阅链接</button>
       <button class="btn btn-primary" id="btnRebuild" onclick="rebuild()"><i class="bi bi-arrow-clockwise"></i> 立即构建并发布订阅</button>
       </div>
-    </div>
-    <div id="noSourceAlert" class="alert alert-warning mt-3 mb-0" style="display:none">
-      <i class="bi bi-exclamation-triangle"></i> 还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。
-      <a class="alert-link" href="__PREFIX__/sources">去添加</a>
     </div>
     <div id="subLinks" class="mt-3"></div>
   </div></div>
@@ -1909,7 +2160,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       </div>
       <div class="modal-body" id="modalBody"></div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-secondary" id="modalCancelBtn" data-bs-dismiss="modal">取消</button>
         <button type="button" class="btn btn-primary" id="modalSaveBtn" onclick="modalSave()">保存</button>
       </div>
     </div>
@@ -1965,6 +2216,23 @@ function sortBy(table, key, fn){
 // ---- i18n (zh default; en via text-node dictionary) ----
 const I18N_EN = {
 '多订阅分组分流系统':'Multi-Subscription Group Routing System',
+'运营总览':'Overview','机场来源':'Airports','节点资源':'Nodes','策略与规则':'Policies & Rules','发布记录':'Publish Log',
+'策略组管理':'Policy Groups','内置分流规则':'Built-in Rules','个人分流规则':'Personal Rules',
+'拉取失败':'Fetch Failed','重试':'Retry','查看错误':'View Error','最后成功时间':'Last Success','覆盖国家':'Countries','变化数':'Delta','策略组':'Policy Groups',
+'机场数':'Airports','可用节点':'Available Nodes','异常数':'Anomalies','最近发布时间':'Last Published','尚未发布':'Not published yet',
+'操作方式':'Action','调整方式':'Mode','覆盖为所选策略组':'Replace with selected groups','追加所选策略组':'Add selected groups','从所选策略组移除':'Remove selected groups','目标策略组':'Target Policy Groups',
+'全部健康':'All healthy','需要处理':'Needs attention','待发布变更':'Pending publish','已同步':'Synced','立即发布':'Publish Now',
+'全选当前筛选':'Select Filtered','批量启用':'Enable Selected','批量停用':'Disable Selected','批量分组':'Assign Groups','恢复默认':'Reset Default','清空选择':'Clear Selection',
+'调度链路':'Pipeline','1. 机场来源':'1. Airports','2. 节点资源':'2. Nodes','3. 策略组':'3. Policy Groups','4. 订阅发布':'4. Publish',
+'拉取并合并上游订阅源，直接影响「节点资源」与后续策略组分配（需发布生效）':'Fetch & merge upstream sources; affects Nodes and Policy Groups (requires publish).',
+'影响链路：个人节点 → 策略组 → 订阅发布':'Impact: Personal Nodes → Policy Groups → Publish',
+'来自「机场来源」快照，支持多选批量启用/停用/分配策略组，变更将在下次构建发布后写入订阅':'From Airport snapshots; supports multi-select enable/disable/group assignment (published on next build).',
+'策略组聚合「节点资源」并被「分流规则」引用，调整后需在运营总览或发布记录页重新发布':'Policy groups aggregate Nodes and are referenced by Rules; republish after changes.',
+'影响链路：内置规则目标 → 策略组 → 订阅发布（改目标后需重新构建并发布生效）':'Impact: Built-in Rule Target → Policy Groups → Publish (republish to apply).',
+'影响链路：个人规则（优先匹配）→ 策略组 → 订阅发布':'Impact: Personal Rules (high priority) → Policy Groups → Publish',
+'汇总机场来源、节点资源与策略分流规则，生成最终 Clash / V2Ray / Shadowrocket 订阅':'Aggregates Airports, Nodes and Policy Rules into Clash / V2Ray / Shadowrocket subscriptions.',
+'系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布':'Auto-fetches & publishes every 6 hours; manually publish after source/node/policy edits.',
+'节点状态与策略组修改保存在覆盖规则中，点击「立即构建并发布订阅」后写入最终订阅。':'Node status and group overrides take effect in subscriptions after Build & Publish Now.',
 '主页':'Home','订阅管理':'Subscriptions','节点管理':'Nodes','机场节点':'Airport Nodes','个人节点':'Personal Nodes','分组分流':'Groups & Rules',
 '分组管理':'Groups','内置规则':'Built-in Rules','个人规则':'Personal Rules','构建日志':'Build Log',
 '构建记录':'Build Records','构建日志详情':'Build Log Detail','手动构建':'Manual','自动构建':'Auto','摘要':'Summary','时间':'Time','无变化':'No changes','今天':'Today','昨天':'Yesterday','包含国家分组（成员后引用全部国家分组）':'Include country groups (reference all country groups after members)','默认分组':'Default Group','当前分组':'Current Group','默认分组（管理员）':'Default Group (Admin)','改默认分组对全部用户生效。':'Changing the default applies to all users.','待构建':'Pending build','自定义':'Custom','内联':'Inline','链接':'Link','内置':'Built-in',
@@ -1997,7 +2265,7 @@ const I18N_EN = {
 '多种':'Multiple','仅已启用':'Enabled Only','仅已停用':'Disabled Only','仅已修改':'Modified Only','原始顺序':'Original Order',
 '名称 A→Z':'Name A→Z','名称 Z→A':'Name Z→A','长度短→长':'Length Short→Long','长度长→短':'Length Long→Short',
 'select（手动选）':'select (manual)','url-test（自动测速）':'url-test (auto)','fallback（故障转移）':'fallback',
-'HTTPS 订阅地址（点击复制）':'HTTPS Subscription URLs (click to copy)','我的 Clash 订阅':'My Clash Subscription',
+'HTTPS 订阅地址（复制或扫码导入）':'HTTPS Subscription URLs (copy or scan QR)','扫码导入':'Scan QR','点击放大二维码':'Click to enlarge QR code','通用链接':'Direct URL','Clash 一键导入 (clash://)':'Clash One-Click (clash://)','小火箭扫码 (sub://)':'Shadowrocket (sub://)','小火箭配置 (shadowrocket://)':'Shadowrocket Config (shadowrocket://)','复制当前链接':'Copy Current Link','打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。':'Scan with your client to import. This QR code contains your private subscription token — do not share it.','我的 Clash 订阅':'My Clash Subscription',
 '我的 V2Ray/Shadowrocket 订阅':'My V2Ray/Shadowrocket Subscription','我的 Shadowrocket 原生规则 (.conf)':'My Shadowrocket Rules (.conf)',
 '推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
 '节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
@@ -2121,6 +2389,7 @@ function showTab(name){
     btn.classList.toggle('active', btn.dataset.group.split(',').includes(name));
   });
   try{ localStorage.setItem('panel-tab', name); }catch(e){}
+  renderPipeline(name);
   if(name === 'upnodes') loadUpnodes();
   if(name === 'groups') loadGroups();
 }
@@ -2164,6 +2433,8 @@ function openModal(title, bodyHTML, onSave, saveLabel){
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = bodyHTML;
   document.getElementById('modalSaveBtn').textContent = saveLabel || '保存';
+  const cancelBtn = document.getElementById('modalCancelBtn');
+  if(cancelBtn) cancelBtn.style.display = onSave ? '' : 'none';
   _modalSave = onSave;
   if(!_bsModal) _bsModal = new bootstrap.Modal(document.getElementById('appModal'));
   _bsModal.show();
@@ -2251,9 +2522,63 @@ function checkedValues(cls){
   return out;
 }
 
+let _qrCurrentText = '';
+function copySubUrl(i){
+  const s = SUBS[i];
+  if(!s) return;
+  navigator.clipboard.writeText(s.url);
+  toast('已复制');
+}
+function switchSubQrMode(i, mode){
+  const s = SUBS[i];
+  if(!s) return;
+  const isScheme = mode === 'scheme' && !!s.scheme_qr;
+  _qrCurrentText = isScheme ? s.scheme_url : s.url;
+  const img = document.getElementById('subQrModalImg');
+  if(img) img.src = isScheme ? s.scheme_qr : s.qr;
+  const code = document.getElementById('subQrModalCode');
+  if(code) code.textContent = _qrCurrentText;
+  const btnUrl = document.getElementById('subQrModeUrl');
+  const btnScheme = document.getElementById('subQrModeScheme');
+  if(btnUrl){
+    btnUrl.classList.toggle('btn-primary', !isScheme);
+    btnUrl.classList.toggle('btn-outline-secondary', isScheme);
+  }
+  if(btnScheme){
+    btnScheme.classList.toggle('btn-primary', isScheme);
+    btnScheme.classList.toggle('btn-outline-secondary', !isScheme);
+  }
+}
+function openSubQr(i){
+  const s = SUBS[i];
+  if(!s) return;
+  _qrCurrentText = s.url;
+  const switchHtml = s.scheme_qr ? `<div class="btn-group mb-3" role="group">
+    <button type="button" class="btn btn-sm btn-primary" id="subQrModeUrl" onclick="switchSubQrMode(${i},'url')">通用链接</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="subQrModeScheme" onclick="switchSubQrMode(${i},'scheme')">${esc(s.scheme_label)}</button>
+  </div>` : '';
+  const body = `<div class="text-center">
+    ${switchHtml}
+    <div><img id="subQrModalImg" class="qr-modal-img" src="${s.qr}" alt="QR"></div>
+    <div class="mt-3"><code id="subQrModalCode" class="text-break small d-block p-2 border rounded bg-body-tertiary">${esc(s.url)}</code></div>
+    <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText(_qrCurrentText);toast('已复制')"><i class="bi bi-clipboard"></i> 复制当前链接</button></div>
+    <div class="small text-secondary mt-2">打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。</div>
+  </div>`;
+  openModal(s.label, body, null, '关闭');
+}
 function initSelects(){
-  document.getElementById('subLinks').innerHTML = SUBS.map(([label, url], i)=>
-    `<div class="d-flex justify-content-between align-items-center gap-2 border rounded p-2 mb-2"><span><strong>${esc(label)}</strong><br><code class="text-break">${esc(url)}</code></span><button class="btn btn-outline-secondary text-nowrap" onclick="navigator.clipboard.writeText(SUBS[${i}][1]);toast('已复制')"><i class="bi bi-clipboard"></i> 复制</button></div>`
+  document.getElementById('subLinks').innerHTML = SUBS.map((s, i)=>
+    `<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 border rounded p-3 mb-2">
+      <div class="flex-grow-1" style="min-width:220px">
+        <div class="fw-bold mb-1">${esc(s.label)}</div>
+        <div><code class="text-break small">${esc(s.url)}</code></div>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="copySubUrl(${i})"><i class="bi bi-clipboard"></i> 复制</button>
+          <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openSubQr(${i})"><i class="bi bi-qr-code"></i> 扫码导入</button>
+        </div>
+      </div>
+      <button type="button" class="sub-qr-btn" onclick="openSubQr(${i})" title="点击放大二维码"><img src="${s.qr}" alt="QR"></button>
+    </div>`
   ).join('');
   showClients('ios');
 }
@@ -2353,22 +2678,159 @@ function showClients(k){
       <span class="d-block mt-1 small">${name}</span></a>`
   ).join('') + '</div>';
 }
-function renderSubsExtras(){
-  const wt = document.getElementById('welcomeTitle'), ws = document.getElementById('welcomeSub');
-  if(wt && ws){
-    const now = new Date(), h = now.getHours();
-    if(PANEL_LANG === 'en'){
-      const greet = h < 6 ? 'Up late' : h < 12 ? 'Good morning' : h < 14 ? 'Good noon' : h < 18 ? 'Good afternoon' : 'Good evening';
-      wt.textContent = greet + ', ' + ME;
-      const wk = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()];
-      ws.textContent = `Today is ${wk}, ${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()} · Subscriptions refresh every 6 hours — click a link below to copy it to your client`;
+function renderPipeline(activeTab){
+  const bar = document.getElementById('pipelineBar');
+  if(!bar) return;
+  const opTabs = ['subs','sources','upnodes','nodes','groups','rules-builtin','rules-personal','log'];
+  const cur = activeTab || ACTIVE_TAB;
+  if(!opTabs.includes(cur)){ bar.style.display = 'none'; return; }
+  bar.style.display = '';
+  const ov = (state && state.overview) || null;
+  const stepActive = id => {
+    if(id === 'sources') return cur === 'sources';
+    if(id === 'nodes') return cur === 'upnodes' || cur === 'nodes';
+    if(id === 'groups') return cur === 'groups' || cur === 'rules-builtin' || cur === 'rules-personal';
+    if(id === 'publish') return cur === 'subs' || cur === 'log';
+    return false;
+  };
+  const errBadge = ov && ov.airports_failed > 0 ? `<span class="badge badge-err">${ov.airports_failed}</span>` : '';
+  const srcCnt = ov ? `<span class="badge badge-muted">${ov.airports_enabled}/${ov.airports_total}</span>` : '';
+  const nodeCnt = ov ? `<span class="badge badge-muted">${ov.nodes_available}</span>` : '';
+  const grpCnt = ov ? `<span class="badge badge-muted">${ov.groups_count}</span>` : '';
+  const pubBadge = ov && ov.pending_publish
+    ? `<span class="badge badge-warn">${PANEL_LANG === 'en' ? 'Pending' : '待发布'}</span>`
+    : (ov && ov.last_publish_time ? `<span class="badge badge-ok">${PANEL_LANG === 'en' ? 'Synced' : '已同步'}</span>` : '');
+  bar.innerHTML = `<span class="pipeline-label">${PANEL_LANG === 'en' ? 'Pipeline' : '调度链路'}</span>
+    <a class="pipeline-step${stepActive('sources')?' active':''}" href="${P}/sources"><i class="bi bi-cloud-arrow-down"></i> <span>${PANEL_LANG === 'en' ? '1. Airports' : '1. 机场来源'}</span> ${srcCnt}${errBadge}</a>
+    <span class="pipeline-arrow"><i class="bi bi-chevron-right"></i></span>
+    <a class="pipeline-step${stepActive('nodes')?' active':''}" href="${P}/upnodes"><i class="bi bi-hdd-network"></i> <span>${PANEL_LANG === 'en' ? '2. Nodes' : '2. 节点资源'}</span> ${nodeCnt}</a>
+    <span class="pipeline-arrow"><i class="bi bi-chevron-right"></i></span>
+    <a class="pipeline-step${stepActive('groups')?' active':''}" href="${P}/groups"><i class="bi bi-diagram-3"></i> <span>${PANEL_LANG === 'en' ? '3. Policy Groups' : '3. 策略组'}</span> ${grpCnt}</a>
+    <span class="pipeline-arrow"><i class="bi bi-chevron-right"></i></span>
+    <a class="pipeline-step${stepActive('publish')?' active':''}" href="${P}/subs"><i class="bi bi-broadcast"></i> <span>${PANEL_LANG === 'en' ? '4. Publish' : '4. 订阅发布'}</span> ${pubBadge}</a>`;
+}
+
+function renderOverview(){
+  const ov = (state && state.overview) || null;
+  const az = document.getElementById('anomalyZone');
+  const kpiEl = document.getElementById('healthKpis');
+  if(!ov){
+    if(az) az.style.display = 'none';
+    if(kpiEl) kpiEl.innerHTML = '';
+    return;
+  }
+  const failed = ov.failed_sources || [];
+  if(az){
+    if(failed.length){
+      az.style.display = '';
+      az.innerHTML = `<div class="anomaly-banner">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+          <strong class="text-danger"><i class="bi bi-exclamation-octagon-fill"></i> ${PANEL_LANG === 'en' ? `Source Fetch Anomalies (${failed.length})` : `机场拉取异常（${failed.length} 项待处理）`}</strong>
+          <a class="small text-decoration-none" href="${P}/sources">${PANEL_LANG === 'en' ? 'Go to Airports →' : '前往机场来源 →'}</a>
+        </div>
+        ${failed.map(f=>{
+          const sidEsc = esc(f.id);
+          const snapTxt = f.count != null
+            ? (PANEL_LANG === 'en' ? `Snapshot kept: ${f.count} nodes` : `沿用快照 ${f.count} 个节点`)
+            : (PANEL_LANG === 'en' ? 'No snapshot' : '无旧快照');
+          const lastOk = f.last_ok_time ? fmtFetchTime(f.last_ok_time) : '—';
+          return `<div class="anomaly-item">
+            <div style="min-width:220px;flex:1">
+              <div class="fw-semibold text-danger">${esc(f.name)}${PANEL_LANG === 'en' ? ' fetch failed' : '拉取失败'}</div>
+              <div class="small text-secondary text-break">${esc(f.error)} · ${snapTxt} · ${PANEL_LANG === 'en' ? 'Last OK: ' : '上次成功: '}${esc(lastOk)}</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-sm btn-danger" onclick="retryOverviewSource('${sidEsc}', this)"><i class="bi bi-arrow-clockwise"></i> 重试</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="showSourceError('${sidEsc}', '${esc(ME)}')"><i class="bi bi-info-circle"></i> 查看错误</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`;
     } else {
-      const greet = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
-      wt.textContent = greet + '，' + ME;
-      const wk = ['日','一','二','三','四','五','六'][now.getDay()];
-      ws.textContent = `今天是 ${now.getFullYear()} 年 ${now.getMonth()+1} 月 ${now.getDate()} 日 星期${wk} · 订阅每 6 小时自动更新，点击下方链接即可复制到客户端`;
+      az.style.display = 'none';
+      az.innerHTML = '';
     }
   }
+  if(kpiEl){
+    const airCls = ov.airports_failed > 0 ? 'kpi-err' : (ov.airports_enabled > 0 ? 'kpi-ok' : 'kpi-warn');
+    const airSub = ov.airports_failed > 0
+      ? (PANEL_LANG === 'en' ? `${ov.airports_failed} failed` : `${ov.airports_failed} 个异常`)
+      : (PANEL_LANG === 'en' ? `${ov.airports_enabled} enabled` : `已启用 ${ov.airports_enabled} 个`);
+    const nodeCls = ov.nodes_available > 0 ? 'kpi-ok' : 'kpi-warn';
+    const nodeSub = PANEL_LANG === 'en'
+      ? `Airports ${ov.up_enabled} · Personal ${ov.personal_enabled} · Disabled ${ov.up_disabled}`
+      : `机场 ${ov.up_enabled} · 个人 ${ov.personal_enabled} · 停用 ${ov.up_disabled}`;
+    const errCls = ov.airports_failed > 0 ? 'kpi-err' : 'kpi-ok';
+    const errSub = ov.airports_failed > 0
+      ? (PANEL_LANG === 'en' ? 'Needs attention' : '需要处理')
+      : (PANEL_LANG === 'en' ? 'All healthy' : '全部健康');
+    const customCnt = (state.builtin || []).filter(b=>b.modified).length + (state.rules || []).length;
+    const grpSub = PANEL_LANG === 'en'
+      ? `${customCnt} custom rules`
+      : `含分流规则 ${customCnt} 条自定义`;
+    const pubCls = ov.pending_publish ? 'kpi-warn' : (ov.last_publish_time ? 'kpi-ok' : 'kpi-warn');
+    const pubVal = ov.last_publish_time ? ov.last_publish_time.slice(5, 16) : (PANEL_LANG === 'en' ? 'None' : '尚未发布');
+    const pubSub = ov.pending_publish
+      ? `<span style="color:var(--console-warn);font-weight:600">${PANEL_LANG === 'en' ? 'Pending publish' : '有变更待发布'}</span>`
+      : `<span style="color:var(--console-ok)">${PANEL_LANG === 'en' ? 'Synced' : '已同步'}${ov.last_publish_summary ? ' · ' + esc(ov.last_publish_summary) : ''}</span>`;
+    kpiEl.innerHTML = `
+      <a class="kpi-card ${airCls}" href="${P}/sources">
+        <div class="kpi-title"><span>机场数</span><i class="bi bi-cloud-arrow-down"></i></div>
+        <div class="kpi-val">${ov.airports_enabled} <span class="fs-6 fw-normal text-secondary">/ ${ov.airports_total}</span></div>
+        <div class="kpi-sub">${airSub}</div>
+      </a>
+      <a class="kpi-card ${nodeCls}" href="${P}/upnodes">
+        <div class="kpi-title"><span>可用节点</span><i class="bi bi-hdd-network"></i></div>
+        <div class="kpi-val">${ov.nodes_available}</div>
+        <div class="kpi-sub">${nodeSub}</div>
+      </a>
+      <a class="kpi-card ${errCls}" href="${P}/sources">
+        <div class="kpi-title"><span>异常数</span><i class="bi bi-shield-exclamation"></i></div>
+        <div class="kpi-val" style="color:${ov.airports_failed > 0 ? 'var(--console-err)' : 'var(--console-ok)'}">${ov.airports_failed}</div>
+        <div class="kpi-sub">${errSub}</div>
+      </a>
+      <a class="kpi-card" href="${P}/groups">
+        <div class="kpi-title"><span>策略组</span><i class="bi bi-diagram-3"></i></div>
+        <div class="kpi-val">${ov.groups_count}</div>
+        <div class="kpi-sub">${grpSub}</div>
+      </a>
+      <a class="kpi-card ${pubCls}" href="${P}/log">
+        <div class="kpi-title"><span>最近发布时间</span><i class="bi bi-clock-history"></i></div>
+        <div class="kpi-val kpi-val-sm">${esc(pubVal)}</div>
+        <div class="kpi-sub">${pubSub}</div>
+      </a>`;
+  }
+}
+
+async function retryOverviewSource(sid, btn){
+  const s = (state.sources || []).find(x=>x.id === sid);
+  const name = s ? s.name : sid;
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> ' + (PANEL_LANG === 'en' ? 'Retrying' : '重试中'); }
+  const r = await api('/api/sources/fetch', {id: sid});
+  if(r && r.ok){ toast(`「${name}」已拉取 ${r.count} 个节点，构建后发布到订阅`); }
+  else { toast(`「${name}」拉取失败：${r?.error||'未知错误'}`, true); }
+  await load();
+}
+
+function showSourceError(sid, owner){
+  const fm = (state.fetch_meta || {})[(owner || ME) + ':' + sid] || {};
+  const s = (state.sources || []).find(x=>x.id === sid && (!x.owner || x.owner === (owner || ME))) || {};
+  const err = fm.error || '拉取失败';
+  const lastTry = fm.time ? fmtFetchTime(fm.time) : '—';
+  const lastOk = fm.last_ok_time ? fmtFetchTime(fm.last_ok_time) : '—';
+  const snap = fm.count != null ? `${fm.count} 个节点（旧快照兜底中）` : '无旧快照';
+  openModal((s.name || sid) + ' — 拉取异常详情',
+    `<div class="alert alert-danger py-2 text-break mb-3">${esc(err)}</div>
+     <div class="small mb-2"><strong>订阅地址：</strong><code class="text-break">${esc(s.url || '—')}</code></div>
+     <div class="small mb-2"><strong>最近尝试：</strong>${esc(lastTry)}</div>
+     <div class="small mb-2"><strong>最后成功时间：</strong>${esc(lastOk)}</div>
+     <div class="small text-secondary"><strong>当前兜底状态：</strong>${esc(snap)}</div>`,
+    null, '关闭');
+}
+
+function renderSubsExtras(){
+  renderPipeline(ACTIVE_TAB);
+  renderOverview();
   const el = document.getElementById('noSourceAlert');
   if(!el || !state) return;
   const own = (state.sources||[]).filter(s=>!s.owner||s.owner===ME);
@@ -2576,23 +3038,115 @@ function cycleTheme(){
   setThemeMode(modes[(modes.indexOf(cur)+1)%3]);
 }
 
-// 分组徽标：每个策略组一种颜色（自定义组按名字哈希取色）
-const GROUP_COLORS = {'自动选择':'#6c757d','专线自动选择':'#0d6efd','纯净专线':'#198754','Google':'#3367d6','Meta':'#0068c9','Claude':'#c15f3c','Apple':'#555555','YouTube':'#e62117','Telegram':'#1b87c9','漏网之鱼':'#6f42c1','故障转移':'#d96c06','国家分组':'#0aa2c0'};
-const CUSTOM_COLORS = ['#20c997','#6610f2','#d63384','#0aa2c0','#b8860b','#795548','#607d8b','#e91e63'];
-function groupColor(g){
-  if(GROUP_COLORS[g]) return GROUP_COLORS[g];
-  let h=0; for(const c of g) h=(h*31 + c.codePointAt(0))>>>0;
-  return CUSTOM_COLORS[h % CUSTOM_COLORS.length];
+// 策略组折叠摘要与语义徽标
+const _pgPopupStore = {};
+let _pgPopupSeq = 0;
+function renderPgSummary(list, title){
+  if(!list || !list.length) return '<span class="text-secondary">—</span>';
+  const shown = list.slice(0, 3);
+  const rest = list.length - shown.length;
+  let moreHtml = '';
+  if(rest > 0){
+    const pid = 'pg_' + (++_pgPopupSeq);
+    _pgPopupStore[pid] = {title: title || '', list: list.slice()};
+    moreHtml = `<button type="button" class="pg-more-btn" onclick="openPgPopup('${pid}')">+${rest}</button>`;
+  }
+  return `<span class="pg-summary">${shown.map(g=>`<span class="pg-chip">${esc(g)}</span>`).join('')}${moreHtml}</span>`;
 }
-function pgBadge(g){ return `<span class="badge me-1" style="background-color:${groupColor(g)};color:#fff">${esc(g)}</span>`; }
+function openPgPopup(pid){
+  const item = _pgPopupStore[pid];
+  if(!item) return;
+  const chips = item.list.map(g=>`<span class="pg-chip m-1">${esc(g)}</span>`).join('');
+  openModal((item.title ? item.title + ' — ' : '') + (PANEL_LANG === 'en' ? `Policy Groups (${item.list.length})` : `策略组（共 ${item.list.length} 个）`),
+    `<div class="d-flex flex-wrap">${chips}</div>`, null, '关闭');
+}
+function renderCountrySummary(countries, name, owner, sid){
+  if(!countries || !countries.length) return '<span class="text-secondary">—</span>';
+  const top = countries.slice(0, 3).map(c=>esc(c.code)).join(' · ');
+  const rest = countries.length > 3 ? ` +${countries.length - 3}` : '';
+  const unit = PANEL_LANG === 'en' ? `${countries.length}` : `${countries.length} 国`;
+  return `<button type="button" class="pg-more-btn" onclick="openSrcCountriesModal('${esc(owner)}','${esc(sid)}','${esc(name)}')" title="${esc(countries.map(c=>c.code+':'+c.count).join(', '))}">${unit} · ${top}${rest}</button>`;
+}
+function openSrcCountriesModal(owner, sid, name){
+  const fm = (state.fetch_meta || {})[(owner || ME) + ':' + sid] || {};
+  const list = fm.countries || [];
+  const rows = list.map(c=>`<tr><td><strong>${esc(countryLabel(c.code))}</strong></td><td class="text-end">${c.count}</td></tr>`).join('');
+  openModal((name || sid) + (PANEL_LANG === 'en' ? ' — Country Coverage' : ' — 覆盖国家分布'),
+    list.length
+      ? `<div class="table-responsive" style="max-height:360px;overflow:auto"><table class="table table-sm mb-0"><thead><tr><th>地区</th><th class="text-end">节点数</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<div class="text-secondary">暂无地区分布数据</div>',
+    null, '关闭');
+}
+function renderDeltaBadge(delta){
+  if(delta === null || delta === undefined) return '<span class="text-secondary">—</span>';
+  if(delta > 0) return `<span class="badge badge-ok">+${delta}</span>`;
+  if(delta < 0) return `<span class="badge badge-warn">${delta}</span>`;
+  return '<span class="badge badge-muted">0</span>';
+}
 
 // 国家代码 → 中文名（下拉显示如 US美国、JP日本）
 const COUNTRY_ZH = {'JP':'日本','SG':'新加坡','US':'美国','HK':'香港','TW':'台湾','KR':'韩国','GB':'英国','IN':'印度','DE':'德国','FR':'法国','BR':'巴西','MX':'墨西哥','AE':'阿联酋','CA':'加拿大','AU':'澳大利亚','SA':'沙特','IL':'以色列','IT':'意大利','ES':'西班牙','SE':'瑞典','ZA':'南非','VN':'越南','TH':'泰国','MY':'马来西亚','RU':'俄罗斯','PH':'菲律宾','NG':'尼日利亚','TR':'土耳其','AR':'阿根廷','NL':'荷兰','CL':'智利','CH':'瑞士','CO':'哥伦比亚','ID':'印度尼西亚','GR':'希腊'};
 function countryLabel(c){ return c==='NONE' ? '全量' : c + (COUNTRY_ZH[c] || ''); }
 
 function isMine(o){ return !o || o === ME; }
-function ownerBadge(o){ return (o && o !== ME) ? ` <span class="badge text-bg-warning" title="所属用户">${esc(o)}</span>` : ''; }
+function ownerBadge(o){ return (o && o !== ME) ? ` <span class="badge badge-warn" title="所属用户">${esc(o)}</span>` : ''; }
+
+const selectedNodeIds = new Set();
+function toggleNodeSelect(id, checked){
+  if(checked) selectedNodeIds.add(id); else selectedNodeIds.delete(id);
+  updateNodeBulkBar();
+}
+function toggleSelectAllNodes(checked){
+  document.querySelectorAll('.node-chk').forEach(cb=>{
+    cb.checked = checked;
+    if(checked) selectedNodeIds.add(cb.value); else selectedNodeIds.delete(cb.value);
+  });
+  updateNodeBulkBar();
+}
+function clearNodeSelection(){
+  selectedNodeIds.clear();
+  document.querySelectorAll('.node-chk').forEach(cb=>{ cb.checked = false; });
+  const allCb = document.getElementById('nodeCheckAll');
+  if(allCb) allCb.checked = false;
+  updateNodeBulkBar();
+}
+function updateNodeBulkBar(){
+  const bar = document.getElementById('nodeBulkBar');
+  const cntEl = document.getElementById('nodeBulkCount');
+  if(!bar) return;
+  const n = selectedNodeIds.size;
+  bar.classList.toggle('active', n > 0);
+  if(cntEl) cntEl.textContent = PANEL_LANG === 'en' ? `${n} selected` : `已选 ${n} 个`;
+}
+async function batchPersonalAction(action){
+  const ids = [...selectedNodeIds];
+  if(!ids.length) return;
+  const r = await api('/api/nodes/batch', {ids, action});
+  if(r && r.ok){ toast(`已更新 ${r.updated} 个个人节点`); load(); }
+  else toast(r?.error || '操作失败', true);
+}
+function openBatchPersonalGroupModal(){
+  const ids = [...selectedNodeIds];
+  if(!ids.length) return;
+  openModal(`批量调整策略组（已选 ${ids.length} 个个人节点）`,
+    `<div class="mb-3"><label class="form-label">调整方式</label><select class="form-select" id="m_bnode_mode">
+      <option value="set_pgroups">覆盖为所选策略组</option>
+      <option value="add_pgroups">追加所选策略组</option>
+      <option value="remove_pgroups">从所选策略组移除</option>
+    </select></div>
+    <div class="mb-2"><label class="form-label">目标策略组</label>${pgCheckboxes('m-bnode-pg', PUBLIC_PGROUPS)}</div>`,
+    async ()=>{
+      const action = document.getElementById('m_bnode_mode').value;
+      const pgroups = checkedValues('m-bnode-pg');
+      if(action === 'set_pgroups' && !pgroups.length){ toast('请至少选择一个策略组', true); return false; }
+      const r = await api('/api/nodes/batch', {ids, action, pgroups});
+      if(r && r.ok){ toast(`已更新 ${r.updated} 个个人节点`); load(); }
+      else { toast(r?.error || '更新失败', true); return false; }
+    });
+}
+
 function render(){
+  _pgPopupSeq = 0;
   const brows = state.builtin.map((b, i)=>({...b, _i: i}));
   if(builtinSort.key){
     const k = builtinSort.key;
@@ -2605,52 +3159,105 @@ function render(){
   document.getElementById('builtinBody').innerHTML = brows.map((b, i)=>`<tr>
     <td>${i+1}</td>
     <td><strong>${esc(b.label)}</strong></td>
-    <td><code>${esc(b.match)}</code> ${b.source==='link'?'<span class="badge text-bg-primary">链接</span>':b.source==='builtin'?'<span class="badge text-bg-light text-secondary">内置</span>':'<span class="badge text-bg-secondary">内联</span>'}${b.count?` <span class="text-secondary">${b.count} 条</span>`:''}</td>
+    <td><code>${esc(b.match)}</code> ${b.source==='link'?'<span class="badge text-bg-primary">链接</span>':b.source==='builtin'?'<span class="badge badge-muted">内置</span>':'<span class="badge badge-muted">内联</span>'}${b.count?` <span class="text-secondary">${b.count} 条</span>`:''}</td>
     <td>${esc(b.default)}</td>
-    <td>${esc(b.effective)}${b.modified?' <span class="badge text-bg-info">自定义</span>':''}${b.live && b.live!==b.effective?' <span class="text-warning">待构建</span>':''}</td>
+    <td>${esc(b.effective)}${b.modified?' <span class="badge badge-warn">自定义</span>':''}${b.live && b.live!==b.effective?' <span class="badge badge-warn">待构建</span>':''}</td>
     <td><button class="btn btn-outline-primary btn-sm" onclick="openBuiltinModal('${esc(b.key)}')">修改</button></td>
   </tr>`).join('');
   applyBuiltinFilter();
 
+  const mineNodeIds = new Set((state.nodes||[]).filter(n=>isMine(n.owner)).map(n=>n.id));
+  for(const id of [...selectedNodeIds]) if(!mineNodeIds.has(id)) selectedNodeIds.delete(id);
   document.getElementById('nodeBody').innerHTML = sortRows(state.nodes, 'node', {
     enabled: n=>n.enabled ? 1 : 0, name: n=>n.name || '', groups: n=>(n.pgroups||[]).join(','),
   }).map((n)=>{
-    const pgBadges = n.pgroups.length ? collapseCountry(n.pgroups).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const pgSummary = renderPgSummary(collapseCountry(n.pgroups || []), n.name);
     const mine = isMine(n.owner);
+    const chk = mine ? `<input class="form-check-input node-chk" type="checkbox" value="${esc(n.id)}" ${selectedNodeIds.has(n.id)?'checked':''} onchange="toggleNodeSelect('${esc(n.id)}', this.checked)">` : '';
     return `<tr>
-    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleNode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
+    <td>${chk}</td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'badge-ok':'badge-muted'}"${mine?` onclick="toggleNode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
     <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}</td>
-    <td>${pgBadges}</td>
+    <td>${pgSummary}</td>
     <td style="white-space:nowrap">${mine?`
       <button class="btn btn-outline-secondary btn-sm" onclick="openEditNodeModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button>
       <button class="btn btn-outline-danger btn-sm" onclick="delNode('${n.id}')"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
   </tr>`;
   }).join('');
+  updateNodeBulkBar();
 
-  document.getElementById('srcBody').innerHTML = sortRows(state.sources.map((s,i)=>({s, i})), 'src', {
-    idx: p=>p.i, enabled: p=>p.s.enabled ? 1 : 0, name: p=>p.s.name || '',
+  const srcAnomalyEl = document.getElementById('srcAnomalyZone');
+  const failedSrcRows = [];
+  const srcRows = state.sources.map((s,i)=>{
+    const fm = (state.fetch_meta || {})[(s.owner||ME)+':'+s.id];
+    const isErr = s.enabled && fm && fm.ok === false;
+    if(isErr) failedSrcRows.push({s, i, fm});
+    return {s, i, fm, isErr};
+  });
+  if(srcAnomalyEl){
+    if(failedSrcRows.length){
+      srcAnomalyEl.style.display = '';
+      srcAnomalyEl.innerHTML = `<div class="anomaly-banner">
+        ${failedSrcRows.map(({s, i, fm})=>`<div class="anomaly-item">
+          <div style="flex:1;min-width:220px">
+            <strong class="text-danger">${esc(s.name)}${PANEL_LANG === 'en' ? ' fetch failed' : '拉取失败'}</strong>
+            <div class="small text-secondary text-break">${esc(fm.error || '拉取失败')}</div>
+          </div>
+          <div class="d-flex gap-2">
+            ${isMine(s.owner)?`<button type="button" class="btn btn-sm btn-danger" onclick="fetchSource(${i}, this)"><i class="bi bi-arrow-clockwise"></i> 重试</button>`:''}
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="showSourceError('${esc(s.id)}','${esc(s.owner||ME)}')"><i class="bi bi-info-circle"></i> 查看错误</button>
+          </div>
+        </div>`).join('')}
+      </div>`;
+    } else {
+      srcAnomalyEl.style.display = 'none';
+      srcAnomalyEl.innerHTML = '';
+    }
+  }
+
+  document.getElementById('srcBody').innerHTML = sortRows(srcRows, 'src', {
+    status: p=> !p.s.enabled ? 0 : (p.isErr ? 2 : 1),
+    name: p=>p.s.name || '',
+    count: p=> p.fm && p.fm.count != null ? p.fm.count : -1,
+    countries: p=> (p.fm && p.fm.countries ? p.fm.countries.length : -1),
+    last_ok: p=> (p.fm && p.fm.last_ok_time) || '',
+    delta: p=> (p.fm && p.fm.delta !== null && p.fm.delta !== undefined) ? p.fm.delta : -999999,
     groups: p=>(Array.isArray(p.s.pgroups) ? p.s.pgroups : PUBLIC_PGROUPS).join(','),
-    count: p=>{ const fm = (state.fetch_meta || {})[(p.s.owner||ME)+':'+p.s.id]; return fm && fm.count != null ? fm.count : -1; },
-    time: p=>{ const fm = (state.fetch_meta || {})[(p.s.owner||ME)+':'+p.s.id]; return (fm && fm.time) || ''; },
-  }).map(({s, i})=>{
+  }).map(({s, i, fm, isErr})=>{
     const eff = Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
     const ordered = [...PUBLIC_PGROUPS, ...eff.filter(g=>!PUBLIC_PGROUPS.includes(g))];
     const shown = ordered.filter(g=>eff.includes(g));
-    const pgBadges = shown.length ? collapseCountry(shown).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
-    const fm = (state.fetch_meta || {})[(s.owner||ME)+':'+s.id];
+    const pgSummary = renderPgSummary(collapseCountry(shown), s.name);
     const cntCell = fm && fm.count != null ? fm.count : '—';
-    const timeCell = fm ? fmtFetchTime(fm.time) + (fm.ok === false ? ` <span class="text-danger" title="${esc(fm.error||'')}">失败</span>` : '') : '—';
+    const ctryCell = renderCountrySummary(fm && fm.countries, s.name, s.owner||ME, s.id);
+    const lastOkCell = fm && fm.last_ok_time ? fmtFetchTime(fm.last_ok_time) : '—';
+    const deltaCell = renderDeltaBadge(fm ? fm.delta : null);
     const mine = isMine(s.owner);
+    const statusBadge = !s.enabled
+      ? `<span class="badge ${mine?'badge-toggle ':''}badge-muted"${mine?` onclick="toggleSrc(${i})"`:''}>停用</span>`
+      : isErr
+        ? `<span class="badge badge-err badge-toggle" onclick="showSourceError('${esc(s.id)}','${esc(s.owner||ME)}')" title="${esc(fm.error||'')}">拉取失败</span>`
+        : `<span class="badge ${mine?'badge-toggle ':''}badge-ok"${mine?` onclick="toggleSrc(${i})"`:''}>正常</span>`;
+    const errInline = isErr ? `<div class="small text-danger text-break mt-1">${esc(fm.error || '')}</div>` : '';
+    const fetchBtn = mine
+      ? (isErr
+        ? `<button class="btn btn-danger btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-arrow-clockwise"></i> 重试</button>`
+        : `<button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取最新</button>`)
+      : '';
+    const errBtn = isErr
+      ? ` <button class="btn btn-outline-secondary btn-sm" onclick="showSourceError('${esc(s.id)}','${esc(s.owner||ME)}')"><i class="bi bi-info-circle"></i> 查看错误</button>`
+      : '';
     return `<tr>
-    <td>${i+1}</td>
-    <td><span class="badge ${mine?'badge-toggle ':''}${s.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleSrc(${i})"`:''}>${s.enabled?'启用':'停用'}</span></td>
-    <td><strong>${esc(s.name)}</strong>${ownerBadge(s.owner)}</td>
-    <td>${pgBadges}</td>
+    <td>${statusBadge}</td>
+    <td><strong>${esc(s.name)}</strong>${ownerBadge(s.owner)}${errInline}</td>
     <td>${cntCell}</td>
-    <td style="white-space:nowrap">${timeCell}</td>
+    <td>${ctryCell}</td>
+    <td style="white-space:nowrap">${lastOkCell}</td>
+    <td>${deltaCell}</td>
+    <td>${pgSummary}</td>
     <td style="white-space:nowrap">
-      ${mine?`<button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取最新</button>`:''}
+      ${fetchBtn}${errBtn}
       <button class="btn btn-outline-info btn-sm" onclick="window.open(P+'/airport?id='+encodeURIComponent(state.sources[${i}].id),'_blank')"><i class="bi bi-eye"></i> 查看节点</button>
       ${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditSrcModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
       <button class="btn btn-outline-danger btn-sm" onclick="delSrc(${i})"><i class="bi bi-trash"></i> 删除</button>`:''}
@@ -2664,7 +3271,7 @@ function render(){
   }).map(({r, i})=>{
     const mine = isMine(r.owner);
     return `<tr>
-    <td><span class="badge ${mine?'badge-toggle ':''}${r.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleRule(${i})"`:''}>${r.enabled?'启用':'停用'}</span></td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${r.enabled?'badge-ok':'badge-muted'}"${mine?` onclick="toggleRule(${i})"`:''}>${r.enabled?'启用':'停用'}</span></td>
     <td><code>${esc(r.type)}</code></td>
     <td><code>${esc(r.value)}</code>${ownerBadge(r.owner)}</td>
     <td><strong>${esc(r.target)}</strong></td>
@@ -2709,7 +3316,8 @@ async function saveRules(){
 function srcFormHTML(s){
   s = s || {};
   const eff = Array.isArray(s.pgroups) ? s.pgroups : PUBLIC_PGROUPS;
-  return `<div class="mb-3"><label class="form-label">订阅名称</label><input type="text" class="form-control" id="m_s_name" value="${esc(s.name||'')}" placeholder="如: 新订阅"></div>
+  return `<div class="small text-secondary mb-2">影响链路：该机场来源拉取的节点将按此默认加入策略组，构建发布后写入订阅。</div>
+  <div class="mb-3"><label class="form-label">订阅名称</label><input type="text" class="form-control" id="m_s_name" value="${esc(s.name||'')}" placeholder="如: 新订阅"></div>
   <div class="mb-3"><label class="form-label">订阅链接</label><input type="text" class="form-control" id="m_s_url" value="${esc(s.url||'')}" placeholder="https://..."></div>
   <div class="mb-3"><div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_enabled" ${s.enabled!==false?'checked':''}><label class="form-check-label" for="m_s_enabled">启用该订阅源</label></div>
   ${IS_ADMIN ? `<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="m_s_ins" ${s.insecure?'checked':''}><label class="form-check-label" for="m_s_ins">跳过证书</label></div>` : ''}</div>
@@ -3036,10 +3644,13 @@ function delNode(id){
 }
 
 let upnodes = [];
+const selectedUpIds = new Set();
 async function loadUpnodes(){
   const d = await api('/api/upstream_nodes');
   if(!d) return;
   upnodes = d.nodes || [];
+  const validIds = new Set(upnodes.filter(n=>isMine(n.owner)).map(n=>n.id));
+  for(const id of [...selectedUpIds]) if(!validIds.has(id)) selectedUpIds.delete(id);
   // 来源筛选下拉：按节点出现顺序列出订阅源（带节点数），保留当前选择
   const srcSel = document.getElementById('upSource');
   const curSrc = srcSel.value;
@@ -3070,15 +3681,17 @@ function renderUpnodes(){
     region: n=>upDisplayRegion(n), groups: n=>(n.pgroups||[]).join(','),
   });
   document.getElementById('upBody').innerHTML = upnodes.map((n)=>{
-    const pgBadges = n.pgroups.length ? collapseCountry(n.pgroups).map(pgBadge).join('') : '<span class="text-secondary">—</span>';
+    const pgSummary = renderPgSummary(collapseCountry(n.pgroups || []), n.name);
     const mine = isMine(n.owner);
-    return `<tr class="up-row">
-    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'text-bg-success':'text-bg-secondary'}"${mine?` onclick="toggleUpnode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
-    <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}${n.overridden?' <span class="badge text-bg-success">已改</span>':''}</td>
+    const chk = mine ? `<input class="form-check-input up-chk" type="checkbox" value="${esc(n.id)}" ${selectedUpIds.has(n.id)?'checked':''} onchange="toggleUpSelect('${esc(n.id)}', this.checked)">` : '';
+    return `<tr class="up-row" data-id="${esc(n.id)}">
+    <td>${chk}</td>
+    <td><span class="badge ${mine?'badge-toggle ':''}${n.enabled?'badge-ok':'badge-muted'}"${mine?` onclick="toggleUpnode('${n.id}', ${!n.enabled})"`:''}>${n.enabled?'启用':'停用'}</span></td>
+    <td><strong>${esc(n.name)}</strong>${ownerBadge(n.owner)}${n.overridden?' <span class="badge badge-warn">已修改</span>':''}</td>
     <td><code>${esc(n.type)}</code></td>
     <td>${esc(upDisplayRegion(n))}${n.overridden && n.auto_region ? ` <span class="text-secondary small">(自动:${esc(n.auto_region)})</span>` : ''}</td>
-    <td>${pgBadges}</td>
-    <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button>`:''}</td>
+    <td>${pgSummary}</td>
+    <td style="white-space:nowrap">${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditUpModal('${n.id}')"><i class="bi bi-pencil"></i> 编辑</button> <button class="btn ${n.enabled?'btn-outline-danger':'btn-outline-success'} btn-sm" onclick="toggleUpnode('${n.id}', ${!n.enabled})">${n.enabled?'禁用':'启用'}</button>`:''}</td>
   </tr>`;
   }).join('');
   applyUpFilter();
@@ -3101,22 +3714,94 @@ function applyUpFilter(){
     if(hit) shown++;
   });
   document.getElementById('upEmpty').style.display = shown ? 'none' : 'block';
+  updateUpBulkBar();
+}
+function toggleUpSelect(id, checked){
+  if(checked) selectedUpIds.add(id); else selectedUpIds.delete(id);
+  updateUpBulkBar();
+}
+function toggleSelectAllVisibleUp(checked){
+  document.querySelectorAll('#upBody tr.up-row').forEach(tr=>{
+    if(tr.style.display === 'none') return;
+    const cb = tr.querySelector('.up-chk');
+    if(!cb) return;
+    cb.checked = checked;
+    if(checked) selectedUpIds.add(cb.value); else selectedUpIds.delete(cb.value);
+  });
+  updateUpBulkBar();
+}
+function selectAllFilteredUp(){
+  toggleSelectAllVisibleUp(true);
+}
+function clearUpSelection(){
+  selectedUpIds.clear();
+  document.querySelectorAll('.up-chk').forEach(cb=>{ cb.checked = false; });
+  const allCb = document.getElementById('upCheckAll');
+  if(allCb) allCb.checked = false;
+  updateUpBulkBar();
+}
+function updateUpBulkBar(){
+  const bar = document.getElementById('upBulkBar');
+  const cntEl = document.getElementById('upBulkCount');
+  const allCb = document.getElementById('upCheckAll');
+  if(!bar) return;
+  const n = selectedUpIds.size;
+  bar.classList.toggle('active', n > 0);
+  if(cntEl) cntEl.textContent = PANEL_LANG === 'en' ? `${n} selected` : `已选 ${n} 个`;
+  if(allCb){
+    const visCbs = [...document.querySelectorAll('#upBody tr.up-row')].filter(tr=>tr.style.display!=='none').map(tr=>tr.querySelector('.up-chk')).filter(Boolean);
+    allCb.checked = visCbs.length > 0 && visCbs.every(cb=>cb.checked);
+  }
+}
+async function batchUpAction(action){
+  const ids = [...selectedUpIds];
+  if(!ids.length) return;
+  const doRun = async ()=>{
+    const r = await api('/api/upstream_nodes/batch', {ids, action});
+    if(r && r.ok){ toast(`已更新 ${r.updated} 个节点`); await loadUpnodes(); load(); }
+    else toast(r?.error||'操作失败', true);
+  };
+  if(action === 'reset'){
+    confirmModal(`确定将选中的 ${ids.length} 个节点恢复为默认状态与策略组？`, doRun);
+  } else {
+    await doRun();
+  }
+}
+function openBatchUpGroupModal(){
+  const ids = [...selectedUpIds];
+  if(!ids.length) return;
+  openModal(`批量分配策略组（已选 ${ids.length} 个机场节点）`,
+    `<div class="small text-secondary mb-3">修改后保存在节点覆盖规则中，需点击「立即构建并发布订阅」写入最终订阅。</div>
+     <div class="mb-3"><label class="form-label">操作方式</label><select class="form-select" id="m_bup_mode">
+       <option value="set_pgroups">覆盖为所选策略组</option>
+       <option value="add_pgroups">追加所选策略组</option>
+       <option value="remove_pgroups">从所选策略组移除</option>
+     </select></div>
+     <div class="mb-2"><label class="form-label">目标策略组</label>${pgCheckboxes('m-bup-pg', PUBLIC_PGROUPS)}</div>`,
+    async ()=>{
+      const action = document.getElementById('m_bup_mode').value;
+      const pgroups = checkedValues('m-bup-pg');
+      const r = await api('/api/upstream_nodes/batch', {ids, action, pgroups});
+      if(r && r.ok){ toast(`已更新 ${r.updated} 个节点`); await loadUpnodes(); load(); }
+      else { toast(r?.error||'更新失败', true); return false; }
+    });
 }
 async function toggleUpnode(id, enabled){
   const r = await api('/api/upstream_nodes/set', {id, enabled});
-  if(r && r.ok){ toast(enabled?'已启用':'已停用'); loadUpnodes(); } else toast(r?.error||'操作失败', true);
+  if(r && r.ok){ toast(enabled?'已启用':'已停用'); await loadUpnodes(); load(); } else toast(r?.error||'操作失败', true);
 }
 function openEditUpModal(id){
   const n = upnodes.find(x=>x.id===id);
   if(!n) return;
   const info = [`名称：${n.name}`, `协议：${n.type}`, `服务器：${n.server}`, `端口：${n.port}`, `来源：${n.tag}`].join('\n');
   openModal('编辑节点 — ' + n.name,
-    `<div class="mb-3"><label class="form-label">节点信息</label><pre class="logbox border rounded p-2 mb-0">${esc(info)}</pre></div>
+    `<div class="small text-secondary mb-2">影响链路：机场来源（${esc(n.tag)}）→ 当前节点 → 策略组 → 订阅发布</div>
+     <div class="mb-3"><label class="form-label">节点信息</label><pre class="logbox border rounded p-2 mb-0">${esc(info)}</pre></div>
      <div class="mb-3"><label class="form-label">加入的策略组（清空 = 不加入任何组）</label>${pgCheckboxes('m-up-pg', n.pgroups)}</div>`,
     async ()=>{
       const pgroups=checkedValues('m-up-pg');
       const r = await api('/api/upstream_nodes/set', {id, pgroups});
-      if(r && r.ok){ toast(pgroups.length?'策略组已更新':'已移出全部策略组'); loadUpnodes(); } else { toast(r?.error||'更新失败', true); return false; }
+      if(r && r.ok){ toast(pgroups.length?'策略组已更新':'已移出全部策略组'); await loadUpnodes(); load(); } else { toast(r?.error||'更新失败', true); return false; }
     });
 }
 function openAddRuleModal(){
@@ -3324,17 +4009,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
         is_admin = is_admin_user(me)
         domain = CFG.get('domain', 'example.com')
         subs = []
-        token = panel_db.get_user_token(BASE, me)
+        token = panel_db.get_user_token(BASE, me) if tab == 'subs' else None
         if token:
+            clash_url = f"https://{domain}/sub/{token}/clash"
+            clash_scheme = f"clash://install-config?url={urllib.parse.quote(clash_url, safe='')}&name={urllib.parse.quote(me, safe='')}"
+            v2ray_url = f"https://{domain}/sub/{token}/v2ray"
+            v2ray_scheme = f"sub://{base64.urlsafe_b64encode(v2ray_url.encode('utf-8')).decode('ascii').rstrip('=')}?remark={urllib.parse.quote(me, safe='')}"
+            sr_url = f"https://{domain}/sub/{token}/sr/rules"
+            sr_scheme = f"shadowrocket://config/add/{urllib.parse.quote(sr_url, safe='')}"
             subs += [
-                ("我的 Clash 订阅", f"https://{domain}/sub/{token}/clash"),
-                ("我的 V2Ray/Shadowrocket 订阅", f"https://{domain}/sub/{token}/v2ray"),
-                ("我的 Shadowrocket 原生规则 (.conf)", f"https://{domain}/sub/{token}/sr/rules"),
+                {
+                    "label": "我的 Clash 订阅",
+                    "url": clash_url,
+                    "qr": qr_png.make_qr_data_uri(clash_url),
+                    "scheme_label": "Clash 一键导入 (clash://)",
+                    "scheme_url": clash_scheme,
+                    "scheme_qr": qr_png.make_qr_data_uri(clash_scheme),
+                },
+                {
+                    "label": "我的 V2Ray/Shadowrocket 订阅",
+                    "url": v2ray_url,
+                    "qr": qr_png.make_qr_data_uri(v2ray_url),
+                    "scheme_label": "小火箭扫码 (sub://)",
+                    "scheme_url": v2ray_scheme,
+                    "scheme_qr": qr_png.make_qr_data_uri(v2ray_scheme),
+                },
+                {
+                    "label": "我的 Shadowrocket 原生规则 (.conf)",
+                    "url": sr_url,
+                    "qr": qr_png.make_qr_data_uri(sr_url),
+                    "scheme_label": "小火箭配置 (shadowrocket://)",
+                    "scheme_url": sr_scheme,
+                    "scheme_qr": qr_png.make_qr_data_uri(sr_scheme),
+                },
             ]
         # 只展示按用户生成的订阅链接；旧链接/自建链接不再展示（服务端仍可用，避免现有客户端断订）
         html = (APP_HTML.replace('__PREFIX__', PREFIX)
                 .replace('__ACTIVE_TAB__', tab)
-                .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '订阅管理'))
+                .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '运营总览'))
                 .replace('__ME__', js_json(me))
                 .replace('__IS_ADMIN__', 'true' if is_admin else 'false')
                 .replace('__RULE_TYPES__', js_json(VALID_RULE_TYPES))
@@ -3540,9 +4252,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             sources = panel_db.load_sources_list(BASE, scope)
             rules = panel_db.load_custom_rules_list(BASE, scope)
             nodes = [public_node(it) for it in load_nodes(scope)]
+            builtin = builtin_rules(me)
+            fetch_meta = fetch_meta_all(sources)
+            overview = _build_overview(me, sources, nodes, fetch_meta, builtin)
             return self.send_json(200, {'sources': sources, 'rules': rules, 'nodes': nodes,
-                                        'overrides': load_overrides(scope), 'builtin': builtin_rules(me),
-                                        'fetch_meta': fetch_meta_all(sources),
+                                        'overrides': load_overrides(scope), 'builtin': builtin,
+                                        'fetch_meta': fetch_meta, 'overview': overview,
                                         'users': panel_db.load_users_list(BASE) if is_admin else [],
                                         'me': me, 'is_admin': is_admin,
                                         'my_email': panel_db.get_user_email(BASE, me)[0] or '',
@@ -4117,6 +4832,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
             save_nodes(items, me)
             return self.send_json(200, {'ok': True})
 
+        if path == '/api/nodes/batch':
+            raw_ids = data.get('ids') or []
+            ids = {str(x) for x in raw_ids if str(x)}
+            action = str(data.get('action', ''))
+            if not ids or action not in ('enable', 'disable', 'set_pgroups', 'add_pgroups', 'remove_pgroups'):
+                return self.send_json(400, {'error': '无效的批量操作'})
+            valid = set(valid_pgroups_list(me))
+            req_pgs = [g for g in (data.get('pgroups') or []) if g in valid]
+            items = load_nodes(me)
+            updated = 0
+            for it in items:
+                if it.get('id') not in ids:
+                    continue
+                if action in ('enable', 'disable'):
+                    it['enabled'] = (action == 'enable')
+                else:
+                    cur = list(it.get('pgroups') or public_pgroups_list(me))
+                    if action == 'set_pgroups':
+                        nxt = list(dict.fromkeys(req_pgs))
+                    elif action == 'add_pgroups':
+                        nxt = list(dict.fromkeys(cur + req_pgs))
+                    else:
+                        rem = set(req_pgs)
+                        nxt = [g for g in cur if g not in rem]
+                    it['pgroups'] = nxt
+                updated += 1
+            if updated:
+                save_nodes(items, me)
+            return self.send_json(200, {'ok': True, 'updated': updated})
+
         if path == '/api/upstream_nodes/set':
             nid = str(data.get('id', ''))
             nodes, _stats = load_upstream_nodes(BASE, me)
@@ -4171,6 +4916,58 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 del items[nid]
                 save_node_overrides(BASE, items, me)
             return self.send_json(200, {'ok': True})
+
+        if path == '/api/upstream_nodes/batch':
+            raw_ids = data.get('ids') or []
+            ids = [str(x) for x in raw_ids if str(x)]
+            action = str(data.get('action', ''))
+            if not ids or action not in ('enable', 'disable', 'set_pgroups', 'add_pgroups', 'remove_pgroups', 'reset'):
+                return self.send_json(400, {'error': '无效的批量操作'})
+            up_nodes, _stats = load_upstream_nodes(BASE, me)
+            by_id = {n.get('id'): n for n in up_nodes}
+            valid = set(valid_pgroups_list(me))
+            pub_pgs = public_pgroups_list(me)
+            pub_set = set(pub_pgs)
+            req_pgs = [g for g in (data.get('pgroups') or []) if g in valid]
+            items = load_node_overrides(BASE, me)
+            updated = 0
+            for nid in dict.fromkeys(ids):
+                target = by_id.get(nid)
+                if target is None:
+                    continue
+                if action == 'reset':
+                    if nid in items:
+                        del items[nid]
+                        updated += 1
+                    continue
+                ov = dict(items.get(nid) or {})
+                if action in ('enable', 'disable'):
+                    ov['enabled'] = (action == 'enable')
+                else:
+                    cur_pgs = list(target.get('pgroups')) if isinstance(target.get('pgroups'), list) else list(pub_pgs)
+                    if action == 'set_pgroups':
+                        nxt = list(dict.fromkeys(req_pgs))
+                    elif action == 'add_pgroups':
+                        nxt = list(dict.fromkeys(cur_pgs + req_pgs))
+                    else:
+                        rem = set(req_pgs)
+                        nxt = [g for g in cur_pgs if g not in rem]
+                    if set(nxt) == pub_set:
+                        ov.pop('pgroups', None)
+                    else:
+                        ov['pgroups'] = nxt
+                if ov.get('enabled', True) is True and ov.get('groups') is None and ov.get('pgroups') is None:
+                    items.pop(nid, None)
+                else:
+                    entry = {'enabled': bool(ov.get('enabled', True))}
+                    if ov.get('groups') is not None:
+                        entry['groups'] = ov['groups']
+                    if ov.get('pgroups') is not None:
+                        entry['pgroups'] = ov['pgroups']
+                    items[nid] = entry
+                updated += 1
+            save_node_overrides(BASE, items, me)
+            return self.send_json(200, {'ok': True, 'updated': updated})
 
         if path in ('/api/groups/add', '/api/groups/update'):
             def _clean_refs(raw):
