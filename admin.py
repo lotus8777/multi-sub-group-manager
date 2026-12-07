@@ -50,6 +50,43 @@ PREFIX = str(CFG.get('path_prefix', '/panel')).rstrip('/')
 ADMIN_USER = panel_db.ADMIN_USER  # fallback name only; real admin = first registered user
 _OWNER_DEFAULT = object()
 
+AUTH_VERIFY_URL = os.environ.get('AUTH_VERIFY_URL', '').strip()
+AUTH_PUBLIC_URL = os.environ.get('AUTH_PUBLIC_URL', '').strip().rstrip('/')
+SSO_RETURN_ORIGIN = os.environ.get('SSO_RETURN_ORIGIN', '').strip().rstrip('/')
+SSO_COOKIE_DOMAIN = os.environ.get('SSO_COOKIE_DOMAIN', '.1x2y.uk').strip()
+SSO_COOKIE_NAME = os.environ.get('SSO_COOKIE_NAME', 'orbital_sso').strip()
+
+
+def sso_enabled() -> bool:
+    return bool(AUTH_VERIFY_URL and AUTH_PUBLIC_URL)
+
+
+def resolve_sso_local_user(sso_user: dict) -> str | None:
+    if not sso_user:
+        return None
+    uname = str(sso_user.get('username') or '').strip()
+    email = str(sso_user.get('email') or '').strip().lower()
+    local_name = canonical_username(uname) if uname else None
+    if not local_name and email:
+        local_name = panel_db.get_user_by_email(BASE, email)
+    if not local_name:
+        cand = re.sub(r'[^A-Za-z0-9_.-]', '_', uname)[:32]
+        if not cand or len(cand) < 3 or cand.lower() == 'admin':
+            cand = f"sso_{sso_user.get('id') or secrets.token_hex(4)}"
+        local_name = cand
+        if not canonical_username(local_name):
+            pw_hash, salt = make_password_hash(secrets.token_urlsafe(32))
+            created = datetime.now(timezone.utc).isoformat()
+            if not panel_db.create_user(BASE, local_name, pw_hash, created, salt=salt):
+                local_name = canonical_username(local_name) or (panel_db.get_user_by_email(BASE, email) if email else None)
+            else:
+                panel_db.copy_public_groups(BASE, local_name)
+                if email:
+                    panel_db.set_user_email(BASE, local_name, email, True)
+    if not local_name or panel_db.is_disabled(BASE, local_name):
+        return None
+    return local_name
+
 
 def admin_username():
     return panel_db.get_admin_user(BASE)
@@ -751,119 +788,531 @@ def _build_overview(me, sources, nodes, fetch_meta, builtin):
 
 
 def airport_page_html(raw_sid, owner=_OWNER_DEFAULT):
-    """订阅自带分组查看页：展示某订阅源快照里订阅自带的 proxy-groups 及组内节点。
+    """订阅自带分组查看页：展示某订阅源快照里的节点概览、自带分组与节点明细。
     owner=None 表示不限（管理员查看任意用户的源）。"""
     if owner is _OWNER_DEFAULT:
         owner = admin_username()
     sid = re.sub(r'[^a-zA-Z0-9_-]', '', str(raw_sid or ''))
     sources = panel_db.load_sources_list(BASE, owner)
     src = next((s for s in sources if s.get('id') == sid), None)
-    name = src.get('name') if src else sid
+    name = (src.get('name') if src else None) or sid
     esc = html.escape
-    head = ('<!DOCTYPE html><html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{esc(str(name))} · 订阅自带分组</title>'
-            "<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;"
-            "if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}"
-            "document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>"
-            '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">'
-            '<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">'
-            '</head><body><div class="container py-3">')
     snap_owner = (src.get('owner') if src else None) or owner or admin_username()
+
+    page_css = """
+:root{
+  --console-accent:#2563EB;--console-accent-hover:#1D4ED8;
+  --console-accent-soft:rgba(37,99,235,.10);--console-accent-border:rgba(37,99,235,.32);
+  --console-surface:#FFFFFF;--console-surface-alt:#F8FAFC;
+  --console-ok:#16A34A;--console-ok-soft:rgba(22,163,74,.12);
+  --console-err:#DC2626;--console-err-soft:rgba(220,38,38,.12);
+  --console-warn:#D97706;--console-warn-soft:rgba(217,119,6,.14);
+}
+html[data-bs-theme=light]{
+  --bs-body-bg:#F1F5F9;--bs-body-color:#0F172A;
+  --bs-secondary-bg:#E2E8F0;--bs-tertiary-bg:#F8FAFC;
+  --bs-border-color:#CBD5E1;--bs-primary:#2563EB;--bs-primary-rgb:37,99,235;
+}
+html[data-bs-theme=dark]{
+  --console-accent:#3B82F6;--console-accent-hover:#2563EB;
+  --console-accent-soft:rgba(59,130,246,.14);--console-accent-border:rgba(59,130,246,.42);
+  --console-surface:#111B2E;--console-surface-alt:#162033;
+  --console-ok:#22C55E;--console-ok-soft:rgba(34,197,94,.16);
+  --console-err:#EF4444;--console-err-soft:rgba(239,68,68,.16);
+  --console-warn:#F59E0B;--console-warn-soft:rgba(245,158,11,.16);
+  --bs-body-bg:#0B1120;--bs-body-color:#E2E8F0;
+  --bs-secondary-bg:#162033;--bs-tertiary-bg:#111827;--bs-border-color:#243247;
+  --bs-card-bg:#111B2E;--bs-modal-bg:#111B2E;--bs-table-bg:transparent;
+  --bs-primary:#3B82F6;--bs-primary-rgb:59,130,246;
+}
+body{background:var(--bs-body-bg);color:var(--bs-body-color);font-variant-numeric:tabular-nums}
+.btn-primary{--bs-btn-bg:var(--console-accent);--bs-btn-border-color:var(--console-accent);--bs-btn-hover-bg:var(--console-accent-hover);--bs-btn-hover-border-color:var(--console-accent-hover)}
+.btn-outline-primary{--bs-btn-color:var(--console-accent);--bs-btn-border-color:var(--console-accent);--bs-btn-hover-bg:var(--console-accent);--bs-btn-hover-border-color:var(--console-accent)}
+.ap-header{position:sticky;top:0;z-index:1030;background:rgba(241,245,249,.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--bs-border-color);padding:.75rem 1.25rem}
+html[data-bs-theme=dark] .ap-header{background:rgba(11,17,32,.88)}
+.ap-header-inner{max-width:1440px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem}
+.ap-main{max-width:1440px;margin:0 auto;padding:1rem 1.25rem 2.5rem}
+.ap-brand{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.ap-crumb{font-size:.88rem;color:#64748B;display:flex;align-items:center;gap:.4rem}
+html[data-bs-theme=dark] .ap-crumb{color:#94A3B8}
+.circle-btn{width:36px;height:36px;border-radius:10px;border:1px solid var(--bs-border-color);background:var(--console-surface);color:var(--bs-body-color);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-weight:700;font-size:.88rem}
+.circle-btn:hover{color:var(--console-accent);border-color:var(--console-accent-border)}
+.card{border-radius:14px;border:1px solid var(--bs-border-color);background:var(--console-surface);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem}
+@media (max-width:991.98px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi-card{background:var(--console-surface);border:1px solid var(--bs-border-color);border-top:3px solid var(--console-accent);border-radius:12px;padding:.85rem 1rem}
+.kpi-card.kpi-ok{border-top-color:var(--console-ok)}.kpi-card.kpi-err{border-top-color:var(--console-err)}.kpi-card.kpi-warn{border-top-color:var(--console-warn)}
+.kpi-title{font-size:.8rem;color:#64748B;display:flex;align-items:center;justify-content:space-between}
+html[data-bs-theme=dark] .kpi-title{color:#94A3B8}
+.kpi-val{font-size:1.45rem;font-weight:700;margin:.25rem 0 .15rem;line-height:1.25}
+.kpi-val.kpi-val-sm{font-size:1.05rem;line-height:1.45}
+.kpi-sub{font-size:.78rem;color:#64748B}
+html[data-bs-theme=dark] .kpi-sub{color:#94A3B8}
+.badge-ok{background:var(--console-ok-soft);color:var(--console-ok);border:1px solid rgba(34,197,94,.35);font-weight:600}
+.badge-err{background:var(--console-err-soft);color:var(--console-err);border:1px solid rgba(239,68,68,.4);font-weight:600}
+.badge-warn{background:var(--console-warn-soft);color:var(--console-warn);border:1px solid rgba(245,158,11,.4);font-weight:600}
+.badge-muted{background:rgba(148,163,184,.15);color:#94A3B8;border:1px solid rgba(148,163,184,.28);font-weight:500}
+.pill-bar{display:flex;flex-wrap:wrap;gap:.35rem}
+.reg-pill{border:1px solid var(--bs-border-color);background:var(--console-surface-alt);color:var(--bs-body-color);border-radius:999px;padding:.24rem .7rem;font-size:.8rem;cursor:pointer;display:inline-flex;align-items:center;gap:.35rem;transition:all .15s}
+.reg-pill:hover{border-color:var(--console-accent-border);color:var(--console-accent)}
+.reg-pill.active{background:var(--console-accent-soft);border-color:var(--console-accent);color:var(--console-accent);font-weight:600}
+.group-card{overflow:hidden}
+.group-card .card-header{background:var(--console-surface-alt);border-bottom:1px solid var(--bs-border-color)}
+.grp-btn{padding:.75rem 1rem;color:var(--bs-body-color);font-weight:600}
+.grp-btn:hover{background:var(--console-accent-soft)}
+.grp-chev{transition:transform .2s}
+button.collapsed .grp-chev{transform:rotate(-90deg)}
+.node-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:.55rem}
+.node-card{display:flex;align-items:center;justify-content:space-between;gap:.45rem;width:100%;text-align:left;padding:.5rem .7rem;border-radius:10px;border:1px solid var(--bs-border-color);background:var(--console-surface-alt);color:var(--bs-body-color);cursor:pointer;transition:border-color .15s,background .15s,transform .1s}
+.node-card:hover{border-color:var(--console-accent);background:var(--console-accent-soft);transform:translateY(-1px)}
+.node-main{display:flex;align-items:center;gap:.4rem;min-width:0;flex:1}
+.node-reg{flex:0 0 auto;font-size:.7rem;font-weight:700;padding:.1rem .38rem;border-radius:5px;background:var(--console-accent-soft);color:var(--console-accent);border:1px solid var(--console-accent-border)}
+.node-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.86rem;font-weight:500}
+.node-proto{flex:0 0 auto;font-size:.7rem;font-family:var(--bs-font-monospace);padding:.1rem .4rem;border-radius:5px;background:rgba(148,163,184,.14);color:#94A3B8}
+.ref-chip{display:inline-flex;align-items:center;gap:.35rem;padding:.45rem .7rem;border-radius:10px;border:1px dashed var(--bs-border-color);background:transparent;color:#94A3B8;font-size:.82rem}
+.pg-chip{display:inline-block;padding:.12rem .42rem;border-radius:6px;font-size:.74rem;background:var(--console-surface-alt);border:1px solid var(--bs-border-color);white-space:nowrap}
+pre.logbox{max-height:260px;overflow:auto;white-space:pre-wrap;font-size:.82rem}
+"""
+
+    head = (
+        '<!DOCTYPE html><html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{esc(str(name))} · 机场快照详情</title>'
+        "<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;"
+        "if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}"
+        "document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>"
+        '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">'
+        '<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">'
+        f'<style>{page_css}</style></head><body>'
+        '<header class="ap-header"><div class="ap-header-inner">'
+        '<div class="ap-brand">'
+        f'<a class="btn btn-sm btn-outline-secondary" href="{esc(PREFIX)}/sources"><i class="bi bi-arrow-left"></i> 返回机场来源</a>'
+        '<div class="ap-crumb">'
+        f'<a class="text-decoration-none" href="{esc(PREFIX)}/sources">机场来源</a>'
+        '<span>/</span>'
+        f'<strong class="text-body">{esc(str(name))}</strong>'
+        '<span>· 快照节点与自带分组</span>'
+        '</div></div>'
+        '<div class="d-flex align-items-center gap-2">'
+        f'<a class="btn btn-sm btn-outline-primary" href="{esc(PREFIX)}/upnodes"><i class="bi bi-hdd-stack"></i> 机场节点管理</a>'
+        '<button type="button" class="circle-btn" onclick="cycleTheme()" title="主题：自动 / 浅色 / 深色（点击切换）"><span id="themeCycleIcon">A</span></button>'
+        '</div></div></header><main class="ap-main">'
+    )
+    theme_js = (
+        "<script>"
+        "function themeEffective(m){if(m==='auto'){var h=new Date().getHours();return(h>=6&&h<18)?'light':'dark';}return m;}"
+        "function applyThemeMode(){var m=localStorage.getItem('panelTheme')||'auto';"
+        "document.documentElement.setAttribute('data-bs-theme',themeEffective(m));"
+        "var ti=document.getElementById('themeCycleIcon');"
+        "if(ti)ti.innerHTML=m==='auto'?'A':m==='light'?'<i class=\"bi bi-sun\"></i>':'<i class=\"bi bi-moon\"></i>';}"
+        "function cycleTheme(){var ms=['auto','light','dark'],c=localStorage.getItem('panelTheme')||'auto';"
+        "localStorage.setItem('panelTheme',ms[(ms.indexOf(c)+1)%3]);applyThemeMode();}"
+        "applyThemeMode();"
+        "</script>"
+    )
+
     snap = BASE / '_subs' / f'{snap_owner}__{sid}.yaml'
     if not snap.exists():
-        return (head + f'<h4>{esc(str(name))}</h4><div class="alert alert-warning">'
-                '还没有这个订阅源的快照，先在面板里点「拉取最新」或构建一次。</div></div></body></html>')
+        return (
+            head
+            + f'<div class="card"><div class="card-body"><h5 class="mb-2">{esc(str(name))}</h5>'
+            '<div class="alert alert-warning mb-3"><i class="bi bi-exclamation-triangle"></i> 还没有这个订阅源的快照，请先在「机场来源」点击「拉取」或构建一次。</div>'
+            f'<a class="btn btn-primary" href="{esc(PREFIX)}/sources"><i class="bi bi-arrow-left"></i> 返回机场来源</a>'
+            '</div></div></main>' + theme_js + '</body></html>'
+        )
     try:
         data = yaml.safe_load(snap.read_text(encoding='utf-8')) or {}
     except Exception as e:
-        return (head + f'<h4>{esc(str(name))}</h4><div class="alert alert-danger">'
-                f'快照解析失败：{esc(str(e)[:200])}</div></div></body></html>')
-    proxies = data.get('proxies') or []
-    groups = data.get('proxy-groups') or []
-    by_name = {str(p.get('name')): p for p in proxies if isinstance(p, dict)}
+        return (
+            head
+            + f'<div class="card"><div class="card-body"><h5 class="mb-2">{esc(str(name))}</h5>'
+            f'<div class="alert alert-danger mb-3"><i class="bi bi-x-octagon"></i> 快照解析失败：{esc(str(e)[:200])}</div>'
+            f'<a class="btn btn-primary" href="{esc(PREFIX)}/sources"><i class="bi bi-arrow-left"></i> 返回机场来源</a>'
+            '</div></div></main>' + theme_js + '</body></html>'
+        )
+
+    proxies = [p for p in (data.get('proxies') or []) if isinstance(p, dict)]
+    groups = [g for g in (data.get('proxy-groups') or []) if isinstance(g, dict)]
+    by_name = {str(p.get('name')): p for p in proxies if p.get('name')}
     from datetime import timedelta
     mtime = datetime.fromtimestamp(snap.stat().st_mtime, tz=timezone(timedelta(hours=8)))
-    grouped = set()
+    fm = load_fetch_meta(snap_owner).get(sid) or {}
 
-    def member_chip(m, idx):
-        m = str(m)
-        if m in by_name:
-            grouped.add(m)
-        return (f'<div class="node-chip border rounded px-2 py-1" data-name="{esc(m)}" data-idx="{idx}" '
-                f'title="{esc(m)}">{esc(m)}</div>')
+    proto_counts = {}
+    reg_counts = {}
+    node_groups = {}
+    for p in proxies:
+        pname = str(p.get('name') or '')
+        ptype = str(p.get('type') or 'unknown')
+        proto_counts[ptype] = proto_counts.get(ptype, 0) + 1
+        reg = region_of(pname) or 'OTHER'
+        reg_counts[reg] = reg_counts.get(reg, 0) + 1
+        node_groups[pname] = []
+
+    grouped = set()
+    for g in groups:
+        gn = str(g.get('name') or '')
+        for m in (g.get('proxies') or []):
+            ms = str(m)
+            if ms in by_name:
+                grouped.add(ms)
+                node_groups.setdefault(ms, []).append(gn)
+
+    ungrouped = [str(p.get('name')) for p in proxies if p.get('name') and str(p.get('name')) not in grouped]
+    sorted_protos = sorted(proto_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    sorted_regs = sorted(reg_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+    # Sanitized node metadata for Node Detail Modal & Flat Table View
+    _SAFE_EXTRA_KEYS = ('network', 'tls', 'sni', 'servername', 'udp', 'cipher', 'alpn', 'flow', 'client-fingerprint', 'skip-cert-verify')
+    node_meta = {}
+    flat_nodes = []
+    for idx_n, p in enumerate(proxies):
+        pname = str(p.get('name') or '')
+        ptype = str(p.get('type') or '')
+        preg = region_of(pname) or 'OTHER'
+        srv = str(p.get('server') or '')
+        prt = str(p.get('port') or '')
+        summary_dict = {'name': pname, 'type': ptype, 'server': srv, 'port': p.get('port')}
+        for k in _SAFE_EXTRA_KEYS:
+            if k in p and p[k] is not None:
+                summary_dict[k] = p[k]
+        rec = {
+            'idx': idx_n,
+            'name': pname,
+            'type': ptype,
+            'region': preg,
+            'server': srv,
+            'port': prt,
+            'groups': node_groups.get(pname, []),
+            'yaml': yaml.safe_dump(summary_dict, allow_unicode=True, sort_keys=False),
+        }
+        node_meta[pname] = rec
+        flat_nodes.append(rec)
+
+    def member_item(m, idx):
+        ms = str(m)
+        if ms in by_name:
+            p = by_name[ms]
+            ptype = str(p.get('type') or '')
+            preg = region_of(ms) or 'OTHER'
+            srv = str(p.get('server') or '')
+            reg_badge = f'<span class="node-reg">{esc(preg)}</span>' if preg != 'OTHER' else '<span class="node-reg">—</span>'
+            return (
+                f'<button type="button" class="node-card" data-kind="node" '
+                f'data-name="{esc(ms)}" data-proto="{esc(ptype)}" data-region="{esc(preg)}" '
+                f'data-server="{esc(srv)}" data-idx="{idx}" title="{esc(ms)}" '
+                f'onclick="openNodeDetail(this.dataset.name)">'
+                f'<span class="node-main">{reg_badge}<span class="node-name">{esc(ms)}</span></span>'
+                f'<span class="node-proto">{esc(ptype)}</span></button>'
+            )
+        icon = 'bi-shield-check' if ms == 'DIRECT' else 'bi-slash-circle' if ms.startswith('REJECT') else 'bi-arrow-return-right'
+        return (
+            f'<span class="ref-chip" data-kind="ref" data-name="{esc(ms)}" data-proto="" data-region="" '
+            f'data-server="" data-idx="{idx}" title="{esc(ms)}">'
+            f'<i class="bi {icon}"></i><span class="node-name">{esc(ms)}</span></span>'
+        )
 
     def group_card(idx, gname, gtype, members, use, expanded):
-        chips = ''.join(member_chip(m, i) for i, m in enumerate(members))
+        chips = ''.join(member_item(m, i) for i, m in enumerate(members))
         if use:
-            chips += (f'<div class="w-100 text-secondary small">使用 proxy-provider：'
+            chips += (f'<div class="text-secondary small mt-2">使用 proxy-provider：'
                       f'{esc(", ".join(str(u) for u in use))}</div>')
         if not chips:
             chips = '<div class="text-secondary small">（无成员列表）</div>'
         show = ' show' if expanded else ''
         collapsed = '' if expanded else ' collapsed'
+        type_badge = f'<span class="badge badge-muted me-2">{esc(str(gtype))}</span>' if gtype else ''
         return (
-            f'<div class="card mb-3 group-card">'
-            f'<div class="card-header p-0"><button class="btn w-100 text-start d-flex justify-content-between align-items-center{collapsed}" '
+            f'<div class="card mb-3 group-card" data-total="{len(members)}">'
+            f'<div class="card-header p-0"><button class="btn w-100 text-start d-flex justify-content-between align-items-center grp-btn{collapsed}" '
             f'type="button" data-bs-toggle="collapse" data-bs-target="#grp-{idx}" aria-expanded="{str(expanded).lower()}">'
-            f'<span><i class="bi bi-chevron-down me-1 grp-chev"></i><strong>{esc(str(gname))}</strong></span>'
-            f'<span><span class="badge text-bg-primary me-1">{esc(str(gtype))}</span>'
-            f'<span class="text-secondary small">{len(members)} 个</span></span></button></div>'
-            f'<div class="collapse{show}" id="grp-{idx}"><div class="card-body p-2">'
-            f'<div class="d-flex flex-wrap gap-2 chips-wrap">{chips}</div></div></div></div>')
+            f'<span><i class="bi bi-chevron-down me-2 grp-chev"></i>{esc(str(gname))}</span>'
+            f'<span class="d-flex align-items-center">{type_badge}'
+            f'<span class="badge badge-ok grp-count">{len(members)} 个</span></span></button></div>'
+            f'<div class="collapse{show}" id="grp-{idx}"><div class="card-body p-3">'
+            f'<div class="node-grid chips-wrap">{chips}</div></div></div></div>'
+        )
 
     cards = []
     gi = 0
     for g in groups:
-        if not isinstance(g, dict):
-            continue
         cards.append(group_card(gi, g.get('name', ''), g.get('type', ''),
                                 g.get('proxies') or [], g.get('use') or [], gi == 0))
         gi += 1
-    ungrouped = [str(p.get('name')) for p in proxies if isinstance(p, dict) and str(p.get('name')) not in grouped]
     if ungrouped:
         cards.append(group_card(gi, '未分组节点', '', ungrouped, [], gi == 0))
-    page_js = ("<script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\" integrity=\"sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz\" crossorigin=\"anonymous\"></script>"
-               "<script>"
-               "function setAll(open){document.querySelectorAll('.group-card .collapse').forEach(function(el){"
-               "bootstrap.Collapse.getOrCreateInstance(el,{toggle:false})[open?'show':'hide']();});}"
-               "function filterNodes(q){q=q.trim().toLowerCase();"
-               "document.querySelectorAll('.group-card').forEach(function(c){var any=false;"
-               "c.querySelectorAll('.node-chip').forEach(function(r){"
-               "var show=!q||r.textContent.toLowerCase().includes(q);"
-               "r.style.display=show?'':'none';if(show)any=true;});"
-               "c.style.display=any?'':'none';"
-               "if(q&&any){var el=c.querySelector('.collapse');"
-               "bootstrap.Collapse.getOrCreateInstance(el,{toggle:false}).show();}});}"
-               "function sortNodes(mode){"
-               "document.querySelectorAll('.chips-wrap').forEach(function(w){"
-               "var chips=[...w.querySelectorAll('.node-chip')];"
-               "chips.sort(function(a,b){var x=a.dataset.name,y=b.dataset.name;"
-               "if(mode==='name-asc')return x.localeCompare(y,'zh-Hans-CN',{numeric:true});"
-               "if(mode==='name-desc')return y.localeCompare(x,'zh-Hans-CN',{numeric:true});"
-               "if(mode==='len-asc')return x.length-y.length||x.localeCompare(y,'zh-Hans-CN',{numeric:true});"
-               "if(mode==='len-desc')return y.length-x.length||x.localeCompare(y,'zh-Hans-CN',{numeric:true});"
-               "return (+a.dataset.idx)-(+b.dataset.idx);});"
-               "chips.forEach(function(c){w.appendChild(c);});});}"
-               "</script>"
-               "<style>.grp-chev{transition:transform .2s}"
-               "button.collapsed .grp-chev{transform:rotate(-90deg)}"
-               ".node-chip{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>")
-    return (head
-            + f'<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">'
-              f'<h4 class="mb-0"><i class="bi bi-diagram-3"></i> {esc(str(name))} · 订阅自带分组</h4>'
-              f'<span class="text-secondary small">{len(proxies)} 个节点 · {len(groups)} 个分组 · '
-              f'快照时间 {mtime.strftime("%Y-%m-%d %H:%M")}（北京时间）</span></div>'
-              '<div class="d-flex gap-2 mb-3 flex-wrap"><div class="input-group flex-grow-1" style="min-width:200px">'
-              '<span class="input-group-text"><i class="bi bi-search"></i></span>'
-              '<input class="form-control" placeholder="筛选节点…" oninput="filterNodes(this.value)"></div>'
-              '<select class="form-select w-auto" onchange="sortNodes(this.value)" title="节点排序">'
-              '<option value="orig">原始顺序</option><option value="name-asc">名称 A→Z</option>'
-              '<option value="name-desc">名称 Z→A</option><option value="len-asc">长度短→长</option>'
-              '<option value="len-desc">长度长→短</option></select>'
-              '<button class="btn btn-outline-secondary text-nowrap" onclick="setAll(true)">全部展开</button>'
-              '<button class="btn btn-outline-secondary text-nowrap" onclick="setAll(false)">全部收起</button></div>'
-            + ''.join(cards) + page_js + '</div></body></html>')
+
+    proto_top = ' · '.join(f'{esc(k)} {v}' for k, v in sorted_protos[:3]) or '—'
+    reg_only = [(k, v) for k, v in sorted_regs if k != 'OTHER']
+    reg_top = ' · '.join(esc(k) for k, _ in reg_only[:4]) or '—'
+    fetch_ok = fm.get('ok')
+    status_cls = 'kpi-err' if fetch_ok is False else 'kpi-ok'
+    status_badge = (
+        '<span class="badge badge-err">最近拉取失败</span>' if fetch_ok is False
+        else '<span class="badge badge-ok">快照正常</span>'
+    )
+    proto_opts = '<option value="all">全部协议</option>' + ''.join(
+        f'<option value="{esc(k)}">{esc(k)}（{v}）</option>' for k, v in sorted_protos
+    )
+    reg_opts = '<option value="all">全部地区</option>' + ''.join(
+        f'<option value="{esc(k)}">{esc("其他/未识别" if k == "OTHER" else k)}（{v}）</option>' for k, v in sorted_regs
+    )
+    pill_items = [('all', f'全部 ({len(proxies)})')] + [
+        (k, f'{"其他" if k == "OTHER" else k} ({v})') for k, v in sorted_regs[:12]
+    ]
+    pills_html = ''.join(
+        f'<button type="button" class="reg-pill{" active" if k == "all" else ""}" data-reg="{esc(k)}" onclick="selectRegion(\'{esc(k)}\')">{esc(lbl)}</button>'
+        for k, lbl in pill_items
+    )
+
+    kpis_html = (
+        '<div class="kpi-grid mb-3">'
+        '<div class="kpi-card kpi-ok">'
+        '<div class="kpi-title"><span>快照节点数</span><i class="bi bi-hdd-network"></i></div>'
+        f'<div class="kpi-val">{len(proxies)}</div>'
+        f'<div class="kpi-sub">{proto_top}</div></div>'
+        '<div class="kpi-card">'
+        '<div class="kpi-title"><span>覆盖地区</span><i class="bi bi-globe2"></i></div>'
+        f'<div class="kpi-val">{len(reg_only)} <span class="fs-6 fw-normal text-secondary">个地区</span></div>'
+        f'<div class="kpi-sub">{reg_top}</div></div>'
+        '<div class="kpi-card">'
+        '<div class="kpi-title"><span>自带分组</span><i class="bi bi-diagram-3"></i></div>'
+        f'<div class="kpi-val">{len(groups)}</div>'
+        f'<div class="kpi-sub">{"未分组 " + str(len(ungrouped)) + " 个" if ungrouped else "全部节点均已分组"}</div></div>'
+        f'<div class="kpi-card {status_cls}">'
+        '<div class="kpi-title"><span>快照时间</span><i class="bi bi-clock-history"></i></div>'
+        f'<div class="kpi-val kpi-val-sm">{mtime.strftime("%Y-%m-%d %H:%M")}</div>'
+        f'<div class="kpi-sub d-flex align-items-center gap-2">{status_badge}<span>北京时间</span></div></div>'
+        '</div>'
+    )
+
+    filter_bar = (
+        '<div class="card mb-3"><div class="card-body p-3">'
+        '<div class="d-flex flex-wrap gap-2 align-items-center mb-2">'
+        '<div class="input-group flex-grow-1" style="min-width:220px">'
+        '<span class="input-group-text"><i class="bi bi-search"></i></span>'
+        '<input id="apSearch" class="form-control" placeholder="筛选：节点名称 / 协议 / 服务器 / 地区…" oninput="applyFilters()"></div>'
+        f'<select id="apProto" class="form-select w-auto" onchange="applyFilters()">{proto_opts}</select>'
+        f'<select id="apRegion" class="form-select w-auto" onchange="selectRegion(this.value)">{reg_opts}</select>'
+        '<select id="apSort" class="form-select w-auto" onchange="sortAll(this.value)" title="节点排序">'
+        '<option value="orig">原始顺序</option><option value="name-asc">名称 A→Z</option>'
+        '<option value="name-desc">名称 Z→A</option><option value="len-asc">长度短→长</option>'
+        '<option value="len-desc">长度长→短</option></select>'
+        '<div class="btn-group" role="group">'
+        '<button type="button" class="btn btn-primary" id="btnViewGroups" onclick="setView(\'groups\')"><i class="bi bi-diagram-3"></i> 按自带分组</button>'
+        '<button type="button" class="btn btn-outline-secondary" id="btnViewTable" onclick="setView(\'table\')"><i class="bi bi-table"></i> 节点明细表</button>'
+        '</div>'
+        '<div id="grpCollapseBtns" class="d-flex gap-2">'
+        '<button type="button" class="btn btn-outline-secondary text-nowrap" onclick="setAll(true)">全部展开</button>'
+        '<button type="button" class="btn btn-outline-secondary text-nowrap" onclick="setAll(false)">全部收起</button>'
+        '</div></div>'
+        f'<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">'
+        f'<div class="pill-bar" id="regPills">{pills_html}</div>'
+        f'<div class="small text-secondary" id="filterStats">显示 {len(proxies)} / {len(proxies)} 个节点</div>'
+        '</div></div></div>'
+    )
+
+    modal_and_toast = (
+        '<div class="modal fade" id="nodeModal" tabindex="-1" aria-hidden="true">'
+        '<div class="modal-dialog"><div class="modal-content">'
+        '<div class="modal-header"><h5 class="modal-title" id="nmTitle">节点详情</h5>'
+        '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
+        '<div class="modal-body" id="nmBody"></div>'
+        '<div class="modal-footer">'
+        '<button type="button" class="btn btn-outline-secondary" onclick="copyCurrentNode()"><i class="bi bi-clipboard"></i> 复制节点名称</button>'
+        '<button type="button" class="btn btn-primary" data-bs-dismiss="modal">关闭</button>'
+        '</div></div></div></div>'
+        '<div class="toast-container position-fixed bottom-0 end-0 p-3">'
+        '<div id="apToast" class="toast align-items-center text-bg-success border-0" role="alert" aria-live="assertive" aria-atomic="true">'
+        '<div class="d-flex"><div class="toast-body" id="apToastBody"></div>'
+        '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>'
+        '</div></div></div>'
+    )
+
+    table_view = (
+        '<div id="tableView" class="card mb-3" style="display:none"><div class="card-body p-0">'
+        '<div class="table-responsive"><table class="table table-hover align-middle mb-0">'
+        '<thead><tr><th style="width:52px">#</th><th>节点名称</th><th>协议</th><th>地区</th><th>服务器:端口</th><th>自带分组</th><th>操作</th></tr></thead>'
+        '<tbody id="apTableBody"></tbody></table></div></div></div>'
+    )
+
+    page_js = (
+        "<script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\" integrity=\"sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz\" crossorigin=\"anonymous\"></script>"
+        + theme_js
+        + "<script>"
+        + f"const NODE_META = {js_json(node_meta)};\n"
+        + f"const FLAT_NODES = {js_json(flat_nodes)};\n"
+        + r"""
+let currentView = 'groups';
+let currentSort = 'orig';
+let _curNodeName = '';
+let _nodeModal = null;
+
+function esc(s){ return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function showToast(msg){
+  const el = document.getElementById('apToast');
+  document.getElementById('apToastBody').textContent = msg;
+  bootstrap.Toast.getOrCreateInstance(el, {delay:2000}).show();
+}
+function copyText(txt){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(()=>showToast('已复制：' + txt)).catch(()=>{});
+  }
+}
+function copyCurrentNode(){ if(_curNodeName) copyText(_curNodeName); }
+function openNodeDetail(name){
+  const n = NODE_META[name];
+  if(!n) return;
+  _curNodeName = n.name;
+  document.getElementById('nmTitle').textContent = n.name;
+  const grps = (n.groups && n.groups.length)
+    ? n.groups.map(g=>`<span class="pg-chip me-1 mb-1">${esc(g)}</span>`).join('')
+    : '<span class="text-secondary small">未加入任何自带分组</span>';
+  document.getElementById('nmBody').innerHTML = `
+    <div class="row g-2 small mb-3">
+      <div class="col-4 text-secondary">协议</div><div class="col-8"><code>${esc(n.type)}</code></div>
+      <div class="col-4 text-secondary">地区</div><div class="col-8"><strong>${esc(n.region === 'OTHER' ? '其他/未识别' : n.region)}</strong></div>
+      <div class="col-4 text-secondary">服务器</div><div class="col-8"><code>${esc(n.server)}:${esc(n.port)}</code></div>
+      <div class="col-4 text-secondary">自带分组</div><div class="col-8">${grps}</div>
+    </div>
+    <div class="small text-secondary mb-1">配置摘要（已脱敏）</div>
+    <pre class="logbox border rounded p-2 mb-0">${esc(n.yaml)}</pre>`;
+  if(!_nodeModal) _nodeModal = new bootstrap.Modal(document.getElementById('nodeModal'));
+  _nodeModal.show();
+}
+function setAll(open){
+  document.querySelectorAll('.group-card .collapse').forEach(el=>{
+    bootstrap.Collapse.getOrCreateInstance(el, {toggle:false})[open ? 'show' : 'hide']();
+  });
+}
+function setView(v){
+  currentView = v;
+  document.getElementById('groupsView').style.display = v === 'groups' ? '' : 'none';
+  document.getElementById('tableView').style.display = v === 'table' ? '' : 'none';
+  document.getElementById('grpCollapseBtns').style.display = v === 'groups' ? 'flex' : 'none';
+  const bg = document.getElementById('btnViewGroups'), bt = document.getElementById('btnViewTable');
+  bg.className = 'btn ' + (v === 'groups' ? 'btn-primary' : 'btn-outline-secondary');
+  bt.className = 'btn ' + (v === 'table' ? 'btn-primary' : 'btn-outline-secondary');
+  if(v === 'table') renderTable();
+}
+function selectRegion(code){
+  const sel = document.getElementById('apRegion');
+  if(sel) sel.value = code;
+  document.querySelectorAll('#regPills .reg-pill').forEach(btn=>{
+    btn.classList.toggle('active', btn.dataset.reg === code);
+  });
+  applyFilters();
+}
+function nodeMatches(name, proto, reg, server, q, pf, rf){
+  if(pf !== 'all' && proto !== pf) return false;
+  if(rf !== 'all' && reg !== rf) return false;
+  if(!q) return true;
+  return (name + ' ' + proto + ' ' + reg + ' ' + server).toLowerCase().includes(q);
+}
+function applyFilters(){
+  const q = (document.getElementById('apSearch').value || '').trim().toLowerCase();
+  const pf = document.getElementById('apProto').value;
+  const rf = document.getElementById('apRegion').value;
+  const filtering = !!(q || pf !== 'all' || rf !== 'all');
+  const seenNodes = new Set();
+  document.querySelectorAll('.group-card').forEach(c=>{
+    let shown = 0;
+    const total = +(c.dataset.total || 0);
+    c.querySelectorAll('[data-kind]').forEach(el=>{
+      const kind = el.dataset.kind;
+      const name = el.dataset.name || '';
+      const proto = el.dataset.proto || '';
+      const reg = el.dataset.region || '';
+      const srv = el.dataset.server || '';
+      let ok = false;
+      if(kind === 'node'){
+        ok = nodeMatches(name, proto, reg, srv, q, pf, rf);
+        if(ok) seenNodes.add(name);
+      } else {
+        ok = (pf === 'all' && rf === 'all') && (!q || name.toLowerCase().includes(q));
+      }
+      el.style.display = ok ? '' : 'none';
+      if(ok) shown++;
+    });
+    c.style.display = (!filtering || shown > 0) ? '' : 'none';
+    const badge = c.querySelector('.grp-count');
+    if(badge) badge.textContent = filtering ? `${shown} / ${total} 个` : `${total} 个`;
+    if(filtering && shown > 0){
+      const col = c.querySelector('.collapse');
+      if(col) bootstrap.Collapse.getOrCreateInstance(col, {toggle:false}).show();
+    }
+  });
+  const matchedFlat = FLAT_NODES.filter(n=>nodeMatches(n.name, n.type, n.region, n.server, q, pf, rf));
+  const statsEl = document.getElementById('filterStats');
+  if(statsEl) statsEl.textContent = `显示 ${matchedFlat.length} / ${FLAT_NODES.length} 个节点`;
+  if(currentView === 'table') renderTable(matchedFlat);
+}
+function cmpNodes(a, b, mode){
+  if(mode === 'name-asc') return a.name.localeCompare(b.name, 'zh-Hans-CN', {numeric:true});
+  if(mode === 'name-desc') return b.name.localeCompare(a.name, 'zh-Hans-CN', {numeric:true});
+  if(mode === 'len-asc') return a.name.length - b.name.length || a.name.localeCompare(b.name, 'zh-Hans-CN', {numeric:true});
+  if(mode === 'len-desc') return b.name.length - a.name.length || a.name.localeCompare(b.name, 'zh-Hans-CN', {numeric:true});
+  return a.idx - b.idx;
+}
+function sortAll(mode){
+  currentSort = mode;
+  document.querySelectorAll('.chips-wrap').forEach(w=>{
+    const items = [...w.querySelectorAll('[data-kind]')];
+    items.sort((a, b)=>cmpNodes(
+      {name: a.dataset.name||'', idx: +(a.dataset.idx||0)},
+      {name: b.dataset.name||'', idx: +(b.dataset.idx||0)},
+      mode
+    ));
+    items.forEach(el=>w.appendChild(el));
+  });
+  if(currentView === 'table') renderTable();
+}
+function renderTable(filtered){
+  const q = (document.getElementById('apSearch').value || '').trim().toLowerCase();
+  const pf = document.getElementById('apProto').value;
+  const rf = document.getElementById('apRegion').value;
+  const rows = (filtered || FLAT_NODES.filter(n=>nodeMatches(n.name, n.type, n.region, n.server, q, pf, rf)))
+    .slice().sort((a, b)=>cmpNodes(a, b, currentSort));
+  const tb = document.getElementById('apTableBody');
+  if(!tb) return;
+  if(!rows.length){
+    tb.innerHTML = '<tr><td colspan="7" class="text-center text-secondary py-4">没有匹配的节点</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map((n, i)=>{
+    const gs = n.groups || [];
+    const grpHtml = gs.length
+      ? gs.slice(0, 2).map(g=>`<span class="pg-chip me-1">${esc(g)}</span>`).join('') + (gs.length > 2 ? `<span class="badge badge-muted">+${gs.length - 2}</span>` : '')
+      : '<span class="text-secondary">—</span>';
+    const regDisp = n.region === 'OTHER' ? '—' : esc(n.region);
+    return `<tr>
+      <td class="text-secondary">${i + 1}</td>
+      <td><button type="button" class="btn btn-link p-0 text-start text-decoration-none fw-semibold" data-name="${esc(n.name)}" onclick="openNodeDetail(this.dataset.name)">${esc(n.name)}</button></td>
+      <td><code>${esc(n.type)}</code></td>
+      <td><span class="node-reg">${regDisp}</span></td>
+      <td class="small font-monospace text-secondary">${esc(n.server)}:${esc(n.port)}</td>
+      <td>${grpHtml}</td>
+      <td style="white-space:nowrap">
+        <button type="button" class="btn btn-sm btn-outline-primary" data-name="${esc(n.name)}" onclick="openNodeDetail(this.dataset.name)">详情</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-name="${esc(n.name)}" onclick="copyText(this.dataset.name)"><i class="bi bi-clipboard"></i></button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+</script>"""
+    )
+
+    return (
+        head
+        + kpis_html
+        + filter_bar
+        + '<div id="groupsView">' + ''.join(cards) + '</div>'
+        + table_view
+        + modal_and_toast
+        + '</main>'
+        + page_js
+        + '</body></html>'
+    )
 
 
 def parse_session(token: str):
@@ -1820,9 +2269,10 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
         <li id="menuAdminRegCodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
         <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
-        <li><a class="dropdown-item" href="__PREFIX__/account"><i class="bi bi-person-vcard"></i> 账户信息</a></li>
-        <li><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
-        <li><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
+        <li id="menuSsoCenter" style="display:none"><a class="dropdown-item" id="menuSsoCenterLink" href="#"><i class="bi bi-shield-lock"></i> 统一账号中心</a></li>
+        <li id="menuAccount"><a class="dropdown-item" href="__PREFIX__/account"><i class="bi bi-person-vcard"></i> 账户信息</a></li>
+        <li id="menuChangePw"><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
+        <li id="menuBindEmail"><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
         <li><form method="POST" action="__PREFIX__/logout" class="m-0"><button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right"></i> 退出登录</button></form></li>
       </ul>
@@ -2120,7 +2570,7 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
   <div class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
-        <h2 class="card-title h5 mb-1">HTTPS 订阅地址（复制或扫码导入）</h2>
+        <h2 class="card-title h5 mb-1">HTTPS 订阅地址（复制、扫码或一键导入）</h2>
         <div class="impact-note" id="overviewSubNote"><i class="bi bi-clock"></i><span>系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布</span></div>
       </div>
       <div class="d-flex flex-wrap gap-2">
@@ -2173,6 +2623,7 @@ const P = "__PREFIX__";
 const ACTIVE_TAB = "__ACTIVE_TAB__";
 const ME = __ME__;
 const IS_ADMIN = __IS_ADMIN__;
+const SSO_AUTH_URL = __SSO_AUTH_URL__;
 const RULE_TYPES = __RULE_TYPES__;
 const TARGETS = __TARGETS__;
 const SUBS = __SUBS__;
@@ -2243,7 +2694,7 @@ const I18N_EN = {
 'US自动选择':'US Auto','JP自动选择':'JP Auto','SG自动选择':'SG Auto','TW自动选择':'TW Auto','KR自动选择':'KR Auto',
 'HK自动选择':'HK Auto','GB自动选择':'GB Auto','IN自动选择':'IN Auto','DE自动选择':'DE Auto',
 '保存':'Save','取消':'Cancel','确定':'OK','确认':'Confirm','删除':'Delete','编辑':'Edit','添加':'Add','新建':'New',
-'复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取最新':'Fetch Latest','拉取中':'Fetching','查看节点':'View Nodes',
+'复制':'Copy','刷新':'Refresh','刷新列表':'Refresh List','拉取':'Fetch','拉取最新':'Fetch Latest','拉取中':'Fetching','查看':'View','查看节点':'View Nodes',
 '重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
 '全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','绑定邮箱':'Bind Email','邮箱':'Email','已验证':'Verified','未验证':'Unverified','未绑定':'Not bound','当前邮箱':'Current Email','新邮箱（找回密码用）':'New Email (for password recovery)','保存后会向新邮箱发送验证邮件，点击邮件中的链接完成验证。':'A verification email will be sent to the new address; click the link in it to verify.','请输入邮箱':'Please enter an email','验证邮件已发送，请到邮箱点击链接完成验证':'Verification email sent — click the link in your email to verify.','邮箱已保存':'Email saved','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','请求太频繁，请稍后再试':'Too many requests. Please try again later.','邮件发送设置（SMTP）':'Mail (SMTP) Settings','SMTP 服务器':'SMTP Host','端口':'Port','加密方式':'Encryption','发件人名称':'From Name','账号':'Username','密码 / 密钥':'Password / Key','发件人邮箱':'From Email','留空不修改':'Leave blank to keep','已保存（留空不修改）':'Saved (leave blank to keep)','保存设置':'Save Settings','发送测试邮件':'Send Test Email','测试邮件已发送':'Test email sent','发送失败':'Send failed','保存失败':'Save failed','测试收件邮箱（留空发给自己）':'Test recipient (blank = yourself)','收件邮箱格式不正确':'Invalid recipient email','端口必须是数字':'Port must be a number','只有管理员可以修改邮件设置':'Only the admin can change mail settings','验证邮件发送失败：':'Failed to send verification email: ','生成注册码':'Generate Code',
 '添加注册码':'Add Code','添加订阅':'Add Subscription','添加个人节点':'Add Personal Node','添加规则':'Add Rule',
@@ -2265,7 +2716,7 @@ const I18N_EN = {
 '多种':'Multiple','仅已启用':'Enabled Only','仅已停用':'Disabled Only','仅已修改':'Modified Only','原始顺序':'Original Order',
 '名称 A→Z':'Name A→Z','名称 Z→A':'Name Z→A','长度短→长':'Length Short→Long','长度长→短':'Length Long→Short',
 'select（手动选）':'select (manual)','url-test（自动测速）':'url-test (auto)','fallback（故障转移）':'fallback',
-'HTTPS 订阅地址（复制或扫码导入）':'HTTPS Subscription URLs (copy or scan QR)','扫码导入':'Scan QR','点击放大二维码':'Click to enlarge QR code','通用链接':'Direct URL','Clash 一键导入 (clash://)':'Clash One-Click (clash://)','小火箭扫码 (sub://)':'Shadowrocket (sub://)','小火箭配置 (shadowrocket://)':'Shadowrocket Config (shadowrocket://)','复制当前链接':'Copy Current Link','打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。':'Scan with your client to import. This QR code contains your private subscription token — do not share it.','我的 Clash 订阅':'My Clash Subscription',
+'HTTPS 订阅地址（复制、扫码或一键导入）':'HTTPS Subscription URLs (copy, scan QR or one-click import)','一键导入':'One-Click Import','Clash 一键导入':'Clash One-Click','正在唤起客户端（链接已同步复制，若未弹出请直接粘贴）':'Launching client (URL copied to clipboard as fallback)','桌面端 v2rayN 暂不支持协议唤起，请点击「复制」后粘贴导入':'Desktop v2rayN has no URI scheme — please click Copy and paste manually','扫码导入':'Scan QR','点击放大二维码':'Click to enlarge QR code','通用链接':'Direct URL','Clash 一键导入 (clash://)':'Clash One-Click (clash://)','小火箭扫码 (sub://)':'Shadowrocket (sub://)','小火箭配置 (shadowrocket://)':'Shadowrocket Config (shadowrocket://)','复制当前链接':'Copy Current Link','打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。':'Scan with your client to import. This QR code contains your private subscription token — do not share it.','我的 Clash 订阅':'My Clash Subscription',
 '我的 V2Ray/Shadowrocket 订阅':'My V2Ray/Shadowrocket Subscription','我的 Shadowrocket 原生规则 (.conf)':'My Shadowrocket Rules (.conf)',
 '推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
 '节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
@@ -2454,6 +2905,7 @@ function confirmModal(msg, onOk){
   openModal('确认', `<div>${esc(msg)}</div>`, async ()=>{ await onOk(); }, '确定');
 }
 function openChangePwModal(){
+  if(SSO_AUTH_URL){ window.open(SSO_AUTH_URL + '/#/', '_blank'); return; }
   const body = `<div class="mb-3"><label class="form-label">原密码</label><input type="password" class="form-control" id="cpOld" autocomplete="current-password"></div>
   <div class="mb-3"><label class="form-label">新密码（至少 8 位）</label><input type="password" class="form-control" id="cpNew" autocomplete="new-password"></div>
   <div class="mb-1"><label class="form-label">再次输入新密码</label><input type="password" class="form-control" id="cpNew2" autocomplete="new-password"></div>`;
@@ -2469,6 +2921,7 @@ function openChangePwModal(){
   }, '保存');
 }
 function openEmailModal(){
+  if(SSO_AUTH_URL){ window.open(SSO_AUTH_URL + '/#/', '_blank'); return; }
   const cur = state.my_email || '';
   const badge = !cur ? '<span class="badge text-bg-secondary">未绑定</span>'
     : state.my_email_verified ? '<span class="badge text-bg-success">已验证</span>' : '<span class="badge text-bg-warning">未验证</span>';
@@ -2566,15 +3019,50 @@ function openSubQr(i){
   </div>`;
   openModal(s.label, body, null, '关闭');
 }
+function launchClientImport(subIdx, impIdx){
+  const s = SUBS[subIdx];
+  const imp = (s && s.imports || [])[impIdx];
+  if(!s || !imp) return;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(s.url).catch(()=>{});
+  }
+  toast('正在唤起客户端（链接已同步复制，若未弹出请直接粘贴）');
+  window.location.href = imp.url;
+}
+function renderImportBtn(s, i){
+  const imps = s.imports || [];
+  if(!imps.length) return '';
+  if(imps.length === 1){
+    return `<button type="button" class="btn btn-sm btn-primary text-nowrap" onclick="launchClientImport(${i}, 0)"><i class="bi bi-box-arrow-up-right"></i> 一键导入</button>`;
+  }
+  const menuItems = imps.map((imp, j)=>
+    `<li><button type="button" class="dropdown-item" onclick="launchClientImport(${i}, ${j})"><i class="bi bi-box-arrow-up-right"></i> ${esc(imp.name)}</button></li>`
+  ).join('');
+  const noteItem = s.import_note
+    ? `<li><hr class="dropdown-divider"></li><li><span class="dropdown-item-text small text-secondary" style="white-space:normal;max-width:240px">${esc(s.import_note)}</span></li>`
+    : '';
+  if(s.split_import){
+    return `<div class="btn-group btn-group-sm">
+      <button type="button" class="btn btn-primary text-nowrap" onclick="launchClientImport(${i}, 0)"><i class="bi bi-box-arrow-up-right"></i> 一键导入</button>
+      <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false"><span class="visually-hidden">More</span></button>
+      <ul class="dropdown-menu shadow">${menuItems}${noteItem}</ul>
+    </div>`;
+  }
+  return `<div class="dropdown">
+    <button type="button" class="btn btn-sm btn-primary dropdown-toggle text-nowrap" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-box-arrow-up-right"></i> 一键导入</button>
+    <ul class="dropdown-menu shadow">${menuItems}${noteItem}</ul>
+  </div>`;
+}
 function initSelects(){
   document.getElementById('subLinks').innerHTML = SUBS.map((s, i)=>
     `<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 border rounded p-3 mb-2">
       <div class="flex-grow-1" style="min-width:220px">
         <div class="fw-bold mb-1">${esc(s.label)}</div>
         <div><code class="text-break small">${esc(s.url)}</code></div>
-        <div class="d-flex flex-wrap gap-2 mt-2">
+        <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
           <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="copySubUrl(${i})"><i class="bi bi-clipboard"></i> 复制</button>
           <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openSubQr(${i})"><i class="bi bi-qr-code"></i> 扫码导入</button>
+          ${renderImportBtn(s, i)}
         </div>
       </div>
       <button type="button" class="sub-qr-btn" onclick="openSubQr(${i})" title="点击放大二维码"><img src="${s.qr}" alt="QR"></button>
@@ -3249,7 +3737,7 @@ function render(){
     const fetchBtn = mine
       ? (isErr
         ? `<button class="btn btn-danger btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-arrow-clockwise"></i> 重试</button>`
-        : `<button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取最新</button>`)
+        : `<button class="btn btn-outline-primary btn-sm" onclick="fetchSource(${i}, this)"><i class="bi bi-cloud-download"></i> 拉取</button>`)
       : '';
     const errBtn = isErr
       ? ` <button class="btn btn-outline-secondary btn-sm" onclick="showSourceError('${esc(s.id)}','${esc(s.owner||ME)}')"><i class="bi bi-info-circle"></i> 查看错误</button>`
@@ -3264,7 +3752,7 @@ function render(){
     <td>${pgSummary}</td>
     <td style="white-space:nowrap">
       ${fetchBtn}${errBtn}
-      <button class="btn btn-outline-info btn-sm" onclick="window.open(P+'/airport?id='+encodeURIComponent(state.sources[${i}].id),'_blank')"><i class="bi bi-eye"></i> 查看节点</button>
+      <button class="btn btn-outline-info btn-sm" onclick="window.open(P+'/airport?id='+encodeURIComponent(state.sources[${i}].id),'_blank')"><i class="bi bi-eye"></i> 查看</button>
       ${mine?`<button class="btn btn-outline-secondary btn-sm" onclick="openEditSrcModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
       <button class="btn btn-outline-danger btn-sm" onclick="delSrc(${i})"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
@@ -3917,6 +4405,16 @@ async function rebuild(){
 applyThemeMode(); setInterval(applyThemeMode, 60000);
 { const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
 if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegCodes','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(SSO_AUTH_URL){
+  const li = document.getElementById('menuSsoCenter');
+  const lnk = document.getElementById('menuSsoCenterLink');
+  if(li && lnk){ lnk.href = SSO_AUTH_URL + '/#/'; li.style.display = ''; }
+  const ua = document.querySelector('#menuAdminUsers a');
+  if(ua){ ua.href = SSO_AUTH_URL + '/#/admin?tab=users'; }
+  ['menuAdminRegCodes','menuAccount','menuChangePw','menuBindEmail'].forEach(id=>{
+    const el=document.getElementById(id); if(el) el.style.display='none';
+  });
+}
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'log') loadBuildLog();
 if(ACTIVE_TAB === 'regcodes') loadRegCodes();
@@ -3955,7 +4453,60 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         return parse_session(c['adm_sess'].value)
 
+    def _verify_sso_cookie(self):
+        if getattr(self, '_sso_checked', False):
+            return self._sso_user
+        self._sso_checked = True
+        self._sso_user = None
+        if not sso_enabled():
+            return None
+        cookie = self.headers.get('Cookie') or ''
+        if not cookie:
+            return None
+        try:
+            req = urllib.request.Request(
+                AUTH_VERIFY_URL,
+                headers={'Cookie': cookie, 'User-Agent': 'sub-manager/1.0'},
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    if data.get('authenticated') and isinstance(data.get('user'), dict):
+                        self._sso_user = data['user']
+        except Exception:
+            pass
+        return self._sso_user
+
+    def _public_origin(self) -> str:
+        if SSO_RETURN_ORIGIN:
+            return SSO_RETURN_ORIGIN
+        host = (self.headers.get('Host') or CFG.get('domain') or 'sub.1x2y.uk').split(',')[0].strip()
+        return f'https://{host}'
+
+    def _sso_redirect(self, route: str = '/login', return_path: str | None = None):
+        if route == '/reset':
+            dest = f'{AUTH_PUBLIC_URL}/#/reset'
+        else:
+            rp = return_path if return_path is not None else (self.path or (PREFIX or '/'))
+            if not rp.startswith('/'):
+                rp = '/' + rp
+            ret_url = self._public_origin() + rp
+            dest = f'{AUTH_PUBLIC_URL}/#{route}?return_to={urllib.parse.quote(ret_url, safe="")}'
+        self.send_response(302)
+        self._security_headers()
+        c = http.cookies.SimpleCookie(self.headers.get('Cookie'))
+        if SSO_COOKIE_NAME in c and c[SSO_COOKIE_NAME].value:
+            self.send_header(
+                'Set-Cookie',
+                f"{SSO_COOKIE_NAME}=; Path=/; Domain={SSO_COOKIE_DOMAIN}; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+            )
+        self.send_header('Location', dest)
+        self.end_headers()
+
     def current_user(self):
+        if sso_enabled():
+            sso_u = self._verify_sso_cookie()
+            return resolve_sso_local_user(sso_u) if sso_u else None
         info = self.current_session()
         if not info:
             return None
@@ -4012,15 +4563,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def send_app(self, tab):
         me = self.current_user() or admin_username()
-        is_admin = is_admin_user(me)
+        is_admin = is_admin_user(me) or (sso_enabled() and (self._verify_sso_cookie() or {}).get('role') == 'admin')
         domain = CFG.get('domain', 'example.com')
         subs = []
         token = panel_db.get_user_token(BASE, me) if tab == 'subs' else None
         if token:
+            q_name = urllib.parse.quote(me, safe='')
             clash_url = f"https://{domain}/sub/{token}/clash"
-            clash_scheme = f"clash://install-config?url={urllib.parse.quote(clash_url, safe='')}&name={urllib.parse.quote(me, safe='')}"
+            q_clash = urllib.parse.quote(clash_url, safe='')
+            clash_scheme = f"clash://install-config?url={q_clash}&name={q_name}"
             v2ray_url = f"https://{domain}/sub/{token}/v2ray"
-            v2ray_scheme = f"sub://{base64.urlsafe_b64encode(v2ray_url.encode('utf-8')).decode('ascii').rstrip('=')}?remark={urllib.parse.quote(me, safe='')}"
+            q_v2ray = urllib.parse.quote(v2ray_url, safe='')
+            v2ray_b64 = base64.urlsafe_b64encode(v2ray_url.encode('utf-8')).decode('ascii').rstrip('=')
+            v2ray_scheme = f"sub://{v2ray_b64}?remark={q_name}"
             sr_url = f"https://{domain}/sub/{token}/sr/rules"
             sr_scheme = f"shadowrocket://config/add/{urllib.parse.quote(sr_url, safe='')}"
             subs += [
@@ -4031,6 +4586,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "scheme_label": "Clash 一键导入 (clash://)",
                     "scheme_url": clash_scheme,
                     "scheme_qr": qr_png.make_qr_data_uri(clash_scheme),
+                    "split_import": True,
+                    "imports": [
+                        {"name": "Clash 一键导入", "url": clash_scheme},
+                        {"name": "Clash Party (mihomo://)", "url": f"mihomo://install-config?url={q_clash}&name={q_name}"},
+                        {"name": "Karing", "url": f"karing://install-config?url={q_clash}&name={q_name}"},
+                        {"name": "Hiddify", "url": f"hiddify://import/{clash_url}#{q_name}"},
+                    ],
                 },
                 {
                     "label": "我的 V2Ray/Shadowrocket 订阅",
@@ -4039,6 +4601,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "scheme_label": "小火箭扫码 (sub://)",
                     "scheme_url": v2ray_scheme,
                     "scheme_qr": qr_png.make_qr_data_uri(v2ray_scheme),
+                    "imports": [
+                        {"name": "Shadowrocket (iOS / macOS)", "url": f"shadowrocket://add/sub://{v2ray_b64}?remark={q_name}"},
+                        {"name": "v2rayNG (Android)", "url": f"v2rayng://install-config?url={q_v2ray}&name={q_name}"},
+                        {"name": "Hiddify", "url": f"hiddify://import/{v2ray_url}#{q_name}"},
+                        {"name": "Karing", "url": f"karing://install-config?url={q_v2ray}&name={q_name}"},
+                        {"name": "V2Box", "url": f"v2box://install-sub?url={q_v2ray}&name={q_name}"},
+                    ],
+                    "import_note": "桌面端 v2rayN 暂不支持协议唤起，请点击「复制」后粘贴导入",
                 },
                 {
                     "label": "我的 Shadowrocket 原生规则 (.conf)",
@@ -4047,6 +4617,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "scheme_label": "小火箭配置 (shadowrocket://)",
                     "scheme_url": sr_scheme,
                     "scheme_qr": qr_png.make_qr_data_uri(sr_scheme),
+                    "imports": [
+                        {"name": "一键导入", "url": sr_scheme},
+                    ],
                 },
             ]
         # 只展示按用户生成的订阅链接；旧链接/自建链接不再展示（服务端仍可用，避免现有客户端断订）
@@ -4055,6 +4628,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '运营总览'))
                 .replace('__ME__', js_json(me))
                 .replace('__IS_ADMIN__', 'true' if is_admin else 'false')
+                .replace('__SSO_AUTH_URL__', js_json(AUTH_PUBLIC_URL if sso_enabled() else ''))
                 .replace('__RULE_TYPES__', js_json(VALID_RULE_TYPES))
                 .replace('__TARGETS__', js_json(valid_targets_list(me)))
                 .replace('__SUBS__', js_json(subs))
@@ -4084,6 +4658,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Cache-Control', 'no-store, private')
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Disposition', f'attachment; filename="{user}.{ext}"')
+                self.send_header('profile-update-interval', '6')
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -4120,6 +4695,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == '/login':
+            if self.is_authed():
+                self.send_response(302)
+                self._security_headers()
+                self.send_header('Location', PREFIX + '/')
+                self.end_headers()
+                return
+            if sso_enabled():
+                return self._sso_redirect('/login', return_path=(PREFIX or '/'))
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/resend-verify':
             if self.is_authed():
                 self.send_response(302)
@@ -4127,6 +4712,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
+            if sso_enabled():
+                return self._sso_redirect('/login', return_path=(PREFIX or '/'))
             return self.send_html(200, RESEND_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/forgot':
             if self.is_authed():
@@ -4135,8 +4722,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
+            if sso_enabled():
+                return self._sso_redirect('/reset')
             return self.send_html(200, FORGOT_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/reset':
+            if sso_enabled():
+                return self._sso_redirect('/reset')
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             token = (qs.get('token') or [''])[0]
             if not panel_db.peek_mail_token(BASE, 'reset', token):
@@ -4168,6 +4759,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path in ('', '/'):
             if not self.is_authed():
+                if sso_enabled():
+                    return self._sso_redirect('/login', return_path=(PREFIX or '/'))
                 return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
             return self.send_app('subs')
         tab = path.lstrip('/')
@@ -4179,8 +4772,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', PREFIX + dest)
             self.end_headers()
             return
+        if sso_enabled() and tab in ('users', 'account', 'regcodes'):
+            dest_map = {
+                'users': f'{AUTH_PUBLIC_URL}/#/admin?tab=users',
+                'regcodes': f'{AUTH_PUBLIC_URL}/#/admin?tab=invites',
+                'account': f'{AUTH_PUBLIC_URL}/#/',
+            }
+            self.send_response(302)
+            self._security_headers()
+            self.send_header('Location', dest_map[tab])
+            self.end_headers()
+            return
         if tab in TAB_TITLES:
             if not self.is_authed():
+                if sso_enabled():
+                    return self._sso_redirect('/login')
                 self.send_response(302)
                 self._security_headers()
                 self.send_header('Location', PREFIX + '/')
@@ -4194,9 +4800,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header('Location', PREFIX + '/')
                 self.end_headers()
                 return
+            if sso_enabled():
+                return self._sso_redirect('/register', return_path=(PREFIX or '/'))
             return self.send_html(200, REGISTER_HTML.replace('__FORM__', register_form_html()).replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/logout':
             if not self.is_authed():
+                if sso_enabled():
+                    return self._sso_redirect('/login', return_path=(PREFIX or '/'))
                 self.send_response(302)
                 self._security_headers()
                 self.send_header('Location', PREFIX + '/')
@@ -4208,6 +4818,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_html(200, MSG_HTML.replace('__PREFIX__', PREFIX).replace('__MSG__', confirm))
         if path == '/airport':
             if not self.is_authed():
+                if sso_enabled():
+                    return self._sso_redirect('/login')
                 self.send_response(302)
                 self._security_headers()
                 self.send_header('Location', PREFIX + '/')
@@ -4314,12 +4926,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
             me = self.current_user()
             if me:
                 panel_db.bump_session_ver(BASE, me)
+            if sso_enabled():
+                cookie = self.headers.get('Cookie') or ''
+                if cookie:
+                    try:
+                        logout_url = AUTH_VERIFY_URL.replace('/api/internal/verify', '/api/logout')
+                        req = urllib.request.Request(
+                            logout_url,
+                            data=b'{}',
+                            method='POST',
+                            headers={'Cookie': cookie, 'User-Agent': 'sub-manager/1.0'},
+                        )
+                        urllib.request.urlopen(req, timeout=2.0).close()
+                    except Exception:
+                        pass
+                ret_url = self._public_origin() + (PREFIX or '/')
+                dest = f'{AUTH_PUBLIC_URL}/#/login?return_to={urllib.parse.quote(ret_url, safe="")}'
+                self.send_response(302)
+                self._security_headers()
+                self.send_header('Set-Cookie', f"adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+                self.send_header('Set-Cookie', f"{SSO_COOKIE_NAME}=; Path=/; Domain={SSO_COOKIE_DOMAIN}; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+                self.send_header('Location', dest)
+                self.end_headers()
+                return
             self.send_response(302)
             self._security_headers()
             self.send_header('Set-Cookie', f"adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
             self.send_header('Location', PREFIX + '/')
             self.end_headers()
             return
+
+        if sso_enabled() and path in ('/login', '/register', '/forgot', '/reset', '/resend-verify'):
+            route = '/register' if path == '/register' else ('/reset' if path in ('/forgot', '/reset') else '/login')
+            return self._sso_redirect(route, return_path=(PREFIX or '/'))
 
         if path == '/login':
             ip = self.client_ip()
