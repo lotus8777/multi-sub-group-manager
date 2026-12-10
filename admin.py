@@ -56,6 +56,32 @@ SSO_RETURN_ORIGIN = os.environ.get('SSO_RETURN_ORIGIN', '').strip().rstrip('/')
 SSO_COOKIE_DOMAIN = os.environ.get('SSO_COOKIE_DOMAIN', '.1x2y.uk').strip()
 SSO_COOKIE_NAME = os.environ.get('SSO_COOKIE_NAME', 'orbital_sso').strip()
 
+_PUBLIC_HOST_RE = re.compile(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    r'(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+)
+
+
+def _parse_public_host(raw: str | None) -> str | None:
+    """Validate and normalize a Host / X-Forwarded-Host header to a public domain[:port]."""
+    h = str(raw or '').split(',')[0].strip()
+    if not h or h.startswith('['):
+        return None
+    host_part, sep, port_part = h.partition(':')
+    if sep:
+        if not port_part.isdigit() or not (1 <= int(port_part) <= 65535):
+            return None
+    try:
+        ipaddress.ip_address(host_part)
+        return None
+    except ValueError:
+        pass
+    if not _PUBLIC_HOST_RE.fullmatch(host_part):
+        return None
+    if sep and port_part == '443':
+        return host_part
+    return h
+
 
 def sso_enabled() -> bool:
     return bool(AUTH_VERIFY_URL and AUTH_PUBLIC_URL)
@@ -373,7 +399,8 @@ def send_mail(to_addr: str, subject: str, body: str):
 
 
 def _mail_link(path: str, token: str) -> str:
-    return f"https://{CFG.get('domain')}{PREFIX}{path}?token={token}"
+    origin = SSO_RETURN_ORIGIN or f"https://{CFG.get('domain') or 'example.com'}"
+    return f"{origin}{PREFIX}{path}?token={token}"
 
 
 def valid_email(addr: str) -> bool:
@@ -2214,6 +2241,8 @@ html[data-bs-theme=dark] .kpi-sub{color:#94A3B8}
 .pg-more-btn:hover{background:var(--console-accent);color:#fff}
 .bulk-bar{display:none;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.6rem .85rem;margin-bottom:.75rem;border-radius:10px;background:var(--console-accent-soft);border:1px solid var(--console-accent-border)}
 .bulk-bar.active{display:flex}
+.build-progress-banner{display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;background:var(--console-accent-soft);border:1px solid var(--console-accent-border);border-left:4px solid var(--console-accent);border-radius:12px;padding:.85rem 1rem}
+.build-progress-banner.active{display:flex}
 .impact-note{font-size:.8rem;color:#64748B;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 html[data-bs-theme=dark] .impact-note{color:#94A3B8}
 @media (max-width:991.98px){
@@ -2281,6 +2310,19 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 </header>
 <main class="panel-main">
   <div id="pipelineBar" class="pipeline-bar mb-3"></div>
+  <div id="buildProgressBanner" class="build-progress-banner mb-3" role="status" aria-live="polite">
+    <div class="d-flex align-items-center gap-2">
+      <span class="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true"></span>
+      <div>
+        <div class="fw-semibold" id="buildProgressTitle">正在构建并发布订阅，请稍候…</div>
+        <div class="small text-secondary" id="buildProgressDesc">正在拉取上游订阅源并生成最新配置，完成后将自动刷新构建记录。</div>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span class="badge text-bg-primary" id="buildProgressElapsed">已用时 0 秒</span>
+      <a class="btn btn-sm btn-outline-primary" id="buildProgressLogLink" href="__PREFIX__/log" style="display:none"><i class="bi bi-clock-history"></i> 查看发布记录</a>
+    </div>
+  </div>
 
   <div class="tab-panel" id="tab-sources">
   <div class="card mb-3"><div class="card-body">
@@ -2698,7 +2740,7 @@ const I18N_EN = {
 '重置':'Reset','清空':'Clear','全选':'Select All','全部展开':'Expand All','全部收起':'Collapse All',
 '全部恢复默认':'Reset All to Default','立即构建并发布订阅':'Build & Publish Now','使用说明':'User Guide','绑定邮箱':'Bind Email','邮箱':'Email','已验证':'Verified','未验证':'Unverified','未绑定':'Not bound','当前邮箱':'Current Email','新邮箱（找回密码用）':'New Email (for password recovery)','保存后会向新邮箱发送验证邮件，点击邮件中的链接完成验证。':'A verification email will be sent to the new address; click the link in it to verify.','请输入邮箱':'Please enter an email','验证邮件已发送，请到邮箱点击链接完成验证':'Verification email sent — click the link in your email to verify.','邮箱已保存':'Email saved','邮箱格式不正确':'Invalid email address','邮箱已被使用':'Email already in use','请求太频繁，请稍后再试':'Too many requests. Please try again later.','邮件发送设置（SMTP）':'Mail (SMTP) Settings','SMTP 服务器':'SMTP Host','端口':'Port','加密方式':'Encryption','发件人名称':'From Name','账号':'Username','密码 / 密钥':'Password / Key','发件人邮箱':'From Email','留空不修改':'Leave blank to keep','已保存（留空不修改）':'Saved (leave blank to keep)','保存设置':'Save Settings','发送测试邮件':'Send Test Email','测试邮件已发送':'Test email sent','发送失败':'Send failed','保存失败':'Save failed','测试收件邮箱（留空发给自己）':'Test recipient (blank = yourself)','收件邮箱格式不正确':'Invalid recipient email','端口必须是数字':'Port must be a number','只有管理员可以修改邮件设置':'Only the admin can change mail settings','验证邮件发送失败：':'Failed to send verification email: ','生成注册码':'Generate Code',
 '添加注册码':'Add Code','添加订阅':'Add Subscription','添加个人节点':'Add Personal Node','添加规则':'Add Rule',
-'添加个人规则':'Add Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
+'添加个人规则':'Add Personal Rule','编辑个人规则':'Edit Personal Rule','新建分组':'New Group','去添加':'Add One','返回登录':'Back to Login',
 '登录':'Log In','注册':'Register','编辑订阅源':'Edit Subscription','添加订阅源':'Add Subscription',
 '名称':'Name','订阅名称':'Subscription Name','订阅链接':'Subscription URL','节点链接':'Node Link','协议':'Protocol',
 '服务器':'Server','端口':'Port','类型':'Type','组名':'Group Name','属性':'Visibility','备注':'Note','备注（可选）':'Note (optional)',
@@ -2719,7 +2761,7 @@ const I18N_EN = {
 'HTTPS 订阅地址（复制、扫码或一键导入）':'HTTPS Subscription URLs (copy, scan QR or one-click import)','一键导入':'One-Click Import','Clash 一键导入':'Clash One-Click','正在唤起客户端（链接已同步复制，若未弹出请直接粘贴）':'Launching client (URL copied to clipboard as fallback)','桌面端 v2rayN 暂不支持协议唤起，请点击「复制」后粘贴导入':'Desktop v2rayN has no URI scheme — please click Copy and paste manually','扫码导入':'Scan QR','点击放大二维码':'Click to enlarge QR code','通用链接':'Direct URL','Clash 一键导入 (clash://)':'Clash One-Click (clash://)','小火箭扫码 (sub://)':'Shadowrocket (sub://)','小火箭配置 (shadowrocket://)':'Shadowrocket Config (shadowrocket://)','复制当前链接':'Copy Current Link','打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。':'Scan with your client to import. This QR code contains your private subscription token — do not share it.','我的 Clash 订阅':'My Clash Subscription',
 '我的 V2Ray/Shadowrocket 订阅':'My V2Ray/Shadowrocket Subscription','我的 Shadowrocket 原生规则 (.conf)':'My Shadowrocket Rules (.conf)',
 '推荐客户端':'Recommended Clients','构建输出日志':'Build Output Log','已注册账号':'Registered Accounts','订阅源':'Subscription Sources',
-'节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source',
+'节点与规则管理后台':'Node & Rules Admin','使用 proxy-provider：':'Use proxy-provider: ','启用该订阅源':'Enable this source','启用该规则':'Enable this rule',
 '无节点成员':'No members','请至少添加一个订阅链接':'Please add at least one subscription link','请先添加订阅链接或个人节点':'Add a subscription link or a personal node first','还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。':'No subscription links or personal nodes yet — the built subscription would have no nodes. Please add at least one.','（北京时间）':'(Beijing Time)',
 '原密码':'Current Password','新密码（至少 8 位）':'New Password (min 8 chars)','再次输入新密码':'Confirm New Password',
 '密码（至少 8 位）':'Password (min 8 chars)','再次输入密码':'Confirm Password','用户名（3-32 位字母/数字/._-）':'Username (3-32 letters/digits/._-)',
@@ -2750,6 +2792,10 @@ const I18N_EN = {
 '国家分组已保存':'Country groups saved','规则已保存':'Rule saved','订阅列表已保存':'Subscriptions saved',
 '已移出全部策略组':'Removed from all policy groups','构建发布成功':'Build & publish succeeded','构建出错':'Build error',
 '正在拉取并构建订阅，请稍候...':'Fetching & building, please wait...','正在执行 publish.py --force ...':'Running publish.py --force ...',
+'正在构建并发布订阅，请稍候…':'Building & publishing subscriptions, please wait…',
+'正在拉取上游订阅源并生成最新配置，完成后将自动刷新构建记录。':'Fetching upstream sources and generating configs. Build records will refresh automatically when done.',
+'查看发布记录':'View Build Log','正在构建中…':'Building…','构建已完成':'Build finished',
+'构建请求失败或超时，请稍后刷新查看构建日志':'Build request failed or timed out — refresh later to check the build log',
 '原密码不正确':'Current password is incorrect','两次输入的新密码不一致':'New passwords do not match','两次输入的密码不一致':'Passwords do not match',
 '新密码至少 8 位':'New password must be at least 8 characters','密码至少 8 位':'Password must be at least 8 characters',
 '请填写组名':'Please enter a group name','请填写匹配内容':'Please enter a match value','请填写名称和订阅地址':'Please enter name and subscription URL',
@@ -3322,6 +3368,8 @@ function showSourceError(sid, owner){
     null, '关闭');
 }
 
+let isRebuilding = false, _serverBuilding = false, _buildingUiActive = false, _buildTimer = null, _buildStartTs = 0, _buildPollTimer = null;
+
 function renderSubsExtras(){
   renderPipeline(ACTIVE_TAB);
   renderOverview();
@@ -3332,7 +3380,7 @@ function renderSubsExtras(){
   const nothingToBuild = !own.length && !ownNodes.length;
   el.style.display = nothingToBuild ? '' : 'none';
   const btn = document.getElementById('btnRebuild');
-  if(btn){ btn.disabled = nothingToBuild; btn.title = nothingToBuild ? '请先添加订阅链接或个人节点' : ''; }
+  if(btn && !isRebuilding && !_serverBuilding){ btn.disabled = nothingToBuild; btn.title = nothingToBuild ? '请先添加订阅链接或个人节点' : ''; }
 }
 
 async function api(path, body=null){
@@ -3350,6 +3398,7 @@ async function load(){
   renderUsers();
   renderAccount();
   renderSubsExtras();
+  if(!isRebuilding && d.building !== undefined){ syncServerBuilding(!!d.building); }
 }
 
 function renderUsers(){
@@ -3773,6 +3822,7 @@ function render(){
     <td style="white-space:nowrap">${mine?`
       <button class="btn btn-outline-secondary btn-sm" onclick="moveRule(${i},-1)"><i class="bi bi-arrow-up"></i></button>
       <button class="btn btn-outline-secondary btn-sm" onclick="moveRule(${i},1)"><i class="bi bi-arrow-down"></i></button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="openEditRuleModal(${i})"><i class="bi bi-pencil"></i> 编辑</button>
       <button class="btn btn-outline-danger btn-sm" onclick="delRule(${i})"><i class="bi bi-trash"></i> 删除</button>`:''}
     </td>
   </tr>`;}).join('');
@@ -3804,7 +3854,9 @@ async function saveSources(){
 }
 async function saveRules(){
   const r = await api('/api/rules', {rules: state.rules});
-  if(r && r.ok){ toast('规则已保存'); render(); } else toast(r?.error||'保存失败', true);
+  if(r && r.ok){ toast('规则已保存'); render(); return true; }
+  toast(r?.error||'保存失败', true);
+  return false;
 }
 
 function srcFormHTML(s){
@@ -4298,20 +4350,45 @@ function openEditUpModal(id){
       if(r && r.ok){ toast(pgroups.length?'策略组已更新':'已移出全部策略组'); await loadUpnodes(); load(); } else { toast(r?.error||'更新失败', true); return false; }
     });
 }
+function ruleFormHTML(r){
+  r = r || {};
+  const curType = r.type || RULE_TYPES[0] || '';
+  const curTgt = r.target || TARGETS[0] || '';
+  return `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_r_type">${RULE_TYPES.map(x=>`<option value="${esc(x)}"${x===curType?' selected':''}>${esc(x)}</option>`).join('')}</select></div>
+     <div class="mb-3"><label class="form-label">匹配内容</label><input type="text" class="form-control" id="m_r_val" value="${esc(r.value||'')}" placeholder="域名/关键词/IP-CIDR (如 example.com)"></div>
+     <div class="mb-3"><label class="form-label">目标策略</label><select class="form-select" id="m_r_tgt">${TARGETS.map(x=>`<option value="${esc(x)}"${x===curTgt?' selected':''}>${esc(x)}</option>`).join('')}</select></div>
+     <div class="mb-3"><label class="form-label">备注（可选）</label><input type="text" class="form-control" id="m_r_cmt" value="${esc(r.comment||'')}"></div>
+     <div class="mb-1"><div class="form-check"><input class="form-check-input" type="checkbox" id="m_r_enabled" ${r.enabled!==false?'checked':''}><label class="form-check-label" for="m_r_enabled">启用该规则</label></div></div>`;
+}
+function readRuleForm(){
+  return {
+    type: document.getElementById('m_r_type').value,
+    value: document.getElementById('m_r_val').value.trim(),
+    target: document.getElementById('m_r_tgt').value,
+    comment: document.getElementById('m_r_cmt').value.trim(),
+    enabled: document.getElementById('m_r_enabled').checked,
+  };
+}
 function openAddRuleModal(){
-  openModal('添加个人规则',
-    `<div class="mb-3"><label class="form-label">类型</label><select class="form-select" id="m_r_type">${RULE_TYPES.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div>
-     <div class="mb-3"><label class="form-label">匹配内容</label><input type="text" class="form-control" id="m_r_val" placeholder="域名/关键词/IP-CIDR (如 example.com)"></div>
-     <div class="mb-3"><label class="form-label">目标策略</label><select class="form-select" id="m_r_tgt">${TARGETS.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div>
-     <div class="mb-3"><label class="form-label">备注（可选）</label><input type="text" class="form-control" id="m_r_cmt"></div>`,
-    async ()=>{
-      const value=document.getElementById('m_r_val').value.trim();
-      if(!value){ toast('请填写匹配内容', true); return false; }
-      state.rules.push({type:document.getElementById('m_r_type').value, value,
-                        target:document.getElementById('m_r_tgt').value,
-                        comment:document.getElementById('m_r_cmt').value.trim(), enabled:true});
-      saveRules();
-    }, '添加');
+  openModal('添加个人规则', ruleFormHTML(null), async ()=>{
+    const f = readRuleForm();
+    if(!f.value){ toast('请填写匹配内容', true); return false; }
+    state.rules.push(f);
+    const ok = await saveRules();
+    if(!ok){ state.rules.pop(); return false; }
+  }, '添加');
+}
+function openEditRuleModal(i){
+  const cur = state.rules[i];
+  if(!cur) return;
+  openModal('编辑个人规则', ruleFormHTML(cur), async ()=>{
+    const f = readRuleForm();
+    if(!f.value){ toast('请填写匹配内容', true); return false; }
+    const prev = {...cur};
+    Object.assign(cur, f);
+    const ok = await saveRules();
+    if(!ok){ Object.assign(cur, prev); return false; }
+  });
 }
 function toggleRule(i){ state.rules[i].enabled = !state.rules[i].enabled; saveRules(); }
 function moveRule(i, d){
@@ -4323,12 +4400,71 @@ function delRule(i){ state.rules.splice(i,1); saveRules(); }
 let buildRecords = [];
 const BUILD_PAGE_SIZE = 10;
 let buildPage = 1;
-async function loadBuildLog(){
+function updateBuildElapsed(){
+  const el = document.getElementById('buildProgressElapsed');
+  if(!el) return;
+  const sec = Math.max(0, Math.floor((Date.now() - _buildStartTs) / 1000));
+  el.textContent = PANEL_LANG === 'en' ? `Elapsed ${sec}s` : `已用时 ${sec} 秒`;
+}
+function setBuildingUI(active){
+  const banner = document.getElementById('buildProgressBanner');
+  const logLink = document.getElementById('buildProgressLogLink');
+  if(logLink) logLink.style.display = (ACTIVE_TAB === 'log') ? 'none' : '';
+  const btns = ['btnRebuild', 'btnLogRebuild'].map(id => document.getElementById(id)).filter(Boolean);
+  if(active){
+    if(banner) banner.classList.add('active');
+    const lbl = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> ' + (PANEL_LANG === 'en' ? 'Building…' : '正在构建中…');
+    btns.forEach(b => { b.disabled = true; b.innerHTML = lbl; });
+    if(!_buildingUiActive){
+      _buildingUiActive = true;
+      _buildStartTs = Date.now();
+      updateBuildElapsed();
+      _buildTimer = setInterval(updateBuildElapsed, 1000);
+    }
+    return;
+  }
+  if(!_buildingUiActive) return;
+  _buildingUiActive = false;
+  if(_buildTimer){ clearInterval(_buildTimer); _buildTimer = null; }
+  if(banner) banner.classList.remove('active');
+  const idleLbl = '<i class="bi bi-arrow-clockwise"></i> ' + (PANEL_LANG === 'en' ? 'Build & Publish Now' : '立即构建并发布订阅');
+  btns.forEach(b => { b.disabled = false; b.innerHTML = idleLbl; });
+  if(state) renderSubsExtras();
+}
+function syncServerBuilding(building){
+  const wasBuilding = _serverBuilding;
+  _serverBuilding = !!building;
+  if(_serverBuilding){
+    setBuildingUI(true);
+    if(!_buildPollTimer){
+      _buildPollTimer = setTimeout(async ()=>{
+        _buildPollTimer = null;
+        if(isRebuilding) return;
+        if(ACTIVE_TAB === 'log'){
+          await loadBuildLog(false);
+        } else {
+          const r = await api('/api/build_log');
+          if(r && !isRebuilding) syncServerBuilding(!!r.building);
+        }
+      }, 3000);
+    }
+  } else {
+    if(_buildPollTimer){ clearTimeout(_buildPollTimer); _buildPollTimer = null; }
+    if(!isRebuilding) setBuildingUI(false);
+    if(wasBuilding){
+      toast('构建已完成');
+      load();
+    }
+  }
+}
+async function loadBuildLog(skipLog = false){
   const r = await api('/api/build_log');
-  buildRecords = (r && r.records) || [];
+  if(!r) return;
+  buildRecords = r.records || [];
   buildPage = 1;
   renderBuildRecords();
-  selectBuildRecord(0);
+  if(!skipLog && !isRebuilding) selectBuildRecord(0);
+  if(!isRebuilding && r.building !== undefined) syncServerBuilding(!!r.building);
 }
 function gotoBuildPage(n){
   const pages = Math.max(1, Math.ceil(buildRecords.length / BUILD_PAGE_SIZE));
@@ -4389,16 +4525,43 @@ function resetSubToken(){
   });
 }
 async function rebuild(){
+  if(isRebuilding || _serverBuilding){
+    toast('当前已有构建正在进行中，请稍候');
+    return;
+  }
   const _btn = document.getElementById('btnRebuild');
   if(_btn && _btn.disabled){ toast('请先添加订阅链接或个人节点', true); return; }
-  if(ACTIVE_TAB !== 'log'){ location.href = P + '/log?rebuild=1'; return; }
+  if(ACTIVE_TAB !== 'log'){
+    setBuildingUI(true);
+    toast('正在拉取并构建订阅，请稍候...');
+    location.href = P + '/log?rebuild=1';
+    return;
+  }
+  isRebuilding = true;
+  setBuildingUI(true);
   toast('正在拉取并构建订阅，请稍候...');
-  document.getElementById('buildLog').textContent='正在执行 publish.py --force ...';
-  const r = await api('/api/rebuild', {});
+  const logEl = document.getElementById('buildLog');
+  if(logEl) logEl.textContent = PANEL_LANG === 'en' ? 'Running publish.py --force ...' : '正在执行 publish.py --force ...';
+  let r = null;
+  try{
+    r = await api('/api/rebuild', {});
+  } catch(e){
+    toast('构建请求失败或超时，请稍后刷新查看构建日志', true);
+    if(logEl) logEl.textContent = (PANEL_LANG === 'en' ? 'Build request failed or timed out: ' : '构建请求失败或超时：') + (e && e.message ? e.message : String(e));
+    return;
+  } finally {
+    isRebuilding = false;
+    setBuildingUI(false);
+  }
   if(r){
     toast(r.ok ? '构建发布成功' : (r.error || '构建出错'), !r.ok);
-    if(r.ok){ await loadBuildLog(); }
-    else { document.getElementById('buildLog').textContent = (r.output||r.error||'') + (r.code ? '\n[失败] 退出码: '+r.code : ''); }
+    if(r.ok){
+      await loadBuildLog(false);
+      load();
+    } else {
+      if(logEl) logEl.textContent = (r.output||r.error||'') + (r.code ? '\n[失败] 退出码: '+r.code : '');
+      if(r.building) syncServerBuilding(true);
+    }
   }
 }
 
@@ -4416,19 +4579,28 @@ if(SSO_AUTH_URL){
   });
 }
 initSelects(); showTab(ACTIVE_TAB); load();
-if(ACTIVE_TAB === 'log') loadBuildLog();
 if(ACTIVE_TAB === 'regcodes') loadRegCodes();
-if(ACTIVE_TAB === 'log' && new URLSearchParams(location.search).get('rebuild') === '1'){
-  history.replaceState(null, '', P + '/log'); rebuild();
+if(ACTIVE_TAB === 'log'){
+  if(new URLSearchParams(location.search).get('rebuild') === '1'){
+    history.replaceState(null, '', P + '/log');
+    rebuild();
+    loadBuildLog(true);
+  } else {
+    loadBuildLog(false);
+  }
 }
 </script></body></html>"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def client_ip(self):
-        peer = self.client_address[0]
+    def _trusted_proxies(self) -> set[str]:
         trusted = {x.strip() for x in str(CFG.get('trusted_proxies') or '').split(',') if x.strip()}
         trusted |= {x.strip() for x in os.environ.get('TRUSTED_PROXIES', '').split(',') if x.strip()}
+        return trusted
+
+    def client_ip(self):
+        peer = self.client_address[0]
+        trusted = self._trusted_proxies()
         if peer in trusted:
             xff = self.headers.get('X-Forwarded-For')
             if xff:
@@ -4477,11 +4649,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
         return self._sso_user
 
+    def _request_public_host(self) -> str | None:
+        peer = self.client_address[0] if getattr(self, 'client_address', None) else ''
+        if peer and peer in self._trusted_proxies():
+            xfh = _parse_public_host(self.headers.get('X-Forwarded-Host'))
+            if xfh:
+                return xfh
+        return _parse_public_host(self.headers.get('Host'))
+
     def _public_origin(self) -> str:
         if SSO_RETURN_ORIGIN:
             return SSO_RETURN_ORIGIN
-        host = (self.headers.get('Host') or CFG.get('domain') or 'sub.1x2y.uk').split(',')[0].strip()
-        return f'https://{host}'
+        req_host = self._request_public_host()
+        if req_host:
+            return f'https://{req_host}'
+        domain = str(CFG.get('domain') or '').strip()
+        if domain:
+            return f'https://{domain}'
+        return 'https://sub.1x2y.uk' if sso_enabled() else 'https://example.com'
 
     def _sso_redirect(self, route: str = '/login', return_path: str | None = None):
         if route == '/reset':
@@ -4564,19 +4749,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_app(self, tab):
         me = self.current_user() or admin_username()
         is_admin = is_admin_user(me) or (sso_enabled() and (self._verify_sso_cookie() or {}).get('role') == 'admin')
-        domain = CFG.get('domain', 'example.com')
+        sub_origin = self._public_origin().rstrip('/')
         subs = []
         token = panel_db.get_user_token(BASE, me) if tab == 'subs' else None
         if token:
             q_name = urllib.parse.quote(me, safe='')
-            clash_url = f"https://{domain}/sub/{token}/clash"
+            clash_url = f"{sub_origin}/sub/{token}/clash"
             q_clash = urllib.parse.quote(clash_url, safe='')
             clash_scheme = f"clash://install-config?url={q_clash}&name={q_name}"
-            v2ray_url = f"https://{domain}/sub/{token}/v2ray"
+            v2ray_url = f"{sub_origin}/sub/{token}/v2ray"
             q_v2ray = urllib.parse.quote(v2ray_url, safe='')
             v2ray_b64 = base64.urlsafe_b64encode(v2ray_url.encode('utf-8')).decode('ascii').rstrip('=')
             v2ray_scheme = f"sub://{v2ray_b64}?remark={q_name}"
-            sr_url = f"https://{domain}/sub/{token}/sr/rules"
+            sr_url = f"{sub_origin}/sub/{token}/sr/rules"
             sr_scheme = f"shadowrocket://config/add/{urllib.parse.quote(sr_url, safe='')}"
             subs += [
                 {
@@ -4860,7 +5045,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 records.reverse()
                 cutoff = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
                 records = [r for r in records if r['time'] >= cutoff][:300]
-            return self.send_json(200, {'ok': True, 'log': text[-65536:], 'records': records})
+            with _RATE_LOCK:
+                is_building = me in _BUILDING_USERS
+            return self.send_json(200, {'ok': True, 'log': text[-65536:], 'records': records, 'building': is_building})
         if path == '/api/state':
             me = self.current_user()
             if not me:
@@ -4873,9 +5060,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             builtin = builtin_rules(me)
             fetch_meta = fetch_meta_all(sources)
             overview = _build_overview(me, sources, nodes, fetch_meta, builtin)
+            with _RATE_LOCK:
+                is_building = me in _BUILDING_USERS
             return self.send_json(200, {'sources': sources, 'rules': rules, 'nodes': nodes,
                                         'overrides': load_overrides(scope), 'builtin': builtin,
                                         'fetch_meta': fetch_meta, 'overview': overview,
+                                        'building': is_building,
                                         'users': panel_db.load_users_list(BASE) if is_admin else [],
                                         'me': me, 'is_admin': is_admin,
                                         'my_email': panel_db.get_user_email(BASE, me)[0] or '',
@@ -5782,7 +5972,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with _RATE_LOCK:
                 if me in _BUILDING_USERS:
                     msg = '当前已有构建正在进行中，请稍候'
-                    return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg})
+                    return self.send_json(200, {'ok': False, 'code': 429, 'error': msg, 'output': msg, 'building': True})
                 if not is_adm:
                     last = LAST_BUILD.get(me, 0)
                     wait = BUILD_INTERVAL - (now_ts - last)
