@@ -14,7 +14,7 @@ A lightweight self-hosted panel: pull multiple subscriptions (Clash format), mer
 - **Seed data**: 23 public groups (Auto Select / Google / Meta / Claude / Apple / YouTube / Telegram / Fallback / Mining / country groups, etc.) and 50 built-in routing rules are stored in the database at initialization — import nodes and build right away
 - **Node management**: filter upstream nodes by source/country/keyword/status, per-node enable/disable and group overrides
 - **Single nodes**: paste a V2Ray link (vless/vmess/trojan/ss/hysteria2/anytls) to auto-convert it to a Clash node
-- **Routing rules**: built-in rules (Google/Meta/Claude/Apple/AI/mining/ads/GEOIP, etc., including Loyalsoldier and HosheaPDNX rule-sets) + personal rules; built-in rule targets can be overridden per user, and admins can change the defaults (all stored in the database)
+- **Routing rules**: built-in rules (Google/Meta/Claude/Apple/AI/mining/ads/GEOIP, etc., including DustinWin/ruleset_geodata, MetaCubeX, and HosheaPDNX rule-sets) + personal rules; built-in rule targets can be overridden per user, and admins can change the defaults (all stored in the database)
 - **Shadowrocket**: generates a native .conf (policy groups + rules) and a node bundle
 - **Build log**: build records grouped by date (manual/auto) with details, kept for 30 days
 - **UI**: Bootstrap 5.3, light/dark/auto (by time) themes, Chinese/English switch (auto-detected from browser language), sortable table columns; recommended clients on the home page

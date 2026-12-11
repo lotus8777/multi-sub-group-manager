@@ -14,7 +14,7 @@
 - **初始資料**：23 個公共分組（自動選擇 / Google / Meta / Claude / Apple / YouTube / Telegram / 故障轉移 / 挖礦專用 / 國家分組等）與 50 條內建分流規則在建庫時自動存入資料庫，匯入節點後可直接建置
 - **機場節點**：按來源/國家/關鍵字/狀態篩選上游節點，個人節點啟停與分組覆寫
 - **個人節點**：貼上 V2Ray 連結（vless/vmess/trojan/ss/hysteria2/anytls）自動轉成 Clash 節點
-- **分流規則**：內建規則（Google/Meta/Claude/Apple/AI/挖礦/廣告/GEOIP 等，含 Loyalsoldier 與 HosheaPDNX 規則集）+ 個人規則；內建規則的目標分組可按使用者覆寫，管理員可改預設分組（均存資料庫）
+- **分流規則**：內建規則（Google/Meta/Claude/Apple/AI/挖礦/廣告/GEOIP 等，含 DustinWin/ruleset_geodata、MetaCubeX 與 HosheaPDNX 規則集）+ 個人規則；內建規則的目標分組可按使用者覆寫，管理員可改預設分組（均存資料庫）
 - **Shadowrocket**：產生原生 .conf（策略組 + 規則）與節點包
 - **建置記錄**：按日期分組的建置記錄（手動/自動）+ 詳情，保留 30 天
 - **介面**：Bootstrap 5.3，黑/白/自動（按時間）主題，中/英文切換（按瀏覽器語言自動選擇），表格欄位可排序；首頁帶常用用戶端推薦

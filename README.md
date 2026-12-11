@@ -14,7 +14,7 @@
 - **初始数据**：23 个公共分组（自动选择 / Google / Meta / Claude / Apple / YouTube / Telegram / 故障转移 / 挖矿专用 / 国家分组等）与 50 条内置分流规则在建库时自动存入数据库，导入节点后可直接构建
 - **机场节点**：按来源/国家/关键词/状态筛选上游节点，个人节点启停与分组覆盖
 - **个人节点**：粘贴 V2Ray 链接（vless/vmess/trojan/ss/hysteria2/anytls）自动转 Clash 节点
-- **分流规则**：内置规则（Google/Meta/Claude/Apple/AI/挖矿/广告/GEOIP 等，含 Loyalsoldier 与 HosheaPDNX 规则集）+ 个人规则；内置规则的目标分组可按用户覆盖，管理员可改默认分组（均存数据库）
+- **分流规则**：内置规则（Google/Meta/Claude/Apple/AI/挖矿/广告/GEOIP 等，含 DustinWin/ruleset_geodata、MetaCubeX 与 HosheaPDNX 规则集）+ 个人规则；内置规则的目标分组可按用户覆盖，管理员可改默认分组（均存数据库）
 - **Shadowrocket**：生成原生 .conf（策略组 + 规则）与节点包
 - **构建日志**：按日期分组的构建记录（手动/自动）+ 详情，保留 30 天
 - **界面**：Bootstrap 5.3，黑/白/自动（按时间）主题，中/英文切换（按浏览器语言自动选择），表格列可排序；主页带常用客户端推荐

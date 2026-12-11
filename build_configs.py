@@ -228,6 +228,14 @@ def fetch_external_rules():
     return results
 
 
+DUSTIN_GEODATA_BASE = 'https://cdn.jsdmirror.com/gh/DustinWin/ruleset_geodata@mihomo-geodata'
+GEOX_URLS = {
+    'geoip': f'{DUSTIN_GEODATA_BASE}/geoip.dat',
+    'geosite': f'{DUSTIN_GEODATA_BASE}/geosite.dat',
+    'mmdb': f'{DUSTIN_GEODATA_BASE}/Country.mmdb',
+}
+
+
 def check_rule_links():
     """逐个下载全部链接型规则集（Clash providers + SR .list + geodata），报告可用性与规模。
 
@@ -242,9 +250,9 @@ def check_rule_links():
             seen.add(bm)
             targets.append((f'SR · {bm}', f'{SR_RULE_BASE}/{bm}/{bm}.list'))
     targets += [
-        ('GEOIP · geoip.dat', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geoip.dat'),
-        ('GEOIP · geosite.dat', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geosite.dat'),
-        ('GEOIP · country.mmdb', 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/country.mmdb'),
+        ('GEOIP · geoip.dat', GEOX_URLS['geoip']),
+        ('GEOIP · geosite.dat', GEOX_URLS['geosite']),
+        ('GEOIP · Country.mmdb', GEOX_URLS['mmdb']),
     ]
 
     def _one(item):
@@ -378,44 +386,59 @@ def provider(name, folder, behavior, fmt='mrs'):
 
 
 RULE_SETS = [
-    ('AI', 'S I'), ('OpenAI', 'S I'), ('Apple', 'I'), ('Bahamut', 'S'), ('Bilibili', 'S I'),
+    ('AI', 'I'), ('OpenAI', 'S I'), ('Apple', 'I'), ('Bahamut', 'S'), ('Bilibili', 'I'),
     ('Discord', 'S'), ('Google', 'I'), ('GoogleFCM', 'S'),
-    ('Microsoft', 'S'), ('Netflix', 'S I'), ('Speedtest', 'S'), ('Spotify', 'S I'),
-    ('Steam', 'S'), ('Telegram', 'S'), ('TikTok', 'S'),
+    ('Spotify', 'I'), ('Steam', 'S'), ('Telegram', 'S'),
 ]
 
-# MetaCubeX 官方每日构建的 .mrs 二进制规则集（domain / ipcidr 全部原生 .mrs；
-# 注：Loyalsoldier 的 google.txt 仅含大陆可直连 Google 子域名、不含 google.com，
-# 此处 google 改用 MetaCubeX 全量 geosite/google.mrs，完整覆盖 google.com 等全系域名）。
+# DustinWin/ruleset_geodata 每日构建的 .mrs 二进制规则集与 .list 规则集（mihomo-ruleset 分支）；
+# 其余 3 个 DustinWin 未单独拆分的规则集（icloud / 全量 google / greatfire）继续使用 MetaCubeX .mrs。
+DUSTIN_MRS_BASE = 'https://cdn.jsdmirror.com/gh/DustinWin/ruleset_geodata@mihomo-ruleset'
+DUSTIN_MRS_SETS = [
+    ('AI-Site', 'domain', 'ai.mrs'),
+    ('Bilibili-Site', 'domain', 'bilibili.mrs'),
+    ('Microsoft-Site', 'domain', 'microsoft-cn.mrs'),
+    ('Netflix-Site', 'domain', 'netflix.mrs'),
+    ('Netflix-IP', 'ipcidr', 'netflixip.mrs'),
+    ('Speedtest-Site', 'domain', 'networktest.mrs'),
+    ('Spotify-Site', 'domain', 'spotify.mrs'),
+    ('TikTok-Site', 'domain', 'tiktok.mrs'),
+    ('reject', 'domain', 'ads.mrs'),
+    ('apple', 'domain', 'apple-cn.mrs'),
+    ('proxy', 'domain', 'proxy.mrs'),
+    ('direct', 'domain', 'cn.mrs'),
+    ('private', 'domain', 'private.mrs'),
+    ('gfw', 'domain', 'gfw.mrs'),
+    ('tld-not-cn', 'domain', 'tld-proxy.mrs'),
+    ('telegramcidr', 'ipcidr', 'telegramip.mrs'),
+    ('cncidr', 'ipcidr', 'cnip.mrs'),
+    ('lancidr', 'ipcidr', 'privateip.mrs'),
+]
+
+# MetaCubeX 官方每日构建的 .mrs 二进制规则集（保留 DustinWin 未单独提供的全量规则集：
+# google-cn 不含 google.com 等海外全量域名，故 google 保留 MetaCubeX geosite/google.mrs）。
 METACUBEX_MRS_BASE = 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@meta/geo'
 METACUBEX_MRS_SETS = [
-    ('reject', 'domain', 'geosite/category-ads-all.mrs'),
     ('icloud', 'domain', 'geosite/icloud.mrs'),
-    ('apple', 'domain', 'geosite/apple-cn.mrs'),
     ('google', 'domain', 'geosite/google.mrs'),
-    ('proxy', 'domain', 'geosite/geolocation-!cn.mrs'),
-    ('direct', 'domain', 'geosite/cn.mrs'),
-    ('private', 'domain', 'geosite/private.mrs'),
-    ('gfw', 'domain', 'geosite/gfw.mrs'),
     ('greatfire', 'domain', 'geosite/greatfire.mrs'),
-    ('tld-not-cn', 'domain', 'geosite/tld-!cn.mrs'),
-    ('telegramcidr', 'ipcidr', 'geoip/telegram.mrs'),
-    ('cncidr', 'ipcidr', 'geoip/cn.mrs'),
-    ('lancidr', 'ipcidr', 'geoip/private.mrs'),
 ]
-# Mihomo 的 .mrs 格式仅支持 domain 与 ipcidr，不支持 classical（PROCESS-NAME 等进程规则），
-# 故 applications 保留 Loyalsoldier YAML 规则集并使用正确的 format: yaml。
-LOYAL_BASE = 'https://cdn.jsdmirror.com/gh/Loyalsoldier/clash-rules@release'
 
 
 def extra_providers():
     out = {name: {'type': 'http', 'behavior': behavior, 'format': 'mrs',
-                  'url': f'{METACUBEX_MRS_BASE}/{rel}', 'path': f'./ruleset/{name}.mrs',
+                  'url': f'{DUSTIN_MRS_BASE}/{rel}', 'path': f'./ruleset/{name}.mrs',
                   'proxy': 'DIRECT', 'interval': 86400}
-           for name, behavior, rel in METACUBEX_MRS_SETS}
+           for name, behavior, rel in DUSTIN_MRS_SETS}
+    for name, behavior, rel in METACUBEX_MRS_SETS:
+        out[name] = {'type': 'http', 'behavior': behavior, 'format': 'mrs',
+                     'url': f'{METACUBEX_MRS_BASE}/{rel}', 'path': f'./ruleset/{name}.mrs',
+                     'proxy': 'DIRECT', 'interval': 86400}
+    # Mihomo 的 .mrs 格式仅支持 domain 与 ipcidr，不支持 classical（PROCESS-NAME 等进程规则），
+    # 故 applications 使用 DustinWin 的 applications.list（纯文本格式 format: text）。
     out['applications'] = {
-        'type': 'http', 'behavior': 'classical', 'format': 'yaml',
-        'url': f'{LOYAL_BASE}/applications.txt', 'path': './ruleset/applications.yaml',
+        'type': 'http', 'behavior': 'classical', 'format': 'text',
+        'url': f'{DUSTIN_MRS_BASE}/applications.list', 'path': './ruleset/applications.list',
         'proxy': 'DIRECT', 'interval': 86400,
     }
     return out
@@ -462,7 +485,7 @@ SR_RULESET_MAP = {
     'Steam': ['Steam'],
     'Telegram': ['Telegram'],
     'TikTok': ['TikTok'],
-    # Loyalsoldier 规则集 -> blackmatrix7 对应 .list（applications 无对应，SR 侧不引）
+    # 通用规则集 -> blackmatrix7 对应 .list（applications 无对应，SR 侧不引）
     'reject': ['AdvertisingLite'],
     'apple': ['Apple'],
     'icloud': ['Apple'],
@@ -624,7 +647,7 @@ def common_rules(match_group, owner=None):
         + AI_RULES
         + MINING_RULES
         + MINING_IP_RULES
-        # 广告/追踪：AI 规则之后、其他分流之前，用 Loyalsoldier reject 交给 Rejected 组
+        # 广告/追踪：AI 规则之后、其他分流之前，用 DustinWin ads (reject) 交给 Rejected 组
         # （2026-11-21 起不再内联 sr_ad_only 的 5.3 万条：订阅文件 2.5MB 太大、加载太慢；如需恢复，把下面 SR_AD_RULES 加回）
         + ['RULE-SET,reject,Rejected']
         + [f'DOMAIN-KEYWORD,msftconnecttest.com,{proxy}',
@@ -679,13 +702,9 @@ def header():
         'ipv6': False, 'find-process-mode': 'strict', 'external-controller': '127.0.0.1:9090',
         'profile': {'store-selected': True, 'store-fake-ip': True},
         'unified-delay': True, 'tcp-concurrent': True,
-        # Geodata 自动更新（GEOIP,CN 与 DNS geosite:cn 用；客户端每 24h 拉取 MetaCubeX 数据）
+        # Geodata 自动更新（GEOIP,CN 与 DNS geosite:cn 用；客户端每 24h 拉取 DustinWin/ruleset_geodata 数据）
         'geo-auto-update': True, 'geo-update-interval': 24,
-        'geox-url': {
-            'geoip': 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geoip.dat',
-            'geosite': 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/geosite.dat',
-            'mmdb': 'https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@release/country.mmdb',
-        },
+        'geox-url': dict(GEOX_URLS),
         'ntp': {'enable': True, 'write-to-system': False, 'server': 'ntp.aliyun.com', 'port': 123, 'interval': 30},
         'sniffer': {'enable': True, 'force-dns-mapping': True, 'parse-pure-ip': True},
         'dns': {
