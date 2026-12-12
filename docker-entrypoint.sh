@@ -4,8 +4,8 @@ set -e
 APP_DIR="${APP_DIR:-/app}"
 DATA_DIR="${DATA_DIR:-/data}"
 
-mkdir -p "$DATA_DIR/users_out" "$DATA_DIR/published" "$DATA_DIR/_rules" "$DATA_DIR/_subs" "$DATA_DIR/static"
-for d in users_out published _rules _subs static; do
+mkdir -p "$DATA_DIR/users_out" "$DATA_DIR/published" "$DATA_DIR/_rules" "$DATA_DIR/_subs" "$DATA_DIR/static" "$DATA_DIR/logs"
+for d in users_out published _rules _subs static logs; do
   if [ ! -e "$APP_DIR/$d" ]; then
     ln -s "$DATA_DIR/$d" "$APP_DIR/$d"
   fi
