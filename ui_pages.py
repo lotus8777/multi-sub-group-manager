@@ -651,7 +651,7 @@ html[data-bs-theme=dark] .app-topbar{background:rgba(9,14,26,.86)}
 .header-actions{display:flex;align-items:center;gap:.5rem;flex-shrink:0}
 .user-btn{background:var(--console-accent-soft);color:var(--console-accent);border-color:var(--console-accent-border)}
 
-.panel-main{padding:1.15rem 1.35rem 2.75rem;max-width:1380px;width:100%;margin:0 auto}
+.panel-main{padding:1.15rem 1.35rem 2.75rem;width:100%}
 @media (max-width:991.98px){
   .app-sidebar.desktop-only{display:none}
   .panel-main{padding:.9rem .85rem 2.25rem}
