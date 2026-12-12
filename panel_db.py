@@ -365,6 +365,13 @@ def _seed_builtin_rules(con):
                 pass
             con.execute("DELETE FROM config WHERE key = 'builtin_defaults'")
         con.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('builtin_rules_seeded', '1')")
+    if not con.execute("SELECT value FROM config WHERE key = 'ai_rules_manual_migrated'").fetchone():
+        con.execute(
+            "UPDATE builtin_rules SET default_target = '手动选择'"
+            " WHERE key IN ('GROUP:AI-DOMAINS', 'RULE-SET:AI-Site', 'RULE-SET:OpenAI-Site',"
+            " 'RULE-SET:AI-IP', 'RULE-SET:OpenAI-IP') AND default_target = '纯净专线'"
+        )
+        con.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('ai_rules_manual_migrated', '1')")
 
 
 def init_db(root):

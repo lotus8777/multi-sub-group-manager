@@ -6,7 +6,7 @@ build_configs.py) and for the curated list of built-in rules the panel lets
 the user retarget (e.g. Apple -> proxy). Pure stdlib, no side effects.
 """
 
-# Google 生态（Gemini / AI Studio 等）：单独走 Google 策略组，不进纯净专线
+# Google 生态（Gemini / AI Studio 等）：单独走 Google 策略组，不进 手动选择 AI 组
 GOOGLE_DOMAIN_SUFFIX = [
     'antigravity.google', 'antigravity.dev', 'deepmind.com', 'deepmind.google', 'gemini.google.com',
     'gemini.google', 'bard.google.com', 'aistudio.google.com', 'makersuite.google.com',
@@ -129,7 +129,7 @@ MINING_IP_CIDRS = [
 ]
 
 # X / Twitter 全部关联域名（v2fly domain-list-community/twitter + blackmatrix7 Twitter.list；
-# x.ai / grok.com 保留在 AI_DOMAIN_SUFFIX 中继续走纯净专线）
+# x.ai / grok.com 保留在 AI_DOMAIN_SUFFIX 中优先匹配（默认走 手动选择）
 TWITTER_DOMAIN_SUFFIX = [
     'x.com', 'twitter.com', 't.co', 'twimg.com', 'twimg.co', 'twimg.org',
     'twttr.com', 'twttr.net', 'tweetdeck.com', 'twtrdns.net',
@@ -151,7 +151,7 @@ TWITTER_IP_CIDRS = [
 ]
 
 # GitHub 全部域名后缀（v2fly domain-list-community/github + blackmatrix7 GitHub.list + MetaCubeX geosite/github；
-# githubcopilot.com / copilot.github.com / copilot-proxy.githubusercontent.com 在 AI_DOMAIN_SUFFIX 优先匹配纯净专线）
+# githubcopilot.com / copilot.github.com / copilot-proxy.githubusercontent.com 在 AI_DOMAIN_SUFFIX 优先匹配（默认走 手动选择）
 GITHUB_DOMAIN_SUFFIX = [
     'github.com', 'githubusercontent.com', 'githubassets.com', 'github.io',
     'ghcr.io', 'git.io', 'gh.io', 'github.dev', 'github.blog', 'github.ai',
@@ -394,11 +394,11 @@ OVERRIDABLE_RULES = [
     {'key': 'DOMAIN:cp.cloudflare.com', 'label': '测速连通性检测', 'match': 'DOMAIN · cp.cloudflare.com', 'default': 'DIRECT'},
     {'key': 'DOMAIN:ntp.aliyun.com', 'label': 'NTP 时间同步', 'match': 'DOMAIN · ntp.aliyun.com', 'default': 'DIRECT'},
     {'key': 'GROUP:GOOGLE-DOMAINS', 'label': 'Google 服务域名（Gemini / AI Studio / Google 生态）', 'match': 'DOMAIN-SUFFIX · Google 域名合集', 'default': 'Google'},
-    {'key': 'GROUP:AI-DOMAINS', 'label': 'AI 服务域名（Cursor / ChatGPT / Muse 等）', 'match': 'DOMAIN-SUFFIX · AI 域名合集', 'default': '纯净专线'},
-    {'key': 'RULE-SET:AI-Site', 'label': 'AI 规则集（域名，DustinWin .mrs）', 'match': 'RULE-SET · AI-Site', 'default': '纯净专线'},
-    {'key': 'RULE-SET:OpenAI-Site', 'label': 'OpenAI 规则集（域名）', 'match': 'RULE-SET · OpenAI-Site', 'default': '纯净专线'},
-    {'key': 'RULE-SET:AI-IP', 'label': 'AI 规则集（IP）', 'match': 'RULE-SET · AI-IP', 'default': '纯净专线'},
-    {'key': 'RULE-SET:OpenAI-IP', 'label': 'OpenAI 规则集（IP）', 'match': 'RULE-SET · OpenAI-IP', 'default': '纯净专线'},
+    {'key': 'GROUP:AI-DOMAINS', 'label': 'AI 服务域名（Cursor / ChatGPT / Muse 等）', 'match': 'DOMAIN-SUFFIX · AI 域名合集', 'default': '手动选择'},
+    {'key': 'RULE-SET:AI-Site', 'label': 'AI 规则集（域名，DustinWin .mrs）', 'match': 'RULE-SET · AI-Site', 'default': '手动选择'},
+    {'key': 'RULE-SET:OpenAI-Site', 'label': 'OpenAI 规则集（域名）', 'match': 'RULE-SET · OpenAI-Site', 'default': '手动选择'},
+    {'key': 'RULE-SET:AI-IP', 'label': 'AI 规则集（IP）', 'match': 'RULE-SET · AI-IP', 'default': '手动选择'},
+    {'key': 'RULE-SET:OpenAI-IP', 'label': 'OpenAI 规则集（IP）', 'match': 'RULE-SET · OpenAI-IP', 'default': '手动选择'},
     {'key': 'GROUP:META-DOMAINS', 'label': 'Meta 服务域名（Facebook / Instagram / WhatsApp / Messenger / Meta AI 等）', 'match': 'DOMAIN-SUFFIX · Meta 域名合集', 'default': 'Meta'},
     {'key': 'RULE-SET:Meta-Site', 'label': 'Meta 规则集（域名）', 'match': 'RULE-SET · Meta-Site', 'default': 'Meta'},
     {'key': 'GROUP:META-IPS', 'label': 'Meta IP 段（AS32934）', 'match': 'IP-CIDR · Meta IP 合集', 'default': 'Meta'},

@@ -345,11 +345,11 @@ def load_single_nodes(owner, nodes, seen_sig, seen_name):
 
 
 # ---------------- AI 分流规则 ----------------
-AI_RULES = [f'DOMAIN-SUFFIX,{d},纯净专线' for d in AI_DOMAIN_SUFFIX] + [
-    'RULE-SET,AI-Site,纯净专线',
-    'RULE-SET,OpenAI-Site,纯净专线',
-    'RULE-SET,AI-IP,纯净专线',
-    'RULE-SET,OpenAI-IP,纯净专线',
+AI_RULES = [f'DOMAIN-SUFFIX,{d},手动选择' for d in AI_DOMAIN_SUFFIX] + [
+    'RULE-SET,AI-Site,手动选择',
+    'RULE-SET,OpenAI-Site,手动选择',
+    'RULE-SET,AI-IP,手动选择',
+    'RULE-SET,OpenAI-IP,手动选择',
 ]
 
 # Google 服务域名 -> Google 策略组（在 AI 规则之前匹配）
@@ -691,7 +691,7 @@ def common_rules(match_group, owner=None):
         + ['RULE-SET,Bilibili-Site,DIRECT',
            'RULE-SET,apple,DIRECT',
            'RULE-SET,icloud,DIRECT',
-           # YouTube 页面及视频/CDN 资源必须优先于 Google 规则匹配，避免进入 纯净专线。
+           # YouTube 页面及视频/CDN 资源必须优先于 Google 规则匹配。
            'DOMAIN-SUFFIX,youtube.com,YouTube',
            'DOMAIN-SUFFIX,youtu.be,YouTube',
            'DOMAIN-SUFFIX,youtube-nocookie.com,YouTube',
