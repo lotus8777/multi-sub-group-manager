@@ -94,8 +94,6 @@ if users_out.is_dir():
     for udir in sorted(users_out.iterdir()):
         if not udir.is_dir():
             continue
-        if not _only_user and udir.name.startswith('anon_'):
-            continue
         if _only_user and udir.name != _only_user:
             continue
         if _active_users is not None and udir.name not in _active_users:

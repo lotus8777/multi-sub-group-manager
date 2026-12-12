@@ -30,10 +30,10 @@ def get_admin_user(root):
     try:
         init_db(root)
         with _conn(root) as con:
-            row = con.execute('SELECT username FROM users WHERE is_admin = 1 AND is_anon = 0 LIMIT 1').fetchone()
+            row = con.execute('SELECT username FROM users WHERE is_admin = 1 LIMIT 1').fetchone()
             if row:
                 return row[0]
-            row = con.execute('SELECT username FROM users WHERE is_anon = 0 ORDER BY rowid LIMIT 1').fetchone()
+            row = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
             if row:
                 return row[0]
     except Exception:
@@ -48,10 +48,10 @@ def is_admin(root, username):
     try:
         init_db(root)
         with _conn(root) as con:
-            row = con.execute('SELECT is_admin, is_anon FROM users WHERE username = ? COLLATE NOCASE',
+            row = con.execute('SELECT is_admin FROM users WHERE username = ? COLLATE NOCASE',
                               (str(username),)).fetchone()
             if row:
-                return bool(row[0]) and not bool(row[1])
+                return bool(row[0])
     except Exception:
         pass
     return str(username) == get_admin_user(root)
@@ -94,8 +94,7 @@ CREATE TABLE IF NOT EXISTS fetch_meta (
 CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT, created TEXT,
     sub_token TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
-    email TEXT, email_verified INTEGER NOT NULL DEFAULT 0,
-    is_anon INTEGER NOT NULL DEFAULT 0);
+    email TEXT, email_verified INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS rate_state (
     key TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS op_log (
@@ -226,13 +225,6 @@ def _migrate(con):
     # users: disabled flag (admin can suspend an account)
     if 'disabled' not in _table_cols(con, 'users'):
         con.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
-    # users: anonymous access flag (ephemeral guest session, purged on close)
-    if 'is_anon' not in _table_cols(con, 'users'):
-        con.execute('ALTER TABLE users ADD COLUMN is_anon INTEGER NOT NULL DEFAULT 0')
-    if not con.execute('SELECT 1 FROM users WHERE is_admin = 1 AND is_anon = 0').fetchone():
-        first = con.execute('SELECT username FROM users WHERE is_anon = 0 ORDER BY rowid LIMIT 1').fetchone()
-        if first:
-            con.execute('UPDATE users SET is_admin = 1 WHERE username = ?', (first[0],))
     for (username,) in con.execute(
             'SELECT username FROM users WHERE sub_token IS NULL OR sub_token = \'\'').fetchall():
         con.execute('UPDATE users SET sub_token = ? WHERE username = ?',
@@ -299,10 +291,10 @@ def copy_public_groups(root, username):
 
 
 def _admin_name(con):
-    row = con.execute('SELECT username FROM users WHERE is_admin = 1 AND is_anon = 0 LIMIT 1').fetchone()
+    row = con.execute('SELECT username FROM users WHERE is_admin = 1 LIMIT 1').fetchone()
     if row:
         return row[0]
-    row = con.execute('SELECT username FROM users WHERE is_anon = 0 ORDER BY rowid LIMIT 1').fetchone()
+    row = con.execute('SELECT username FROM users ORDER BY rowid LIMIT 1').fetchone()
     return row[0] if row else None
 
 
@@ -741,60 +733,15 @@ def record_fetch(root, sid, ok, count=None, error=None, owner=None):
 def load_users_list(root):
     init_db(root)
     with _conn(root) as con:
-        rows = con.execute('SELECT username, created, email, email_verified, is_admin, disabled FROM users WHERE is_anon = 0 ORDER BY username').fetchall()
+        rows = con.execute('SELECT username, created, email, email_verified, is_admin, disabled FROM users ORDER BY username').fetchall()
     return [{'username': r[0], 'created': r[1], 'email': r[2] or '', 'email_verified': bool(r[3]),
              'is_admin': bool(r[4]), 'disabled': bool(r[5])} for r in rows]
 
 
-def list_usernames(root, include_anon=False):
+def list_usernames(root):
     init_db(root)
     with _conn(root) as con:
-        if include_anon:
-            return [r[0] for r in con.execute('SELECT username FROM users ORDER BY username')]
-        return [r[0] for r in con.execute('SELECT username FROM users WHERE is_anon = 0 ORDER BY username')]
-
-
-def user_exists(root, username):
-    if not username:
-        return False
-    init_db(root)
-    with _conn(root) as con:
-        row = con.execute('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE LIMIT 1',
-                          (str(username),)).fetchone()
-    return row is not None
-
-
-def create_anon_user(root, username, created, sub_token=None):
-    """Create an ephemeral anonymous user (never admin). Returns True on success."""
-    init_db(root)
-    with _conn(root) as con:
-        try:
-            con.execute(
-                'INSERT INTO users (username, pw_hash, created, sub_token, is_admin, session_ver, salt, is_anon)'
-                ' VALUES (?, ?, ?, ?, 0, ?, NULL, 1)',
-                (str(username), '', created,
-                 sub_token or secrets.token_hex(16),
-                 secrets.randbelow(2 ** 31)))
-        except sqlite3.IntegrityError:
-            return False
-    return True
-
-
-def is_anon_user(root, username):
-    if not username:
-        return False
-    init_db(root)
-    with _conn(root) as con:
-        row = con.execute('SELECT is_anon FROM users WHERE username = ? COLLATE NOCASE',
-                          (str(username),)).fetchone()
-    return bool(row[0]) if row else False
-
-
-def list_anon_usernames(root):
-    init_db(root)
-    with _conn(root) as con:
-        rows = con.execute('SELECT username FROM users WHERE is_anon = 1 ORDER BY created').fetchall()
-    return [r[0] for r in rows]
+        return [r[0] for r in con.execute('SELECT username FROM users ORDER BY username')]
 
 
 def get_user_token(root, username):
@@ -873,26 +820,12 @@ def log_op(root, actor, action, detail=''):
                     (ts, str(actor), str(action), str(detail or '')))
 
 
-def list_op_log(root, limit=200, category='all', query=''):
+def list_op_log(root, limit=200):
     init_db(root)
-    clauses = []
-    params = []
-    if category == 'anon':
-        clauses.append("(action LIKE 'anon_%' OR actor LIKE 'anon_%')")
-    elif category == 'account':
-        clauses.append("(action NOT LIKE 'anon_%' AND actor NOT LIKE 'anon_%')")
-    q = str(query or '').strip()
-    if q:
-        like = f'%{q}%'
-        clauses.append('(actor LIKE ? COLLATE NOCASE OR action LIKE ? COLLATE NOCASE OR detail LIKE ? COLLATE NOCASE)')
-        params.extend([like, like, like])
-    where = (' WHERE ' + ' AND '.join(clauses)) if clauses else ''
-    params.append(max(1, min(1000, int(limit or 200))))
     with _conn(root) as con:
-        rows = con.execute(
-            f'SELECT id, time, actor, action, detail FROM op_log{where} ORDER BY id DESC LIMIT ?',
-            tuple(params)).fetchall()
-    return [{'id': r[0], 'time': r[1], 'actor': r[2], 'action': r[3], 'detail': r[4] or ''} for r in rows]
+        rows = con.execute('SELECT time, actor, action, detail FROM op_log ORDER BY id DESC LIMIT ?',
+                           (int(limit),)).fetchall()
+    return [{'time': r[0], 'actor': r[1], 'action': r[2], 'detail': r[3] or ''} for r in rows]
 
 
 def rate_get(root, key):
@@ -950,7 +883,7 @@ def create_user(root, username, pw_hash, created, sub_token=None, salt=None):
     init_db(root)
     with _conn(root) as con:
         try:
-            first = not con.execute('SELECT 1 FROM users WHERE is_anon = 0 LIMIT 1').fetchone()
+            first = not con.execute('SELECT 1 FROM users LIMIT 1').fetchone()
             con.execute('INSERT INTO users (username, pw_hash, created, sub_token, is_admin, session_ver, salt)'
                         ' VALUES (?, ?, ?, ?, ?, ?, ?)',
                         (str(username), pw_hash, created,

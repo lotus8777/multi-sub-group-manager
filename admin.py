@@ -121,7 +121,7 @@ def admin_username():
 def is_admin_user(username):
     return panel_db.is_admin(BASE, username)
 TAB_TITLES = {'sources': '机场来源', 'nodes': '个人节点', 'upnodes': '机场节点',
-              'groups': '策略组管理', 'rules-builtin': '内置分流规则', 'rules-personal': '个人分流规则', 'subs': '运营总览', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'audit': '后台日志', 'log': '发布记录'}
+              'groups': '策略组管理', 'rules-builtin': '内置分流规则', 'rules-personal': '个人分流规则', 'subs': '运营总览', 'users': '账号管理', 'regcodes': '注册码管理', 'account': '账户信息', 'settings': '设置', 'log': '发布记录'}
 
 VALID_RULE_TYPES = ['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'DST-PORT']
 BASE_TARGETS = ['DIRECT', 'REJECT', 'REJECT-DROP']
@@ -302,365 +302,6 @@ def build_session_cookie(username: str, remember: bool = False, abs_exp: int = N
     return base
 
 
-# ---------- 匿名访问模式生命周期与后台日志 ----------
-ANON_CLOSE_GRACE = 6
-ANON_INITIAL_GRACE = 30
-ANON_IDLE_TIMEOUT = 180
-ANON_PAGE_STALE_SEC = 180
-ANON_MAX_LIFETIME = 12 * 3600
-ANON_REAPER_INTERVAL = 2
-ANON_CREATE_WINDOW = 600
-ANON_CREATE_LIMIT = 10
-
-_ANON_LOCK = threading.Lock()
-_ANON_LOG_LOCK = threading.Lock()
-ANON_LOG_FILE = BASE / 'logs' / 'anon.log'
-ANON_SESSIONS = {}     # username -> dict
-ANON_CREATE_RATE = {}  # ip -> [ts, ...]
-_ANON_REAPER_STARTED = False
-
-
-def anon_enabled() -> bool:
-    return str(CFG.get('anon_enabled', '1')).strip().lower() not in ('0', 'false', 'off', 'no')
-
-
-def anon_max_per_ip() -> int:
-    try:
-        return max(1, min(50, int(CFG.get('anon_max_per_ip') or 3)))
-    except (TypeError, ValueError):
-        return 3
-
-
-def anon_max_total() -> int:
-    try:
-        return max(1, min(500, int(CFG.get('anon_max_total') or 30)))
-    except (TypeError, ValueError):
-        return 30
-
-
-def is_anon_user(username: str | None) -> bool:
-    if not username:
-        return False
-    with _ANON_LOCK:
-        if username in ANON_SESSIONS:
-            return True
-    return panel_db.is_anon_user(BASE, username)
-
-
-def log_anon_event(actor: str, action: str, ip: str = '', detail: str = '', record_db: bool = True):
-    parts = []
-    if ip and 'ip=' not in str(detail or ''):
-        parts.append(f'ip={ip}')
-    if detail:
-        parts.append(re.sub(r'[\r\n]+', ' ', str(detail)).strip())
-    full_detail = ' '.join(parts)
-    if record_db:
-        try:
-            panel_db.log_op(BASE, actor, action, full_detail)
-        except Exception:
-            pass
-    ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    line = f'[{ts}] [{actor}] [{action}] {full_detail}'.rstrip() + '\n'
-    try:
-        with _ANON_LOG_LOCK:
-            ANON_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(ANON_LOG_FILE, 'a', encoding='utf-8', newline='\n') as f:
-                f.write(line)
-            if ANON_LOG_FILE.stat().st_size > 5 * 1024 * 1024:
-                data = ANON_LOG_FILE.read_bytes()
-                ANON_LOG_FILE.write_bytes(data[-4 * 1024 * 1024:])
-    except Exception:
-        pass
-    try:
-        sys.stderr.write(line)
-        sys.stderr.flush()
-    except Exception:
-        pass
-    if action not in ('anon_start', 'anon_end'):
-        with _ANON_LOCK:
-            sess = ANON_SESSIONS.get(actor)
-            if sess is not None:
-                sess['ops'] = int(sess.get('ops', 0)) + 1
-
-
-def _anon_sources_summary(sources) -> str:
-    names = []
-    for s in (sources or [])[:6]:
-        nm = re.sub(r'[\r\n\s]+', ' ', str(s.get('name') or s.get('id') or '')).strip()[:24]
-        host = urllib.parse.urlparse(str(s.get('url') or '')).hostname or ''
-        names.append(f'{nm}({host})' if host else nm)
-    extra = f'+{len(sources) - 6}' if len(sources or []) > 6 else ''
-    return f'count={len(sources or [])} [{",".join(names)}{extra}]'[:180]
-
-
-def _clean_batch_url(raw: str) -> str | None:
-    u = str(raw or '').strip()
-    while u and u[0] in '([{':
-        u = u[1:]
-    u = re.sub(r'[:;,。]+$', '', u)
-    for op, cl in (('(', ')'), ('[', ']'), ('{', '}')):
-        while u.endswith(cl) and u.count(cl) > u.count(op):
-            u = u[:-1]
-    u = re.sub(r'[:;,。]+$', '', u)
-    if not u:
-        return None
-    if u[:7].lower() == 'http://':
-        u = 'http://' + u[7:]
-    elif u[:8].lower() == 'https://':
-        u = 'https://' + u[8:]
-    else:
-        return None
-    if any(ch.isspace() for ch in u):
-        return None
-    try:
-        parsed = urllib.parse.urlparse(u)
-    except Exception:
-        return None
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-        return None
-    return u
-
-
-def parse_batch_source_links(raw: str) -> tuple[list[dict], int, int]:
-    """解析批量粘贴的机场订阅链接（支持逗号、分号、冒号、空格、换行等分隔符）。
-
-    返回 (items, invalid_count, dup_in_batch)，每项为 {'name': str, 'url': str}。
-    """
-    text = str(raw or '').replace('\r\n', '\n').replace('\r', '\n')
-    items = []
-    seen_urls = set()
-    invalid_count = 0
-    dup_in_batch = 0
-
-    for raw_line in text.split('\n'):
-        line = raw_line.strip()
-        if not line:
-            continue
-        m = re.match(r'^([^,，;；|\s][^,，;；|]{0,40}?)\s*[:：]\s*(https?://\S+)$', line, re.I)
-        if m:
-            left, right = m.group(1).strip(), m.group(2).strip()
-            has_scheme_left = bool(re.search(r'https?://', left, re.I))
-            has_delim_right = bool(re.search(r'[,，;；：、|\s]|:(?=https?://)', right, re.I))
-            if not has_scheme_left and not has_delim_right:
-                cleaned = _clean_batch_url(right)
-                if cleaned:
-                    if cleaned in seen_urls:
-                        dup_in_batch += 1
-                    else:
-                        seen_urls.add(cleaned)
-                        items.append({'name': re.sub(r'[\r\n]', '', left).strip()[:40], 'url': cleaned})
-                    continue
-
-        norm = re.sub(r':+(?=https?://)', '\n', line, flags=re.I)
-        for tok in re.split(r'[\s,，;；：、|"\'<>（）【】\[\]]+', norm):
-            tok = tok.strip()
-            if not tok:
-                continue
-            cleaned = _clean_batch_url(tok)
-            if not cleaned:
-                invalid_count += 1
-                continue
-            if cleaned in seen_urls:
-                dup_in_batch += 1
-                continue
-            seen_urls.add(cleaned)
-            items.append({'name': '', 'url': cleaned})
-
-    return items, invalid_count, dup_in_batch
-
-
-def create_anon_session(ip: str, ua: str) -> tuple[str | None, str | None]:
-    if not anon_enabled():
-        log_anon_event(f'ip:{ip}', 'anon_rejected', ip=ip, detail='reason=disabled')
-        return None, '管理员已关闭匿名访问模式'
-    now = time.time()
-    max_ip = anon_max_per_ip()
-    max_tot = anon_max_total()
-    with _ANON_LOCK:
-        if len(ANON_CREATE_RATE) >= _RATE_MAX_KEYS:
-            for k in list(ANON_CREATE_RATE.keys()):
-                if not any(now - t < ANON_CREATE_WINDOW for t in ANON_CREATE_RATE[k]):
-                    del ANON_CREATE_RATE[k]
-        hist = [t for t in ANON_CREATE_RATE.get(ip, []) if now - t < ANON_CREATE_WINDOW]
-        if len(hist) >= ANON_CREATE_LIMIT:
-            ANON_CREATE_RATE[ip] = hist
-            log_anon_event(f'ip:{ip}', 'anon_rejected', ip=ip, detail='reason=rate_limit')
-            return None, '匿名访问请求过于频繁，请稍后再试'
-        active_ip = sum(1 for v in ANON_SESSIONS.values() if v.get('ip') == ip)
-        if active_ip >= max_ip:
-            log_anon_event(f'ip:{ip}', 'anon_rejected', ip=ip, detail=f'reason=ip_cap({active_ip}/{max_ip})')
-            return None, f'当前 IP 同时在线的匿名会话已达上限（{max_ip} 个），请先关闭其他匿名窗口'
-        if len(ANON_SESSIONS) >= max_tot:
-            log_anon_event(f'ip:{ip}', 'anon_rejected', ip=ip, detail=f'reason=total_cap({len(ANON_SESSIONS)}/{max_tot})')
-            return None, '当前匿名访客人数较多，请稍后再试'
-        hist.append(now)
-        ANON_CREATE_RATE[ip] = hist
-
-    created = datetime.now(timezone.utc).isoformat()
-    uname = None
-    for _ in range(5):
-        cand = f'anon_{secrets.token_hex(5)}'
-        if panel_db.create_anon_user(BASE, cand, created):
-            uname = cand
-            break
-    if not uname:
-        return None, '创建匿名会话失败，请重试'
-    panel_db.copy_public_groups(BASE, uname)
-    clean_ua = re.sub(r'[\r\n]+', ' ', str(ua or '')).strip()[:140]
-    with _ANON_LOCK:
-        ANON_SESSIONS[uname] = {
-            'ip': ip,
-            'ua': clean_ua,
-            'created_ts': now,
-            'last_seen': now,
-            'pages': {},
-            'close_at': now + ANON_INITIAL_GRACE,
-            'ops': 0,
-            'pending_end_reason': None,
-        }
-    log_anon_event(uname, 'anon_start', ip=ip, detail=f'ua="{clean_ua}"')
-    return uname, None
-
-
-def touch_anon_session(username: str, page_id: str | None = None, cancel_close: bool = True, ip: str = ''):
-    if not username:
-        return
-    now = time.time()
-    pid = re.sub(r'[^A-Za-z0-9_.-]', '', str(page_id or ''))[:64]
-    with _ANON_LOCK:
-        sess = ANON_SESSIONS.get(username)
-        if sess is None:
-            if not panel_db.is_anon_user(BASE, username):
-                return
-            sess = {
-                'ip': ip,
-                'ua': '',
-                'created_ts': now,
-                'last_seen': now,
-                'pages': {},
-                'close_at': None,
-                'ops': 0,
-                'pending_end_reason': None,
-            }
-            ANON_SESSIONS[username] = sess
-        elif ip and not sess.get('ip'):
-            sess['ip'] = ip
-        sess['last_seen'] = now
-        if cancel_close:
-            sess['close_at'] = None
-            sess['pending_end_reason'] = None
-        pages = sess['pages']
-        for k in [k for k, ts in pages.items() if now - ts > ANON_PAGE_STALE_SEC]:
-            del pages[k]
-        if pid:
-            pages[pid] = now
-            while len(pages) > 32:
-                oldest = min(pages.items(), key=lambda kv: kv[1])[0]
-                del pages[oldest]
-
-
-def leave_anon_page(username: str, page_id: str | None = None):
-    if not username:
-        return
-    now = time.time()
-    pid = re.sub(r'[^A-Za-z0-9_.-]', '', str(page_id or ''))[:64]
-    with _ANON_LOCK:
-        sess = ANON_SESSIONS.get(username)
-        if sess is None:
-            return
-        pages = sess['pages']
-        if pid and pid in pages:
-            del pages[pid]
-        for k in [k for k, ts in pages.items() if now - ts > ANON_PAGE_STALE_SEC]:
-            del pages[k]
-        if not pages:
-            sess['close_at'] = now + ANON_CLOSE_GRACE
-
-
-def end_anon_session(username: str, reason: str = 'page_closed', force_now: bool = False) -> bool:
-    if not username:
-        return False
-    if not force_now:
-        with _RATE_LOCK:
-            if username in _BUILDING_USERS:
-                with _ANON_LOCK:
-                    if username in ANON_SESSIONS:
-                        ANON_SESSIONS[username]['pending_end_reason'] = reason
-                return False
-    with _ANON_LOCK:
-        info = ANON_SESSIONS.pop(username, None)
-    existed_db = panel_db.user_exists(BASE, username)
-    if info is None and not existed_db:
-        return False
-    with _RATE_LOCK:
-        LAST_BUILD.pop(username, None)
-        LAST_FETCH.pop(username, None)
-    panel_db.delete_user(BASE, username)
-    purge_user_files(username)
-    ip = info.get('ip', '') if info else ''
-    ops = int(info.get('ops', 0)) if info else 0
-    duration = int(max(0, time.time() - info['created_ts'])) if info else 0
-    log_anon_event(username, 'anon_end', ip=ip, detail=f'reason={reason} duration={duration}s ops={ops}')
-    return True
-
-
-def cleanup_orphan_anon_users():
-    for uname in panel_db.list_anon_usernames(BASE):
-        panel_db.delete_user(BASE, uname)
-        purge_user_files(uname)
-        log_anon_event(uname, 'anon_end', detail='reason=server_restart')
-    for d in (BASE / 'users_out', USERS_PUB):
-        if d.is_dir():
-            for sub in d.iterdir():
-                if sub.is_dir() and sub.name.startswith('anon_') and not panel_db.user_exists(BASE, sub.name):
-                    import shutil as _shutil
-                    _shutil.rmtree(sub, ignore_errors=True)
-    subs_dir = BASE / '_subs'
-    if subs_dir.is_dir():
-        for f in subs_dir.glob('anon_*__*.yaml'):
-            owner = f.name.split('__', 1)[0]
-            if not panel_db.user_exists(BASE, owner):
-                try:
-                    f.unlink()
-                except Exception:
-                    pass
-
-
-def _anon_reaper_loop():
-    while True:
-        time.sleep(ANON_REAPER_INTERVAL)
-        try:
-            now = time.time()
-            to_end = []
-            with _ANON_LOCK:
-                items = list(ANON_SESSIONS.items())
-            for uname, sess in items:
-                pending = sess.get('pending_end_reason')
-                if pending:
-                    to_end.append((uname, pending))
-                elif sess.get('close_at') is not None and now >= sess['close_at']:
-                    to_end.append((uname, 'page_closed'))
-                elif now - sess.get('last_seen', now) > ANON_IDLE_TIMEOUT:
-                    to_end.append((uname, 'heartbeat_timeout'))
-                elif now - sess.get('created_ts', now) > ANON_MAX_LIFETIME:
-                    to_end.append((uname, 'max_lifetime'))
-            for uname, reason in to_end:
-                end_anon_session(uname, reason=reason)
-        except Exception:
-            pass
-
-
-def start_anon_reaper():
-    global _ANON_REAPER_STARTED
-    with _ANON_LOCK:
-        if _ANON_REAPER_STARTED:
-            return
-        _ANON_REAPER_STARTED = True
-    cleanup_orphan_anon_users()
-    t = threading.Thread(target=_anon_reaper_loop, name='anon-reaper', daemon=True)
-    t.start()
-
-
 CAPTCHA_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
 
@@ -811,6 +452,82 @@ def canonical_username(typed: str):
         if u.lower() == t:
             return u
     return None
+
+
+def _clean_batch_url(raw: str) -> str | None:
+    u = str(raw or '').strip()
+    while u and u[0] in '([{':
+        u = u[1:]
+    u = re.sub(r'[:;,。]+$', '', u)
+    for op, cl in (('(', ')'), ('[', ']'), ('{', '}')):
+        while u.endswith(cl) and u.count(cl) > u.count(op):
+            u = u[:-1]
+    u = re.sub(r'[:;,。]+$', '', u)
+    if not u:
+        return None
+    if u[:7].lower() == 'http://':
+        u = 'http://' + u[7:]
+    elif u[:8].lower() == 'https://':
+        u = 'https://' + u[8:]
+    else:
+        return None
+    if any(ch.isspace() for ch in u):
+        return None
+    try:
+        parsed = urllib.parse.urlparse(u)
+    except Exception:
+        return None
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return None
+    return u
+
+
+def parse_batch_source_links(raw: str) -> tuple[list[dict], int, int]:
+    """解析批量粘贴的机场订阅链接（支持逗号、分号、冒号、空格、换行等分隔符）。
+
+    返回 (items, invalid_count, dup_in_batch)，每项为 {'name': str, 'url': str}。
+    """
+    text = str(raw or '').replace('\r\n', '\n').replace('\r', '\n')
+    items = []
+    seen_urls = set()
+    invalid_count = 0
+    dup_in_batch = 0
+
+    for raw_line in text.split('\n'):
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = re.match(r'^([^,，;；|\s][^,，;；|]{0,40}?)\s*[:：]\s*(https?://\S+)$', line, re.I)
+        if m:
+            left, right = m.group(1).strip(), m.group(2).strip()
+            has_scheme_left = bool(re.search(r'https?://', left, re.I))
+            has_delim_right = bool(re.search(r'[,，;；：、|\s]|:(?=https?://)', right, re.I))
+            if not has_scheme_left and not has_delim_right:
+                cleaned = _clean_batch_url(right)
+                if cleaned:
+                    if cleaned in seen_urls:
+                        dup_in_batch += 1
+                    else:
+                        seen_urls.add(cleaned)
+                        items.append({'name': re.sub(r'[\r\n]', '', left).strip()[:40], 'url': cleaned})
+                    continue
+
+        norm = re.sub(r':+(?=https?://)', '\n', line, flags=re.I)
+        for tok in re.split(r'[\s,，;；：、|"\'<>（）【】\[\]]+', norm):
+            tok = tok.strip()
+            if not tok:
+                continue
+            cleaned = _clean_batch_url(tok)
+            if not cleaned:
+                invalid_count += 1
+                continue
+            if cleaned in seen_urls:
+                dup_in_batch += 1
+                continue
+            seen_urls.add(cleaned)
+            items.append({'name': '', 'url': cleaned})
+
+    return items, invalid_count, dup_in_batch
 
 
 def clean_groups(raw, region=''):
@@ -1688,24 +1405,6 @@ function renderTable(filtered){
 </script>"""
     )
 
-    anon_js = ""
-    if is_anon_user(owner):
-        anon_js = (
-            "<script>(function(){"
-            f"const P={js_json(PREFIX)};"
-            f"const END_URL=P+{js_json('/anon' if sso_enabled() else '/')};"
-            "const PID=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():(Date.now()+'-'+Math.random().toString(36).slice(2));"
-            "let _left=false;"
-            "async function hb(){try{const r=await fetch(P+'/api/anon/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page_id:PID}),keepalive:true});if(r.status===401)location.href=END_URL;}catch(e){}}"
-            "function lv(){if(_left)return;_left=true;try{if(navigator.sendBeacon){navigator.sendBeacon(P+'/api/anon/leave',new Blob([JSON.stringify({page_id:PID})],{type:'text/plain'}));}else{fetch(P+'/api/anon/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page_id:PID}),keepalive:true});}}catch(e){}}"
-            "hb();setInterval(hb,15000);"
-            "document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')hb();});"
-            "window.addEventListener('pageshow',e=>{_left=false;if(e.persisted)hb();});"
-            "window.addEventListener('pagehide',lv);"
-            "window.addEventListener('beforeunload',lv);"
-            "})();</script>"
-        )
-
     return (
         head
         + kpis_html
@@ -1715,7 +1414,6 @@ function renderTable(filtered){
         + modal_and_toast
         + '</main>'
         + page_js
-        + anon_js
         + '</body></html>'
     )
 
@@ -1808,7 +1506,6 @@ __ERR__
 <button type="submit" class="btn auth-btn w-100">登录</button>
 <div class="text-center mt-3"><a class="auth-link" href="__PREFIX__/register">注册账号</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/forgot">忘记密码</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/resend-verify">重发验证邮件</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div><div class="text-center mt-2"><a class="auth-link fs-4" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://x.com/capybalago" target="_blank" title="X" aria-label="X"><i class="bi bi-twitter-x"></i></a><span class="mx-3"></span><a class="auth-link fs-4" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" title="GitHub" aria-label="GitHub"><i class="bi bi-github"></i></a></div>
 </form>
-__ANON_BTN__
 </div>
 </div>
 <button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
@@ -1823,8 +1520,7 @@ const I18N_EN = {
 '注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
 '用户名已存在':'Username already exists','密码至少 8 位':'Password must be at least 8 characters','两次输入的密码不一致':'Passwords do not match',
 '注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
-'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled',
-'匿名访问（关闭网页即结束服务）':'Anonymous Access (Ends When Closed)'
+'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
 };
 let PANEL_LANG = 'zh';
 try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
@@ -1863,109 +1559,6 @@ function toggleLang(){
 window.addEventListener('pageshow',function(e){if(e.persisted)location.reload();});
 </script>
 </body></html>"""
-
-
-def login_anon_btn_html():
-    if not anon_enabled():
-        return ''
-    return ('<form method="POST" action="__PREFIX__/anon/start" class="mt-3">'
-            '<button type="submit" class="btn btn-outline-light w-100" style="border-radius:12px;padding:.55rem;font-weight:600">'
-            '<i class="bi bi-incognito"></i> 匿名访问（关闭网页即结束服务）</button></form>')
-
-
-def render_login_html(err_html=''):
-    return (LOGIN_HTML.replace('__ANON_BTN__', login_anon_btn_html())
-            .replace('__PREFIX__', PREFIX)
-            .replace('__ERR__', err_html))
-
-
-ANON_HTML = """<!DOCTYPE html>
-<html lang="zh-CN" data-bs-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>匿名访问模式 · 多订阅分组分流系统</title>
-<script>(function(){try{var m=localStorage.getItem('panelTheme')||'auto';var t=m;if(m==='auto'){var h=new Date().getHours();t=(h>=6&&h<18)?'light':'dark';}document.documentElement.setAttribute('data-bs-theme',t);}catch(e){}})();</script>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
-<style>
-.bg-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
-.bg-overlay{position:fixed;inset:0;z-index:-1;background:linear-gradient(160deg,rgba(8,12,24,.62) 0%,rgba(8,12,24,.38) 55%,rgba(30,24,8,.5) 100%)}
-.auth-card{width:min(94vw,460px);border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(16,20,32,.55);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);color:#eef1f6}
-html[data-bs-theme=light] .auth-card{background:rgba(255,255,255,.68);border-color:rgba(255,255,255,.65);color:#1c2433;box-shadow:0 24px 60px rgba(20,30,60,.28),inset 0 1px 0 rgba(255,255,255,.7)}
-.auth-logo{width:58px;height:58px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:1.7rem;color:#fff;background:linear-gradient(135deg,#EC407A,#D81B60 60%,#AD1457);box-shadow:0 10px 24px rgba(216,27,96,.45)}
-.auth-title{font-size:1.35rem;font-weight:800;letter-spacing:.04em;margin:.7rem 0 .15rem}
-.auth-sub{font-size:.82rem;opacity:.72;margin-bottom:1.15rem}
-.auth-btn{background:linear-gradient(135deg,#EC407A,#D81B60);border:none;border-radius:12px;padding:.62rem;font-weight:700;letter-spacing:.08em;color:#fff;box-shadow:0 10px 22px rgba(216,27,96,.4)}
-.auth-btn:hover,.auth-btn:focus{background:linear-gradient(135deg,#F06292,#C2185B);color:#fff}
-.auth-link{color:#EC407A;text-decoration:none;font-size:.9rem}
-.auth-link:hover{color:#F48FB1;text-decoration:underline}
-</style>
-</head><body class="d-flex align-items-center justify-content-center min-vh-100">
-<video class="bg-video" autoplay muted loop playsinline poster="__PREFIX__/static/login-bg.webp"><source src="__PREFIX__/static/login-bg.mp4" type="video/mp4"></video><div class="bg-overlay"></div>
-<div class="auth-card">
-<div class="p-4 p-sm-5">
-<div class="text-center">
-<div class="auth-logo"><i class="bi bi-incognito"></i></div>
-<div class="auth-title">匿名访问模式</div>
-<div class="auth-sub">无需注册 · 完整功能 · 关闭网页即结束服务</div>
-</div>
-__ERR__
-__FORM__
-<div class="text-center mt-3"><a class="auth-link" href="__LOGIN_URL__">账号登录</a><span class="mx-2 opacity-50">·</span><a class="auth-link" href="__PREFIX__/guide">使用说明</a></div>
-</div>
-</div>
-<button type="button" onclick="toggleLang()" title="Language / 语言" class="btn btn-outline-light rounded-pill" style="position:fixed;top:1rem;right:1rem;z-index:10;min-width:3rem"><span id="langBtnLabel">EN</span></button>
-<script>
-const I18N_EN = {
-'匿名访问模式 · 多订阅分组分流系统':'Anonymous Mode · Multi-Subscription Group Routing System',
-'匿名访问模式':'Anonymous Mode','无需注册 · 完整功能 · 关闭网页即结束服务':'No Sign-Up · Full Features · Ends When Closed',
-'进入匿名模式':'Enter Anonymous Mode','账号登录':'Account Login','使用说明':'User Guide',
-'匿名模式提供与登录用户一致的完整功能（订阅源、节点、策略组、分流规则与订阅构建），关闭全部面板网页后将自动销毁本次服务与数据。':'Anonymous mode provides the exact same features as a logged-in account (sources, nodes, policy groups, routing rules, and builds). Closing all panel tabs automatically terminates the service and deletes all data.',
-'当前管理员已关闭匿名访问模式，请使用账号登录。':'Anonymous access is currently disabled by the admin. Please log in with an account.'
-};
-let PANEL_LANG = 'zh';
-try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
-function toggleLang(){
-  const next = PANEL_LANG === 'en' ? 'zh' : 'en';
-  try{ localStorage.setItem('panelLang', next); }catch(e){}
-  location.reload();
-}
-(function(){
-  if(PANEL_LANG !== 'en') return;
-  const lbl = document.getElementById('langBtnLabel');
-  if(lbl) lbl.textContent = '中';
-  document.title = I18N_EN[document.title.trim()] || document.title;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-    acceptNode(n){
-      const p = n.parentElement;
-      if(!p || p.tagName==='SCRIPT' || p.tagName==='STYLE') return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    }
-  });
-  const nodes = [];
-  while(walker.nextNode()) nodes.push(walker.currentNode);
-  for(const n of nodes){
-    const raw = n.nodeValue, key = raw.trim();
-    if(key && I18N_EN[key] !== undefined) n.nodeValue = raw.replace(key, I18N_EN[key]);
-  }
-})();
-</script>
-</body></html>"""
-
-
-def render_anon_html(err_html=''):
-    if anon_enabled():
-        form = (
-            '<div class="small opacity-75 mb-3">匿名模式提供与登录用户一致的完整功能（订阅源、节点、策略组、分流规则与订阅构建），关闭全部面板网页后将自动销毁本次服务与数据。</div>'
-            '<form method="POST" action="__PREFIX__/anon/start">'
-            '<button type="submit" class="btn auth-btn w-100"><i class="bi bi-incognito"></i> 进入匿名模式</button>'
-            '</form>'
-        )
-    else:
-        form = '<div class="alert alert-warning py-2 mb-0">当前管理员已关闭匿名访问模式，请使用账号登录。</div>'
-    login_url = f'{AUTH_PUBLIC_URL}/#/login' if sso_enabled() else (PREFIX + '/')
-    return (ANON_HTML.replace('__FORM__', form)
-            .replace('__LOGIN_URL__', html.escape(login_url, quote=True))
-            .replace('__PREFIX__', PREFIX)
-            .replace('__ERR__', err_html))
 
 
 REGISTER_HTML = """<!DOCTYPE html>
@@ -2022,19 +1615,7 @@ const I18N_EN = {
 '注册未开放':'Registration closed','用户名需为 3-32 位字母、数字或 ._-，且不能为 admin':'Username must be 3-32 letters/digits/._- and cannot be admin',
 '用户名已存在':'Username already exists','密码至少 8 位':'Password must be at least 8 characters','两次输入的密码不一致':'Passwords do not match',
 '注册码不正确':'Incorrect reg code','注册码需为 4-64 位字母、数字或 -_':'Reg code must be 4-64 letters/digits/-_',
-'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled',
-'匿名访问模式':'Anonymous Mode','匿名访客':'Anonymous Guest','结束服务':'End Service','结束匿名服务':'End Anonymous Service',
-'后台日志':'Backend Logs','当前在线匿名会话':'Active Anonymous Sessions','匿名访问模式设置':'Anonymous Mode Settings',
-'启用匿名访问模式':'Enable Anonymous Mode','单 IP 并发上限':'Max Concurrent per IP','全站并发上限':'Global Concurrent Limit',
-'全部日志':'All Logs','仅匿名访问':'Anonymous Only','账号与管理':'Accounts & Admin','查询':'Search',
-'会话标识':'Session ID','客户端 IP':'Client IP','页面数':'Open Tabs','操作次数':'Actions','空闲秒数':'Idle (s)',
-'操作者':'Actor','动作':'Action','详情':'Detail','强制结束':'Terminate','暂无在线匿名会话':'No active anonymous sessions',
-'暂无后台日志':'No backend logs yet','开始匿名会话':'Started Anonymous Session','结束匿名会话':'Ended Anonymous Session',
-'所有操作功能与登录用户一致；关闭全部面板网页后将自动结束服务并清除本次数据与订阅链接。':'Full feature parity with logged-in users. Closing all panel tabs ends the service and deletes all data and subscription links.',
-'批量添加订阅':'Batch Add Subscriptions','批量添加':'Batch Add',
-'支持逗号、分号、冒号、空格或换行分隔多个链接，自动识别并默认加入全部策略组':'Separate links with commas, semicolons, colons, spaces, or newlines; auto-detected and added to all policy groups by default',
-'一次粘贴多个机场订阅链接，支持逗号、分号、冒号、空格或换行分隔（可选「名称: 链接」格式）':'Paste multiple subscription URLs separated by commas, semicolons, colons, spaces, or newlines (optional "Name: URL" per line)',
-'已识别 0 个链接':'0 links detected','请先粘贴至少一个机场订阅链接':'Please paste at least one subscription URL','批量添加失败':'Batch add failed'
+'注册码已用完':'Reg code exhausted','注册码已禁用':'Reg code disabled'
 };
 let PANEL_LANG = 'zh';
 try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
@@ -2738,8 +2319,6 @@ html[data-bs-theme=dark] .kpi-sub{color:#94A3B8}
 .bulk-bar.active{display:flex}
 .build-progress-banner{display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;background:var(--console-accent-soft);border:1px solid var(--console-accent-border);border-left:4px solid var(--console-accent);border-radius:12px;padding:.85rem 1rem}
 .build-progress-banner.active{display:flex}
-.anon-banner{display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;background:var(--console-warn-soft);border:1px solid rgba(245,158,11,.4);border-left:4px solid var(--console-warn);border-radius:12px;padding:.75rem 1rem}
-.anon-banner.active{display:flex}
 .impact-note{font-size:.8rem;color:#64748B;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 html[data-bs-theme=dark] .impact-note{color:#94A3B8}
 @media (max-width:991.98px){
@@ -2795,30 +2374,17 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
         <li id="menuAdminUsers"><a class="dropdown-item" href="__PREFIX__/users"><i class="bi bi-person-gear"></i> 账号管理</a></li>
         <li id="menuAdminRegCodes"><a class="dropdown-item" href="__PREFIX__/regcodes"><i class="bi bi-key"></i> 注册码管理</a></li>
         <li id="menuAdminSettings"><a class="dropdown-item" href="__PREFIX__/settings"><i class="bi bi-gear"></i> 设置</a></li>
-        <li id="menuAdminAudit"><a class="dropdown-item" href="__PREFIX__/audit"><i class="bi bi-journal-text"></i> 后台日志</a></li>
         <li id="menuSsoCenter" style="display:none"><a class="dropdown-item" id="menuSsoCenterLink" href="#"><i class="bi bi-shield-lock"></i> 统一账号中心</a></li>
         <li id="menuAccount"><a class="dropdown-item" href="__PREFIX__/account"><i class="bi bi-person-vcard"></i> 账户信息</a></li>
         <li id="menuChangePw"><button type="button" class="dropdown-item" onclick="openChangePwModal()"><i class="bi bi-lock"></i> 修改密码</button></li>
         <li id="menuBindEmail"><button type="button" class="dropdown-item" onclick="openEmailModal()"><i class="bi bi-envelope"></i> 绑定邮箱</button></li>
         <li><hr class="dropdown-divider"></li>
-        <li><form method="POST" action="__PREFIX__/logout" class="m-0"><button type="submit" id="logoutBtn" class="dropdown-item"><i class="bi bi-box-arrow-right"></i> 退出登录</button></form></li>
+        <li><form method="POST" action="__PREFIX__/logout" class="m-0"><button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right"></i> 退出登录</button></form></li>
       </ul>
     </div>
   </div>
 </header>
 <main class="panel-main">
-  <div id="anonBanner" class="anon-banner mb-3" role="status">
-    <div class="d-flex align-items-center gap-2">
-      <i class="bi bi-incognito fs-5 text-warning flex-shrink-0"></i>
-      <div>
-        <div class="fw-semibold">匿名访问模式</div>
-        <div class="small text-secondary">所有操作功能与登录用户一致；关闭全部面板网页后将自动结束服务并清除本次数据与订阅链接。</div>
-      </div>
-    </div>
-    <form method="POST" action="__PREFIX__/logout" class="m-0">
-      <button type="submit" class="btn btn-sm btn-outline-warning"><i class="bi bi-power"></i> 结束服务</button>
-    </form>
-  </div>
   <div id="pipelineBar" class="pipeline-bar mb-3"></div>
   <div id="buildProgressBanner" class="build-progress-banner mb-3" role="status" aria-live="polite">
     <div class="d-flex align-items-center gap-2">
@@ -3085,21 +2651,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
 
   <div class="tab-panel" id="tab-settings">
   <div class="card mb-3"><div class="card-body">
-    <h2 class="card-title h5">匿名访问模式设置</h2>
-    <p class="text-secondary small mb-3">开启后，未登录访客可直接以匿名身份体验全部订阅管理与构建功能，关闭网页后自动结束服务并记录后台日志。</p>
-    <div class="row g-3 align-items-end">
-      <div class="col-md-4">
-        <div class="form-check form-switch mb-2">
-          <input class="form-check-input" type="checkbox" id="anonEnabled" checked>
-          <label class="form-check-label" for="anonEnabled">启用匿名访问模式</label>
-        </div>
-      </div>
-      <div class="col-md-3"><label class="form-label">单 IP 并发上限</label><input type="number" class="form-control" id="anonMaxPerIp" min="1" max="50" value="3"></div>
-      <div class="col-md-3"><label class="form-label">全站并发上限</label><input type="number" class="form-control" id="anonMaxTotal" min="1" max="500" value="30"></div>
-      <div class="col-md-2"><button class="btn btn-primary w-100" onclick="saveAnonSettings()"><i class="bi bi-save"></i> 保存设置</button></div>
-    </div>
-  </div></div>
-  <div class="card mb-3"><div class="card-body">
     <h2 class="card-title h5">邮件发送设置（SMTP）</h2>
     <p class="text-secondary small mb-3">用于发送邮箱验证和密码重置邮件。Brevo 示例：服务器 <code>smtp-relay.brevo.com</code>，端口 <code>587</code>，加密 STARTTLS，账号为 Brevo 登录邮箱，密码为 Brevo 的 SMTP 密钥。</p>
     <div class="row g-2">
@@ -3116,40 +2667,6 @@ pre.logbox{max-height:300px;overflow:auto;white-space:pre-wrap}
       <input type="email" class="form-control" id="smtpTestTo" placeholder="测试收件邮箱（留空发给自己）" style="max-width:260px">
       <button class="btn btn-outline-secondary" onclick="testSmtp()"><i class="bi bi-send"></i> 发送测试邮件</button>
     </div>
-  </div></div>
-  </div>
-
-  <div class="tab-panel" id="tab-audit">
-  <div class="card mb-3"><div class="card-body">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <div>
-        <h2 class="card-title h5 mb-1">当前在线匿名会话</h2>
-        <div class="impact-note"><i class="bi bi-incognito"></i><span>关闭全部面板网页或心跳超时后自动销毁会话与订阅产物</span></div>
-      </div>
-      <button class="btn btn-outline-secondary" onclick="loadAudit()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
-    </div>
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-      <thead><tr><th>会话标识</th><th>客户端 IP</th><th>页面数</th><th>操作次数</th><th>空闲秒数</th><th>状态</th><th>User-Agent</th><th>操作</th></tr></thead>
-      <tbody id="activeAnonBody"></tbody>
-    </table></div>
-  </div></div>
-  <div class="card mb-3"><div class="card-body">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <h2 class="card-title h5 mb-0">后台日志</h2>
-      <div class="d-flex flex-wrap gap-2">
-        <select id="auditCategory" class="form-select form-select-sm" style="width:auto" onchange="loadAudit()">
-          <option value="all">全部日志</option>
-          <option value="anon">仅匿名访问</option>
-          <option value="account">账号与管理</option>
-        </select>
-        <input id="auditQuery" class="form-control form-control-sm" placeholder="搜索会话 / IP / 动作 / 详情" style="width:220px" onkeydown="if(event.key==='Enter')loadAudit()">
-        <button class="btn btn-sm btn-primary" onclick="loadAudit()"><i class="bi bi-search"></i> 查询</button>
-      </div>
-    </div>
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-      <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>详情</th></tr></thead>
-      <tbody id="auditLogBody"></tbody>
-    </table></div>
   </div></div>
   </div>
 
@@ -3238,7 +2755,6 @@ const P = "__PREFIX__";
 const ACTIVE_TAB = "__ACTIVE_TAB__";
 const ME = __ME__;
 const IS_ADMIN = __IS_ADMIN__;
-const IS_ANON = __IS_ANON__;
 const SSO_AUTH_URL = __SSO_AUTH_URL__;
 const RULE_TYPES = __RULE_TYPES__;
 const TARGETS = __TARGETS__;
@@ -3392,7 +2908,11 @@ const I18N_EN = {
 '他人凭注册码可在登录页注册账号；可生成多个注册码，分别限制允许注册数量（0 = 不限），用完或禁用后自动失效。当前状态：':'Others can register with a code on the login page. Multiple codes with per-code limits (0 = unlimited); exhausted or disabled codes stop working. Status: ',
 '分组已新建，刷新页面后可在各处勾选':'Group created. Refresh the page to select it everywhere.',
 '注册未开放，请联系管理员':'Registration is closed. Contact the admin.','注册成功，请登录':'Registered. Please log in.',
-'用户名或密码错误':'Wrong username or password','尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.'
+'用户名或密码错误':'Wrong username or password','尝试次数过多，请 15 分钟后再试':'Too many attempts. Try again in 15 minutes.',
+'批量添加订阅':'Batch Add Subscriptions','批量添加':'Batch Add',
+'支持逗号、分号、冒号、空格或换行分隔多个链接，自动识别并默认加入全部策略组':'Separate links with commas, semicolons, colons, spaces, or newlines; auto-detected and added to all policy groups by default',
+'一次粘贴多个机场订阅链接，支持逗号、分号、冒号、空格或换行分隔（可选「名称: 链接」格式）':'Paste multiple subscription URLs separated by commas, semicolons, colons, spaces, or newlines (optional "Name: URL" per line)',
+'已识别 0 个链接':'0 links detected','请先粘贴至少一个机场订阅链接':'Please paste at least one subscription URL','批量添加失败':'Batch add failed'
 };
 let PANEL_LANG = 'zh';
 try{ PANEL_LANG = localStorage.getItem('panelLang') || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'); }catch(e){}
@@ -3449,7 +2969,7 @@ function applyI18N(){
 applyI18N();
 // ---- /i18n ----
 
-const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'account', 'settings', 'audit', 'log'];
+const TABS = ['sources', 'nodes', 'upnodes', 'groups', 'rules-builtin', 'rules-personal', 'subs', 'users', 'regcodes', 'account', 'settings', 'log'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'sources';
   TABS.forEach(t=>{
@@ -3910,13 +3430,9 @@ function renderOverview(){
   }
   const noteEl = document.getElementById('overviewSubNote');
   if(noteEl){
-    if(IS_ANON){
-      noteEl.innerHTML = `<i class="bi bi-incognito"></i><span>${PANEL_LANG === 'en' ? 'Anonymous mode: build & publish manually after edits; closing all panel webpages ends the service and invalidates links.' : '匿名访问模式：修改后需手动点「立即构建并发布订阅」；关闭全部面板网页即结束服务，订阅链接同步失效'}</span>`;
-    } else {
-      noteEl.innerHTML = ov.airports_enabled === 0
-        ? `<i class="bi bi-pause-circle"></i><span>${PANEL_LANG === 'en' ? 'No enabled subscription URLs — 6-hour auto-build is paused until an airport source is enabled.' : '当前无已启用的订阅地址，已暂停每 6 小时自动构建；添加并启用订阅地址后自动恢复'}</span>`
-        : `<i class="bi bi-clock"></i><span>${PANEL_LANG === 'en' ? 'Auto-fetches & publishes every 6 hours; manually publish after source/node/policy edits.' : '系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布'}</span>`;
-    }
+    noteEl.innerHTML = ov.airports_enabled === 0
+      ? `<i class="bi bi-pause-circle"></i><span>${PANEL_LANG === 'en' ? 'No enabled subscription URLs — 6-hour auto-build is paused until an airport source is enabled.' : '当前无已启用的订阅地址，已暂停每 6 小时自动构建；添加并启用订阅地址后自动恢复'}</span>`
+      : `<i class="bi bi-clock"></i><span>${PANEL_LANG === 'en' ? 'Auto-fetches & publishes every 6 hours; manually publish after source/node/policy edits.' : '系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布'}</span>`;
   }
 }
 
@@ -3964,7 +3480,7 @@ function renderSubsExtras(){
 async function api(path, body=null){
   const opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
   const r = await fetch(P + path, opt);
-  if(r.status === 401){ location.href = P + (IS_ANON && SSO_AUTH_URL ? '/anon' : '/'); return null; }
+  if(r.status === 401){ location.href = P + '/'; return null; }
   return await r.json();
 }
 
@@ -3993,80 +3509,6 @@ function renderUsers(){
     <td style="white-space:nowrap">${u.is_admin ? '' : `<button class="btn btn-sm ${u.disabled ? 'btn-outline-success' : 'btn-outline-warning'}" onclick="toggleUserDisabled('${esc(u.username)}', ${!u.disabled})">${u.disabled ? '启用' : '禁用'}</button> <button class="btn btn-sm btn-outline-danger" onclick="delUser('${esc(u.username)}')"><i class="bi bi-trash"></i> 删除</button>`}</td></tr>`).join('')
     : '<tr><td colspan="5" class="text-secondary">暂无注册账号</td></tr>';
   fillSmtp();
-  fillAnonSettings();
-}
-
-function fillAnonSettings(){
-  const a = state.anon_settings; if(!a) return;
-  const en = document.getElementById('anonEnabled'); if(en) en.checked = !!a.enabled;
-  const ip = document.getElementById('anonMaxPerIp'); if(ip && document.activeElement !== ip) ip.value = a.max_per_ip || 3;
-  const tot = document.getElementById('anonMaxTotal'); if(tot && document.activeElement !== tot) tot.value = a.max_total || 30;
-}
-async function saveAnonSettings(){
-  const r = await api('/api/anon/settings', {
-    enabled: !!document.getElementById('anonEnabled').checked,
-    max_per_ip: parseInt(document.getElementById('anonMaxPerIp').value || '3', 10),
-    max_total: parseInt(document.getElementById('anonMaxTotal').value || '30', 10),
-  });
-  if(r && r.ok){ toast('已保存'); load(); }
-  else toast(r?.error || '保存失败', true);
-}
-
-const AUDIT_ACTION_LABELS = {
-  anon_start: '开始匿名会话', anon_end: '结束匿名会话', anon_rejected: '拒绝匿名会话',
-  anon_admin_kick: '管理员结束匿名会话', anon_settings_save: '更新匿名访问设置',
-  anon_sub_fetch: '拉取订阅文件', anon_sub_reset_token: '重置订阅链接',
-  anon_sources_save: '保存机场来源', anon_sources_batch_add: '批量添加机场来源', anon_source_fetch: '拉取机场源',
-  anon_node_add: '添加个人节点', anon_node_groups: '修改个人节点分组', anon_node_pgroups: '修改个人节点策略组',
-  anon_node_toggle: '切换个人节点状态', anon_node_delete: '删除个人节点', anon_node_batch: '批量修改个人节点',
-  anon_upnode_set: '修改机场节点', anon_upnode_reset: '重置机场节点', anon_upnode_batch: '批量修改机场节点',
-  anon_group_add: '新建策略组', anon_group_update: '修改策略组', anon_group_delete: '删除策略组',
-  anon_rules_save: '保存个人规则', anon_override_set: '修改内置规则', anon_override_reset: '恢复内置规则',
-  anon_rebuild: '构建并发布订阅'
-};
-async function loadAudit(){
-  const cat = (document.getElementById('auditCategory') || {}).value || 'all';
-  const q = ((document.getElementById('auditQuery') || {}).value || '').trim();
-  const r = await api('/api/admin/audit?category=' + encodeURIComponent(cat) + '&q=' + encodeURIComponent(q) + '&limit=200');
-  if(!r || !r.ok) return;
-  renderAudit(r.active_anon || [], r.logs || []);
-}
-function renderAudit(active, logs){
-  const ab = document.getElementById('activeAnonBody');
-  if(ab){
-    ab.innerHTML = active.length ? active.map(s=>{
-      const st = s.building ? '<span class="badge text-bg-primary">构建中</span>'
-        : (s.closing ? '<span class="badge text-bg-warning">关闭宽限中</span>' : '<span class="badge text-bg-success">在线</span>');
-      return `<tr>
-        <td><code>${esc(s.username)}</code></td>
-        <td><code>${esc(s.ip)}</code></td>
-        <td>${s.pages}</td>
-        <td>${s.ops}</td>
-        <td>${s.idle_sec}s</td>
-        <td>${st}</td>
-        <td class="small text-secondary text-truncate" style="max-width:240px" title="${esc(s.ua||'')}">${esc(s.ua||'—')}</td>
-        <td><button class="btn btn-sm btn-outline-danger" onclick="kickAnon('${esc(s.username)}')"><i class="bi bi-power"></i> 强制结束</button></td>
-      </tr>`;
-    }).join('') : '<tr><td colspan="8" class="text-secondary">暂无在线匿名会话</td></tr>';
-  }
-  const lb = document.getElementById('auditLogBody');
-  if(lb){
-    lb.innerHTML = logs.length ? logs.map(l=>{
-      const ts = (l.time || '').replace('T', ' ').slice(0, 19);
-      const actLabel = AUDIT_ACTION_LABELS[l.action] || l.action;
-      return `<tr>
-        <td class="text-nowrap small">${esc(ts)}</td>
-        <td><code>${esc(l.actor)}</code></td>
-        <td><span class="badge text-bg-secondary">${esc(actLabel)}</span> <span class="small text-secondary">${esc(l.action)}</span></td>
-        <td class="small text-break">${esc(l.detail || '')}</td>
-      </tr>`;
-    }).join('') : '<tr><td colspan="4" class="text-secondary">暂无后台日志</td></tr>';
-  }
-}
-async function kickAnon(uname){
-  const r = await api('/api/admin/anon/end', {username: uname});
-  if(r && r.ok){ toast('已结束匿名会话'); loadAudit(); }
-  else toast(r?.error || '操作失败', true);
 }
 
 function fillSmtp(){
@@ -5317,69 +4759,20 @@ async function rebuild(){
 }
 
 applyThemeMode(); setInterval(applyThemeMode, 60000);
-{
-  const mu=document.getElementById('menuUsername');
-  if(mu) mu.innerHTML = IS_ANON ? `匿名访客 <span class="small text-secondary">(${esc(ME)})</span>` : esc(ME);
-}
-if(IS_ANON){
-  const ab = document.getElementById('anonBanner'); if(ab) ab.classList.add('active');
-  const lb = document.getElementById('logoutBtn'); if(lb) lb.innerHTML = '<i class="bi bi-power"></i> 结束匿名服务';
-  ['menuAdminUsers','menuAdminRegCodes','menuAdminSettings','menuAdminAudit','menuSsoCenter','menuAccount','menuChangePw','menuBindEmail','btnRefreshRules'].forEach(id=>{
+{ const mu=document.getElementById('menuUsername'); if(mu) mu.textContent = ME; }
+if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegCodes','menuAdminSettings','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
+if(SSO_AUTH_URL){
+  const li = document.getElementById('menuSsoCenter');
+  const lnk = document.getElementById('menuSsoCenterLink');
+  if(li && lnk){ lnk.href = SSO_AUTH_URL + '/#/'; li.style.display = ''; }
+  const ua = document.querySelector('#menuAdminUsers a');
+  if(ua){ ua.href = SSO_AUTH_URL + '/#/admin?tab=users'; }
+  ['menuAdminRegCodes','menuAccount','menuChangePw','menuBindEmail'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.style.display='none';
   });
-  (function(){
-    const pid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(36).slice(2));
-    let _anonLeft = false;
-    async function anonHeartbeat(){
-      try{
-        const r = await fetch(P + '/api/anon/heartbeat', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({page_id: pid}),
-          keepalive: true
-        });
-        if(r.status === 401){ location.href = P + (SSO_AUTH_URL ? '/anon' : '/'); }
-      }catch(e){}
-    }
-    function anonLeave(){
-      if(_anonLeft) return;
-      _anonLeft = true;
-      try{
-        if(navigator.sendBeacon){
-          navigator.sendBeacon(P + '/api/anon/leave', new Blob([JSON.stringify({page_id: pid})], {type: 'text/plain'}));
-        } else {
-          fetch(P + '/api/anon/leave', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({page_id: pid}),
-            keepalive: true
-          });
-        }
-      }catch(e){}
-    }
-    anonHeartbeat();
-    setInterval(anonHeartbeat, 15000);
-    document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') anonHeartbeat(); });
-    window.addEventListener('pageshow', e=>{ _anonLeft = false; if(e.persisted) anonHeartbeat(); });
-    window.addEventListener('pagehide', anonLeave);
-    window.addEventListener('beforeunload', anonLeave);
-  })();
-} else {
-  if(!IS_ADMIN){ ['menuAdminUsers','menuAdminRegCodes','menuAdminSettings','menuAdminAudit','btnRefreshRules'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
-  if(SSO_AUTH_URL){
-    const li = document.getElementById('menuSsoCenter');
-    const lnk = document.getElementById('menuSsoCenterLink');
-    if(li && lnk){ lnk.href = SSO_AUTH_URL + '/#/'; li.style.display = ''; }
-    const ua = document.querySelector('#menuAdminUsers a');
-    if(ua){ ua.href = SSO_AUTH_URL + '/#/admin?tab=users'; }
-    ['menuAdminRegCodes','menuAccount','menuChangePw','menuBindEmail'].forEach(id=>{
-      const el=document.getElementById(id); if(el) el.style.display='none';
-    });
-  }
 }
 initSelects(); showTab(ACTIVE_TAB); load();
 if(ACTIVE_TAB === 'regcodes') loadRegCodes();
-if(ACTIVE_TAB === 'audit') loadAudit();
 if(ACTIVE_TAB === 'log'){
   if(new URLSearchParams(location.search).get('rebuild') === '1'){
     history.replaceState(null, '', P + '/log');
@@ -5491,16 +4884,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def current_user(self):
         if sso_enabled():
             sso_u = self._verify_sso_cookie()
-            if sso_u:
-                return resolve_sso_local_user(sso_u)
-            info = self.current_session()
-            if not info or not is_anon_user(info['username']):
-                return None
-            if getattr(self, '_refreshed_cookie', None) is None:
-                now = int(time.time())
-                if info['idle_exp'] - now < SESSION_IDLE_TTL - SESSION_REFRESH_INTERVAL and now < info['abs_exp']:
-                    self._refreshed_cookie = build_session_cookie(info['username'], remember=False, abs_exp=info['abs_exp'])
-            return info['username']
+            return resolve_sso_local_user(sso_u) if sso_u else None
         info = self.current_session()
         if not info:
             return None
@@ -5557,16 +4941,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def send_app(self, tab):
         me = self.current_user() or admin_username()
-        is_anon = is_anon_user(me)
-        if is_anon:
-            touch_anon_session(me, cancel_close=True, ip=self.client_ip())
-            if tab in ('users', 'regcodes', 'account', 'settings', 'audit'):
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Location', PREFIX + '/subs')
-                self.end_headers()
-                return
-        is_admin = (not is_anon) and (is_admin_user(me) or (sso_enabled() and (self._verify_sso_cookie() or {}).get('role') == 'admin'))
+        is_admin = is_admin_user(me) or (sso_enabled() and (self._verify_sso_cookie() or {}).get('role') == 'admin')
         sub_origin = self._public_origin().rstrip('/')
         subs = []
         token = panel_db.get_user_token(BASE, me) if tab == 'subs' else None
@@ -5631,7 +5006,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 .replace('__TAB_TITLE__', TAB_TITLES.get(tab, '运营总览'))
                 .replace('__ME__', js_json(me))
                 .replace('__IS_ADMIN__', 'true' if is_admin else 'false')
-                .replace('__IS_ANON__', 'true' if is_anon else 'false')
                 .replace('__SSO_AUTH_URL__', js_json(AUTH_PUBLIC_URL if sso_enabled() else ''))
                 .replace('__RULE_TYPES__', js_json(VALID_RULE_TYPES))
                 .replace('__TARGETS__', js_json(valid_targets_list(me)))
@@ -5656,8 +5030,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for cand in (USERS_PUB / user / fname,
                      BASE / 'users_out' / user / fname):
             if cand.exists():
-                if is_anon_user(user):
-                    log_anon_event(user, 'anon_sub_fetch', ip=self.client_ip(), detail=f'kind={kind}')
                 data = cand.read_bytes()
                 self.send_response(200)
                 self._security_headers()
@@ -5701,14 +5073,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        if path == '/anon':
-            if self.is_authed():
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Location', PREFIX + '/')
-                self.end_headers()
-                return
-            return self.send_html(200, render_anon_html())
         if path == '/login':
             if self.is_authed():
                 self.send_response(302)
@@ -5718,7 +5082,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if sso_enabled():
                 return self._sso_redirect('/login', return_path=(PREFIX or '/'))
-            return self.send_html(200, render_login_html())
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
         if path == '/resend-verify':
             if self.is_authed():
                 self.send_response(302)
@@ -5775,7 +5139,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.is_authed():
                 if sso_enabled():
                     return self._sso_redirect('/login', return_path=(PREFIX or '/'))
-                return self.send_html(200, render_login_html())
+                return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', ''))
             return self.send_app('subs')
         tab = path.lstrip('/')
         if tab == 'rules':
@@ -5787,12 +5151,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         if sso_enabled() and tab in ('users', 'account', 'regcodes'):
-            if is_anon_user(self.current_user()):
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Location', PREFIX + '/subs')
-                self.end_headers()
-                return
             dest_map = {
                 'users': f'{AUTH_PUBLIC_URL}/#/admin?tab=users',
                 'regcodes': f'{AUTH_PUBLIC_URL}/#/admin?tab=invites',
@@ -5810,12 +5168,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(302)
                 self._security_headers()
                 self.send_header('Location', PREFIX + '/')
-                self.end_headers()
-                return
-            if tab in ('users', 'regcodes', 'settings', 'audit') and not is_admin_user(self.current_user()):
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Location', PREFIX + '/subs')
                 self.end_headers()
                 return
             return self.send_app(tab)
@@ -5853,8 +5205,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             me = self.current_user()
-            if is_anon_user(me):
-                touch_anon_session(me, cancel_close=True, ip=self.client_ip())
             return self.send_html(200, airport_page_html((qs.get('id') or [''])[0], me))
         if path == '/api/build_log':
             me = self.current_user()
@@ -5909,15 +5259,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         'overrides': load_overrides(scope), 'builtin': builtin,
                                         'fetch_meta': fetch_meta, 'overview': overview,
                                         'building': is_building,
-                                        'is_anon': is_anon_user(me),
                                         'users': panel_db.load_users_list(BASE) if is_admin else [],
                                         'me': me, 'is_admin': is_admin,
                                         'my_email': panel_db.get_user_email(BASE, me)[0] or '',
                                         'my_email_verified': panel_db.get_user_email(BASE, me)[1],
                                         'my_created': panel_db.get_user_created(BASE, me),
                                         'mail_configured': mail_configured(),
-                                        'anon_settings': {'enabled': anon_enabled(), 'max_per_ip': anon_max_per_ip(),
-                                                          'max_total': anon_max_total()} if is_admin else None,
                                         'smtp': {'host': CFG.get('smtp_host', ''), 'port': CFG.get('smtp_port', '587'),
                                                  'user': CFG.get('smtp_user', ''), 'from': CFG.get('smtp_from', ''),
                                                  'from_name': CFG.get('mail_from_name', ''), 'tls': CFG.get('smtp_tls', 'starttls'),
@@ -5940,42 +5287,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not is_admin_user(me):
                 return self.send_json(403, {'error': '只有管理员可以管理注册码'})
             return self.send_json(200, {'codes': panel_db.load_reg_codes_list(BASE)})
-        if path == '/api/admin/audit':
-            me = self.current_user()
-            if not me:
-                return self.send_json(401, {'error': 'unauthorized'})
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以查看后台日志'})
-            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            cat = (qs.get('category') or ['all'])[0]
-            if cat not in ('all', 'anon', 'account'):
-                cat = 'all'
-            q = (qs.get('q') or [''])[0][:100]
-            try:
-                lim = max(1, min(500, int((qs.get('limit') or ['200'])[0])))
-            except ValueError:
-                lim = 200
-            now = time.time()
-            with _ANON_LOCK:
-                active = []
-                for uname, sess in ANON_SESSIONS.items():
-                    with _RATE_LOCK:
-                        is_bld = uname in _BUILDING_USERS
-                    active.append({
-                        'username': uname,
-                        'ip': sess.get('ip', ''),
-                        'ua': sess.get('ua', ''),
-                        'created_ts': int(sess.get('created_ts', 0)),
-                        'age_sec': int(max(0, now - sess.get('created_ts', now))),
-                        'idle_sec': int(max(0, now - sess.get('last_seen', now))),
-                        'pages': len(sess.get('pages') or {}),
-                        'ops': int(sess.get('ops', 0)),
-                        'closing': sess.get('close_at') is not None,
-                        'building': is_bld,
-                    })
-            active.sort(key=lambda x: x['created_ts'], reverse=True)
-            logs = panel_db.list_op_log(BASE, limit=lim, category=cat, query=q)
-            return self.send_json(200, {'ok': True, 'active_anon': active, 'logs': logs})
         self.send_error(404)
 
     def do_POST(self):
@@ -5996,14 +5307,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == '/logout':
             me = self.current_user()
-            if me and is_anon_user(me):
-                end_anon_session(me, reason='logout', force_now=True)
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Set-Cookie', f"adm_sess=; Path={PREFIX or '/'}; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
-                self.send_header('Location', PREFIX + ('/anon' if sso_enabled() else '/'))
-                self.end_headers()
-                return
             if me:
                 panel_db.bump_session_ver(BASE, me)
             if sso_enabled():
@@ -6036,29 +5339,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        if path in ('/anon/start', '/anon'):
-            if self.is_authed():
-                self.send_response(302)
-                self._security_headers()
-                self.send_header('Location', PREFIX + '/')
-                self.end_headers()
-                return
-            uname, err = create_anon_session(self.client_ip(), self.headers.get('User-Agent') or '')
-            if not uname:
-                err_html = f'<div class="alert alert-danger py-2">{html.escape(err or "匿名访问不可用")}</div>'
-                code = 429 if '频繁' in (err or '') or '上限' in (err or '') or '较多' in (err or '') else 403
-                ref = self.headers.get('Referer') or ''
-                if not sso_enabled() and '/anon' not in ref:
-                    return self.send_html(code, render_login_html(err_html))
-                return self.send_html(code, render_anon_html(err_html))
-            ck = build_session_cookie(uname, remember=False)
-            self.send_response(302)
-            self._security_headers()
-            self.send_header('Set-Cookie', ck)
-            self.send_header('Location', PREFIX + '/subs')
-            self.end_headers()
-            return
-
         if sso_enabled() and path in ('/login', '/register', '/forgot', '/reset', '/resend-verify'):
             route = '/register' if path == '/register' else ('/reset' if path in ('/forgot', '/reset') else '/login')
             return self._sso_redirect(route, return_path=(PREFIX or '/'))
@@ -6074,7 +5354,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rkey = f'login:{ip}|{_uname.lower()}'
             _cnt, _lock = panel_db.rate_get(BASE, rkey)
             if _lock > time.time():
-                return self.send_html(429, render_login_html('<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
+                return self.send_html(429, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">尝试次数过多，请 15 分钟后再试</div>'))
             cap_cookie = ''
             for _part in (self.headers.get('Cookie') or '').split(';'):
                 _part = _part.strip()
@@ -6082,7 +5362,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     cap_cookie = _part[4:]
             if not verify_captcha(cap_cookie, (form.get('captcha') or [''])[0]):
                 panel_db.rate_fail(BASE, rkey)
-                return self.send_html(200, render_login_html('<div class="alert alert-danger py-2">验证码不正确</div>'))
+                return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">验证码不正确</div>'))
             pw = (form.get('password') or [''])[0]
             username = _uname  # 已把邮箱解析为用户名（见上）
             ok = verify_user_password(username, pw) if username else verify_password(pw)
@@ -6090,11 +5370,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 sess_user = canonical_username(username) if username else admin_username()
                 if panel_db.is_disabled(BASE, sess_user or username):
                     panel_db.rate_fail(BASE, rkey)
-                    return self.send_html(200, render_login_html('<div class="alert alert-danger py-2">用户名或密码错误</div>'))
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 _em, _ev = panel_db.get_user_email(BASE, sess_user or username)
                 if _em and not _ev:
                     panel_db.rate_fail(BASE, rkey)
-                    return self.send_html(200, render_login_html('<div class="alert alert-danger py-2">用户名或密码错误</div>'))
+                    return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
                 panel_db.rate_clear(BASE, rkey)
                 remember = (form.get('remember') or [''])[0] in ('1', 'on', 'true')
                 ck = build_session_cookie(sess_user or username, remember=remember)
@@ -6105,7 +5385,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             panel_db.rate_fail(BASE, rkey)
-            return self.send_html(200, render_login_html('<div class="alert alert-danger py-2">用户名或密码错误</div>'))
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-danger py-2">用户名或密码错误</div>'))
 
         if path == '/resend-verify':
             def resend_page(err, code=200):
@@ -6185,7 +5465,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 CFG.pop('pass_hash', None)
                 panel_db.save_config(BASE, CFG)
             panel_db.bump_session_ver(BASE, username)
-            return self.send_html(200, render_login_html('<div class="alert alert-success py-2">密码已重置，请登录</div>'))
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', '<div class="alert alert-success py-2">密码已重置，请登录</div>'))
         if path == '/register':
             ip = self.client_ip()
             rkey = f'reg:{ip}'
@@ -6224,7 +5504,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pw = (form.get('password') or [''])[0]
             pw2 = (form.get('password2') or [''])[0]
             email = (form.get('email') or [''])[0].strip()
-            if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username) or username.lower() == 'admin' or username.lower().startswith('anon_'):
+            if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', username) or username.lower() == 'admin':
                 return reg_fail('用户名需为 3-32 位字母、数字或 ._-，且不能为 admin')
             if len(pw) < 8:
                 return reg_fail('密码至少 8 位')
@@ -6258,17 +5538,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 panel_db.set_user_email(BASE, username, email, True)
                 ok_msg = '注册成功，请登录'
-            return self.send_html(200, render_login_html(f'<div class="alert alert-success py-2">{ok_msg}</div>'))
-
-        if path == '/api/anon/leave':
-            me = self.current_user()
-            try:
-                data = json.loads(raw) if raw else {}
-            except Exception:
-                data = {}
-            if me and is_anon_user(me):
-                leave_anon_page(me, str(data.get('page_id') or ''))
-            return self.send_json(200, {'ok': True})
+            return self.send_html(200, LOGIN_HTML.replace('__PREFIX__', PREFIX).replace('__ERR__', f'<div class="alert alert-success py-2">{ok_msg}</div>'))
 
         me = self.current_user()
         if not me:
@@ -6279,49 +5549,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             return self.send_json(400, {'error': 'invalid json'})
 
-        is_anon = is_anon_user(me)
-
-        if path == '/api/anon/heartbeat':
-            if is_anon:
-                touch_anon_session(me, page_id=str(data.get('page_id') or ''), cancel_close=True, ip=self.client_ip())
-            return self.send_json(200, {'ok': True})
-
-        if path == '/api/admin/anon/end':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以结束匿名会话'})
-            target = str(data.get('username') or '').strip()
-            if not target or not is_anon_user(target):
-                return self.send_json(404, {'ok': False, 'error': '匿名会话不存在'})
-            end_anon_session(target, reason='admin_kick', force_now=True)
-            log_anon_event(me, 'anon_admin_kick', ip=self.client_ip(), detail=f'target={target}')
-            return self.send_json(200, {'ok': True})
-
-        if path == '/api/anon/settings':
-            if not is_admin_user(me):
-                return self.send_json(403, {'error': '只有管理员可以修改匿名访问设置'})
-            enabled = bool(data.get('enabled', True))
-            try:
-                max_ip = max(1, min(50, int(data.get('max_per_ip') or 3)))
-                max_tot = max(1, min(500, int(data.get('max_total') or 30)))
-            except (TypeError, ValueError):
-                return self.send_json(400, {'error': '数量限制必须是数字'})
-            CFG['anon_enabled'] = '1' if enabled else '0'
-            CFG['anon_max_per_ip'] = str(max_ip)
-            CFG['anon_max_total'] = str(max_tot)
-            panel_db.save_config(BASE, CFG)
-            log_anon_event(me, 'anon_settings_save', ip=self.client_ip(),
-                           detail=f'enabled={enabled} max_per_ip={max_ip} max_total={max_tot}')
-            return self.send_json(200, {'ok': True})
-
         if path == '/api/sub/reset_token':
             panel_db.reset_user_token(BASE, me)
-            if is_anon:
-                log_anon_event(me, 'anon_sub_reset_token', ip=self.client_ip())
             return self.send_json(200, {'ok': True})
 
         if path == '/api/change_password':
-            if is_anon:
-                return self.send_json(403, {'error': '匿名模式不支持此操作'})
             old_pw = str(data.get('old_password') or '')
             new_pw = str(data.get('new_password') or '')
             new_pw2 = str(data.get('new_password2') or '')
@@ -6347,8 +5579,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ck = build_session_cookie(me, remember=bool(cur_sess and cur_sess['remember']))
             return self.send_json(200, {'ok': True}, cookies=[ck])
         if path == '/api/email/bind':
-            if is_anon:
-                return self.send_json(403, {'error': '匿名模式不支持此操作'})
             email = str(data.get('email') or '').strip()
             if not valid_email(email):
                 return self.send_json(400, {'error': '邮箱格式不正确'})
@@ -6463,8 +5693,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': True})
 
         if path == '/api/account/delete':
-            if is_anon:
-                return self.send_json(403, {'error': '匿名模式不支持此操作'})
             if is_admin_user(me):
                 return self.send_json(200, {'ok': False, 'error': '管理员账号不能删除'})
             if str(data.get('confirm') or '') != f'我确定要删除账号{me}':
@@ -6488,9 +5716,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if wait > 0:
                     return self.send_json(200, {'ok': False, 'error': f'拉取太频繁，请 {int(wait) + 1} 秒后再试'})
             ok, res = fetch_one_source(data.get('id', ''), me)
-            if is_anon:
-                log_anon_event(me, 'anon_source_fetch', ip=self.client_ip(),
-                               detail=f"sid={data.get('id', '')} ok={ok} res={str(res)[:80]}")
             if ok:
                 return self.send_json(200, {'ok': True, 'count': res})
             return self.send_json(200, {'ok': False, 'error': res})
@@ -6517,8 +5742,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         rec['pgroups'] = pg
                 cleaned.append(rec)
             panel_db.save_sources_list(BASE, cleaned, me)
-            if is_anon:
-                log_anon_event(me, 'anon_sources_save', ip=self.client_ip(), detail=_anon_sources_summary(cleaned))
             return self.send_json(200, {'ok': True})
 
         if path == '/api/sources/batch_add':
@@ -6578,9 +5801,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     'added_count': 0, 'skipped_dup': skipped_dup, 'invalid_count': invalid_count,
                 })
             panel_db.save_sources_list(BASE, existing, me)
-            if is_anon:
-                log_anon_event(me, 'anon_sources_batch_add', ip=self.client_ip(),
-                               detail=f'added={len(added)} skipped_dup={skipped_dup} {_anon_sources_summary(added)}')
             return self.send_json(200, {
                 'ok': True, 'added': added, 'added_count': len(added),
                 'skipped_dup': skipped_dup + dup_in_batch, 'invalid_count': invalid_count,
@@ -6599,8 +5819,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(400, {'error': f'无效的规则: {rt},{val},{tgt}'})
                 cleaned.append({'type': rt, 'value': val, 'target': tgt, 'comment': cmt, 'enabled': bool(r.get('enabled', True))})
             panel_db.save_custom_rules_list(BASE, cleaned, me)
-            if is_anon:
-                log_anon_event(me, 'anon_rules_save', ip=self.client_ip(), detail=f'count={len(cleaned)}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/nodes/add':
@@ -6625,8 +5843,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    'created': time.strftime('%Y-%m-%d %H:%M:%S')}
             items.append(rec)
             save_nodes(items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_node_add', ip=self.client_ip(), detail=f"name={name} type={clash.get('type', '')}")
             preview = yaml.safe_dump([clash], allow_unicode=True, sort_keys=False)
             return self.send_json(200, {'ok': True, 'node': public_node(rec), 'yaml': preview})
 
@@ -6641,8 +5857,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     it['groups'] = groups
                     it['region'] = region_for_groups(groups)
                     save_nodes(items, me)
-                    if is_anon:
-                        log_anon_event(me, 'anon_node_groups', ip=self.client_ip(), detail=f'id={nid} groups={",".join(groups)}')
                     return self.send_json(200, {'ok': True, 'node': public_node(it)})
             return self.send_json(404, {'error': '节点不存在'})
 
@@ -6657,8 +5871,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if it.get('id') == nid:
                     it['pgroups'] = pgroups
                     save_nodes(items, me)
-                    if is_anon:
-                        log_anon_event(me, 'anon_node_pgroups', ip=self.client_ip(), detail=f'id={nid} count={len(pgroups)}')
                     return self.send_json(200, {'ok': True, 'node': public_node(it)})
             return self.send_json(404, {'error': '节点不存在'})
 
@@ -6674,8 +5886,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if target != default:
                 items.append({'key': key, 'target': target, 'enabled': True})
             save_overrides(items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_override_set', ip=self.client_ip(), detail=f'key={key} target={target}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/overrides/default':
@@ -6691,13 +5901,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/overrides/reset':
             if data.get('all'):
                 save_overrides([], me)
-                if is_anon:
-                    log_anon_event(me, 'anon_override_reset', ip=self.client_ip(), detail='all=True')
                 return self.send_json(200, {'ok': True})
             key = str(data.get('key', ''))
             save_overrides([o for o in load_overrides(me) if o.get('key') != key], me)
-            if is_anon:
-                log_anon_event(me, 'anon_override_reset', ip=self.client_ip(), detail=f'key={key}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/nodes/toggle':
@@ -6707,8 +5913,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if it.get('id') == nid:
                     it['enabled'] = bool(data.get('enabled', True))
                     save_nodes(items, me)
-                    if is_anon:
-                        log_anon_event(me, 'anon_node_toggle', ip=self.client_ip(), detail=f'id={nid} enabled={it["enabled"]}')
                     return self.send_json(200, {'ok': True})
             return self.send_json(404, {'error': '节点不存在'})
 
@@ -6716,8 +5920,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             nid = str(data.get('id', ''))
             items = [it for it in load_nodes(me) if it.get('id') != nid]
             save_nodes(items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_node_delete', ip=self.client_ip(), detail=f'id={nid}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/nodes/batch':
@@ -6748,8 +5950,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 updated += 1
             if updated:
                 save_nodes(items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_node_batch', ip=self.client_ip(), detail=f'action={action} updated={updated}')
             return self.send_json(200, {'ok': True, 'updated': updated})
 
         if path == '/api/upstream_nodes/set':
@@ -6792,8 +5992,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if ov.get('pgroups') is not None:
                     items[nid]['pgroups'] = ov['pgroups']
             save_node_overrides(BASE, items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_upnode_set', ip=self.client_ip(), detail=f'id={nid}')
             nodes, _stats = load_upstream_nodes(BASE, me)
             target = next((n for n in nodes if n.get('id') == nid), None)
             return self.send_json(200, {'ok': True, 'node': public_upstream(target)})
@@ -6801,16 +5999,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/upstream_nodes/reset':
             if data.get('all'):
                 save_node_overrides(BASE, {}, me)
-                if is_anon:
-                    log_anon_event(me, 'anon_upnode_reset', ip=self.client_ip(), detail='all=True')
                 return self.send_json(200, {'ok': True})
             nid = str(data.get('id', ''))
             items = load_node_overrides(BASE, me)
             if nid in items:
                 del items[nid]
                 save_node_overrides(BASE, items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_upnode_reset', ip=self.client_ip(), detail=f'id={nid}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/upstream_nodes/batch':
@@ -6863,8 +6057,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     items[nid] = entry
                 updated += 1
             save_node_overrides(BASE, items, me)
-            if is_anon:
-                log_anon_event(me, 'anon_upnode_batch', ip=self.client_ip(), detail=f'action={action} updated={updated}')
             return self.send_json(200, {'ok': True, 'updated': updated})
 
         if path in ('/api/groups/add', '/api/groups/update'):
@@ -6916,8 +6108,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(400, {'error': f'组名已存在: {name}'})
                 items.append(rec)
                 save_groups(items, me)
-                if is_anon:
-                    log_anon_event(me, 'anon_group_add', ip=self.client_ip(), detail=f'name={name} type={gtype}')
                 return self.send_json(200, {'ok': True, 'group': rec})
             old_name = str(data.get('old_name', '')).strip()
             if old_name not in names:
@@ -6979,8 +6169,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         panel_db.save_rule_overrides_list(BASE, ros, me)
                 except Exception:
                     pass
-            if is_anon:
-                log_anon_event(me, 'anon_group_update', ip=self.client_ip(), detail=f'old={old_name} name={name}')
             return self.send_json(200, {'ok': True, 'group': rec})
 
         if path == '/api/groups/delete':
@@ -7012,8 +6200,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     save_nodes(nodes, me)
             except Exception:
                 pass
-            if is_anon:
-                log_anon_event(me, 'anon_group_delete', ip=self.client_ip(), detail=f'name={name}')
             return self.send_json(200, {'ok': True})
 
         if path == '/api/rules/refresh':
@@ -7062,21 +6248,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 finally:
                     _BUILD_SEM.release()
             finally:
-                pending_end = None
                 with _RATE_LOCK:
                     _BUILDING_USERS.discard(me)
-                if is_anon:
-                    with _ANON_LOCK:
-                        pending_end = (ANON_SESSIONS.get(me) or {}).get('pending_end_reason')
-            if is_anon:
-                log_anon_event(me, 'anon_rebuild', ip=self.client_ip(), detail=f'ok={p.returncode == 0} code={p.returncode}')
             out = ''
             try:
                 out = (BASE / 'users_out' / me / 'build.log').read_text(encoding='utf-8', errors='ignore')[-8000:]
             except Exception:
                 pass
-            if is_anon and pending_end:
-                end_anon_session(me, reason=pending_end, force_now=True)
             return self.send_json(200, {'ok': p.returncode == 0, 'code': p.returncode, 'output': out})
 
         self.send_error(404)
@@ -7111,7 +6289,6 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == '__main__':
-    start_anon_reaper()
     _bind = os.environ.get('PANEL_BIND', '127.0.0.1')
     _port = int(os.environ.get('PANEL_PORT', '8088'))
     ThreadedHTTPServer((_bind, _port), Handler).serve_forever()

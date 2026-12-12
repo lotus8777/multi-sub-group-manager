@@ -5,7 +5,6 @@ panel.db-shm
 _subs/
 _archive/
 published/
-logs/
 merged_*.yaml
 shadowrocket_*.txt
 shadowrocket_*.conf

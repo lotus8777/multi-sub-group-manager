@@ -1250,7 +1250,7 @@ def main():
     stamp = date.today().strftime('%m%d')
     _admin = panel_db.get_admin_user(ROOT)
     if only_user:
-        if not panel_db.user_exists(ROOT, only_user):
+        if only_user not in panel_db.list_usernames(ROOT):
             print(f'[构建] 用户不存在: {only_user}')
             return
         owners = [only_user]
