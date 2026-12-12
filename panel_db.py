@@ -237,6 +237,7 @@ def _migrate(con):
 # include_country: '' / 'all' / 'no_hk' / 'asian' — insert emitted country groups
 SEED_GROUPS = [
     {'name': '自动选择', 'type': 'url-test', 'interval': 180, 'tolerance': 25, 'include_country': 'no_hk', 'sort': 10},
+    {'name': '手动选择', 'type': 'select', 'prefix': ['自动选择', '故障转移', 'DIRECT'], 'include_country': 'all', 'sort': 15},
     {'name': '专线自动选择', 'type': 'url-test', 'interval': 300, 'tolerance': 50, 'sort': 20},
     {'name': '纯净专线', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 30},
     {'name': 'Meta', 'type': 'select', 'prefix': ['专线自动选择', '故障转移'], 'sort': 40},
@@ -325,6 +326,12 @@ def _seed_public_groups(con):
                     'url': url, 'sort': sort, 'visibility': 'public', 'region': region or '',
                     'prefix': _jload(prefix), 'include_country': inc or '',
                     'suffix': _jload(suffix), 'wide': wide})
+    if not con.execute("SELECT value FROM config WHERE key = 'manual_select_group_seeded'").fetchone():
+        manual_g = next((g for g in SEED_GROUPS if g['name'] == '手动选择'), None)
+        if manual_g:
+            for (uname,) in con.execute('SELECT username FROM users').fetchall():
+                _insert_group(con, uname, {**manual_g, 'visibility': 'public'})
+        con.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('manual_select_group_seeded', '1')")
 
 
 def _seed_builtin_rules(con):
@@ -339,6 +346,10 @@ def _seed_builtin_rules(con):
                     (e['key'], e.get('label', ''), e.get('match', ''), e.get('default', ''), i))
         con.execute('UPDATE builtin_rules SET label = ?, match = ?, sort = ? WHERE key = ?',
                     (e.get('label', ''), e.get('match', ''), i, e['key']))
+    valid_keys = {e['key'] for e in OVERRIDABLE_RULES}
+    for (k,) in con.execute('SELECT key FROM builtin_rules').fetchall():
+        if k not in valid_keys:
+            con.execute('DELETE FROM builtin_rules WHERE key = ?', (k,))
     flag = con.execute("SELECT value FROM config WHERE key = 'builtin_rules_seeded'").fetchone()
     if not flag:
         # 一次性迁移：旧版 config.builtin_defaults（管理员改过的默认分组）并入表

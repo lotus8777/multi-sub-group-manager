@@ -24,7 +24,14 @@ from pathlib import Path
 
 import yaml
 
-from rule_overrides import AI_DOMAIN_SUFFIX, APPLE_DOMAIN_SUFFIX, APPLE_IP_CIDRS, CLAUDE_DOMAIN_SUFFIX, CLAUDE_IP_CIDRS, GOOGLE_DOMAIN_SUFFIX, META_DOMAIN_SUFFIX, META_IP_CIDRS, MINING_DOMAIN_SUFFIX, MINING_IP_CIDRS, OVERRIDABLE_KEYS, YOUTUBE_DOMAINS, apply_overrides
+from rule_overrides import (
+    AI_DOMAIN_SUFFIX, APPLE_DOMAIN_SUFFIX, APPLE_IP_CIDRS,
+    CLAUDE_DOMAIN_SUFFIX, CLAUDE_IP_CIDRS,
+    GOOGLE_DOMAIN_SUFFIX, GROUP_PAIRS, IP_SENSITIVE_GROUP_KEYS,
+    META_DOMAIN_SUFFIX, META_IP_CIDRS,
+    MINING_DOMAIN_SUFFIX, MINING_IP_CIDRS, OVERRIDABLE_KEYS,
+    YOUTUBE_DOMAINS, apply_overrides,
+)
 from node_loader import (ASIAN_REGIONS, COUNTRY_GROUP_CODES, REGIONS, load_custom_groups,
                          public_group_names, valid_pgroups,
                          load_sources, load_upstream_nodes, node_signature, region_of, valid_pgroups)
@@ -373,6 +380,19 @@ MINING_RULES = [f'DOMAIN-SUFFIX,{d},挖矿专用' for d in MINING_DOMAIN_SUFFIX]
 # SRBMiner 抽水节点 IP -> 挖矿专用（与矿池域名规则相邻；no-resolve 由 add_no_resolve 统一加）
 MINING_IP_RULES = [f'IP-CIDR,{c},挖矿专用' for c in MINING_IP_CIDRS]
 
+# 对 IP 频繁变更敏感的海外服务（各公司独立分组，默认走 手动选择，可在内置规则里单独改向）
+IP_SENSITIVE_RULES = [
+    f'{kind},{val},手动选择'
+    for gk in IP_SENSITIVE_GROUP_KEYS
+    for kind, val in GROUP_PAIRS[gk]
+]
+IP_SENSITIVE_DOMAINS = {
+    val
+    for gk in IP_SENSITIVE_GROUP_KEYS
+    for kind, val in GROUP_PAIRS[gk]
+    if kind in ('DOMAIN-SUFFIX', 'DOMAIN')
+}
+
 # ---------------- rule-providers ----------------
 BASE_URL = 'https://cdn.jsdmirror.com/gh/HosheaPDNX/rule-set@V2.0.0/mihomo'
 
@@ -502,7 +522,15 @@ SR_RULESET_MAP = {
 }
 
 
-PROTECTED_DOMAINS = set(AI_DOMAIN_SUFFIX) | set(GOOGLE_DOMAIN_SUFFIX) | set(META_DOMAIN_SUFFIX) | set(CLAUDE_DOMAIN_SUFFIX) | set(YOUTUBE_DOMAINS) | set(MINING_DOMAIN_SUFFIX) | {
+PROTECTED_DOMAINS = (
+    set(AI_DOMAIN_SUFFIX)
+    | set(GOOGLE_DOMAIN_SUFFIX)
+    | set(META_DOMAIN_SUFFIX)
+    | set(CLAUDE_DOMAIN_SUFFIX)
+    | set(YOUTUBE_DOMAINS)
+    | set(MINING_DOMAIN_SUFFIX)
+    | IP_SENSITIVE_DOMAINS
+    | {
     'cp.cloudflare.com', 'ntp.aliyun.com',
     # 2026-12-03 已移除内联（由 Meta-Site / OpenAI-Site 规则集覆盖），但仍保护不被 SR 补充规则改道
     'ai.meta.com', 'llama.meta.com', 'meta.com', 'fb.com', 'fb.me', 'facebook.net',
@@ -511,6 +539,7 @@ PROTECTED_DOMAINS = set(AI_DOMAIN_SUFFIX) | set(GOOGLE_DOMAIN_SUFFIX) | set(META
     'oculus.com', 'workplace.com', 'internet.org', 'freebasics.com',
     'openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com',
 }
+)
 
 
 def _iter_section_rules(path):
@@ -645,6 +674,7 @@ def common_rules(match_group, owner=None):
         + APPLE_RULES
         + APPLE_IP_RULES
         + AI_RULES
+        + IP_SENSITIVE_RULES
         + MINING_RULES
         + MINING_IP_RULES
         # 广告/追踪：AI 规则之后、其他分流之前，用 DustinWin ads (reject) 交给 Rejected 组
@@ -654,7 +684,9 @@ def common_rules(match_group, owner=None):
            f'DOMAIN-KEYWORD,msftncsi.com,{proxy}']
         + ['RULE-SET,Telegram-Site,Telegram']
         + [f'RULE-SET,{n}-Site,{proxy}' for n in
-           ['Bahamut', 'Discord', 'Netflix', 'Speedtest', 'Spotify', 'Steam', 'TikTok']]
+           ['Bahamut', 'Netflix', 'Speedtest', 'Spotify', 'Steam']]
+        + ['RULE-SET,Discord-Site,手动选择',
+           'RULE-SET,TikTok-Site,手动选择']
         + sr_proxy_sup
         + ['RULE-SET,Bilibili-Site,DIRECT',
            'RULE-SET,apple,DIRECT',
