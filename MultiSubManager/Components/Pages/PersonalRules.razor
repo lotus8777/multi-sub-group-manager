@@ -6,14 +6,14 @@
 @inject I18nService I18n
 @implements IDisposable
 
-<PageTitle>@I18n.T("个人分流规则") · @I18n.T("多订阅分组分流系统")</PageTitle>
+<PageTitle>@I18n.T("个人规则") · @I18n.T("多订阅分组分流系统")</PageTitle>
 
 <div class="card mb-3">
     <div class="card-body">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div>
-                <h2 class="card-title h5 mb-1">@I18n.T("个人分流规则") <small class="text-secondary fw-normal">高优先级；同时生效于 Clash 与 Shadowrocket</small></h2>
-                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>影响链路：个人规则（优先匹配）→ 策略组 → 订阅发布</span></div>
+                <h2 class="card-title h5 mb-1">@I18n.T("个人规则") <small class="text-secondary fw-normal">@I18n.T("高优先级；同时生效于 Clash 与 Shadowrocket", "High priority; applies to both Clash and Shadowrocket")</small></h2>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>@I18n.T("影响链路：个人规则（优先匹配）→ 策略组 → 订阅发布", "Pipeline: Personal Rules (Priority) -> Policy Groups -> Publish")</span></div>
             </div>
             <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
                 <i class="bi bi-plus-lg"></i> @I18n.T("添加规则")
@@ -22,7 +22,7 @@
 
         <div class="d-flex flex-wrap gap-2 mb-3">
             <input class="form-control" style="flex:1;min-width:240px"
-                   placeholder="筛选：类型 / 匹配内容 / 目标 / 备注，例如 apple、DOMAIN"
+                   placeholder="@I18n.T("筛选：类型 / 匹配内容 / 目标 / 备注，例如 apple、DOMAIN", "Filter: type / pattern / target / comment, e.g. apple, DOMAIN")"
                    @bind="_filter" @bind:event="oninput" />
         </div>
 
@@ -52,8 +52,8 @@
                             <td><strong>@r.Target</strong></td>
                             <td class="text-secondary">@r.Comment</td>
                             <td style="white-space:nowrap">
-                                <button type="button" class="btn btn-outline-secondary btn-sm" title="上移" @onclick="() => MoveAsync(r, -1)"><i class="bi bi-arrow-up"></i></button>
-                                <button type="button" class="btn btn-outline-secondary btn-sm ms-1" title="下移" @onclick="() => MoveAsync(r, 1)"><i class="bi bi-arrow-down"></i></button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" title="@I18n.T("上移")" @onclick="() => MoveAsync(r, -1)"><i class="bi bi-arrow-up"></i></button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm ms-1" title="@I18n.T("下移")" @onclick="() => MoveAsync(r, 1)"><i class="bi bi-arrow-down"></i></button>
                                 <button type="button" class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => OpenEditModal(r)"><i class="bi bi-pencil"></i> @I18n.T("编辑")</button>
                                 <button type="button" class="btn btn-outline-danger btn-sm ms-1" @onclick="() => DeleteAsync(r)"><i class="bi bi-trash"></i> @I18n.T("删除")</button>
                             </td>
@@ -65,7 +65,7 @@
 
         @if (FilteredRules.Count == 0)
         {
-            <div class="small text-secondary py-3 text-center">没有匹配的个人规则，换个关键字试试。</div>
+            <div class="small text-secondary py-3 text-center">@I18n.T("没有匹配的个人规则，换个关键字试试。", "No matching personal rules.")</div>
         }
     </div>
 </div>
@@ -76,12 +76,12 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@(_editId is null ? "添加个人规则" : "编辑个人规则")</h5>
+                    <h5 class="modal-title">@(_editId is null ? I18n.T("添加个人规则", "Add Personal Rule") : I18n.T("编辑个人规则", "Edit Personal Rule"))</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _modalOpen = false"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label class="form-label">类型</label>
+                        <label class="form-label">@I18n.T("类型")</label>
                         <select class="form-select" @bind="_fType">
                             @foreach (var t in RuleCatalog.ValidRuleTypes)
                             {
@@ -90,11 +90,11 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">匹配内容</label>
-                        <input type="text" class="form-control" @bind="_fValue" placeholder="域名/关键词/IP-CIDR (如 example.com)" />
+                        <label class="form-label">@I18n.T("匹配内容")</label>
+                        <input type="text" class="form-control" @bind="_fValue" placeholder="@I18n.T("域名/关键词/IP-CIDR (如 example.com)", "Domain / Keyword / IP-CIDR (e.g. example.com)")" />
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">目标策略</label>
+                        <label class="form-label">@I18n.T("目标策略")</label>
                         <select class="form-select" @bind="_fTarget">
                             @foreach (var tgt in _validTargets)
                             {
@@ -103,12 +103,12 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">备注（可选）</label>
+                        <label class="form-label">@I18n.T("备注（可选）", "Comment (Optional)")</label>
                         <input type="text" class="form-control" @bind="_fComment" />
                     </div>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="ruleEnabledChk" @bind="_fEnabled" />
-                        <label class="form-check-label" for="ruleEnabledChk">启用该规则</label>
+                        <label class="form-check-label" for="ruleEnabledChk">@I18n.T("启用该规则", "Enable Rule")</label>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -208,18 +208,18 @@
 
     private async Task SaveAsync()
     {
-        if (string.IsNullOrWhiteSpace(_fValue)) { Toast.Show("请填写匹配内容", true); return; }
+        if (string.IsNullOrWhiteSpace(_fValue)) { Toast.Show(I18n.T("请填写匹配内容", "Pattern is required"), true); return; }
         var (ok, err) = await Data.SaveCustomRuleAsync(_userId, _editId, _fType, _fValue, _fTarget, _fComment, _fEnabled);
         if (!ok) { Toast.Show(err, true); return; }
         _modalOpen = false;
-        Toast.Show("规则已保存");
+        Toast.Show(I18n.T("规则已保存", "Rule saved"));
         await LoadAsync();
     }
 
     private async Task ToggleAsync(CustomRuleViewModel r)
     {
         await Data.ToggleCustomRuleAsync(_userId, r.Id);
-        Toast.Show("规则已保存");
+        Toast.Show(I18n.T("规则已保存", "Rule saved"));
         await LoadAsync();
     }
 
@@ -232,7 +232,7 @@
     private async Task DeleteAsync(CustomRuleViewModel r)
     {
         await Data.DeleteCustomRuleAsync(_userId, r.Id);
-        Toast.Show("已删除");
+        Toast.Show(I18n.T("已删除"));
         await LoadAsync();
     }
 

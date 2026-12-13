@@ -7,16 +7,16 @@
 @inject I18nService I18n
 @implements IDisposable
 
-<PageTitle>@I18n.T("内置分流规则") · @I18n.T("多订阅分组分流系统")</PageTitle>
+<PageTitle>@I18n.T("内置规则") · @I18n.T("多订阅分组分流系统")</PageTitle>
 
 <div class="card mb-3">
     <div class="card-body">
-        <h2 class="card-title h5 mb-1">@I18n.T("内置分流规则") <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
-        <div class="impact-note mb-3"><i class="bi bi-diagram-2"></i><span>影响链路：内置规则目标 → 策略组 → 订阅发布（改目标后需重新构建并发布生效）</span></div>
+        <h2 class="card-title h5 mb-1">@I18n.T("内置规则") <small class="text-secondary fw-normal">@I18n.T("修改内置规则目标；同时生效于 Clash 与 Shadowrocket", "Customize built-in rule targets for both Clash and Shadowrocket")</small></h2>
+        <div class="impact-note mb-3"><i class="bi bi-diagram-2"></i><span>@I18n.T("影响链路：内置规则目标 → 策略组 → 订阅发布（改目标后需重新构建并发布生效）", "Pipeline: Built-in Rule Targets -> Policy Groups -> Publish (rebuild to apply)")</span></div>
 
         <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
             <input class="form-control" style="flex:1;min-width:240px"
-                   placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT"
+                   placeholder="@I18n.T("筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT", "Filter: service / match / target, e.g. Apple, YouTube, DIRECT")"
                    @bind="_filter" @bind:event="oninput" />
             @if (_isAdmin)
             {
@@ -53,19 +53,19 @@
                                 <code>@b.Match</code>
                                 @if (b.Source == "link")
                                 {
-                                    <span class="badge badge-info ms-1">链接</span>
+                                    <span class="badge badge-info ms-1">@I18n.T("链接")</span>
                                 }
                                 else if (b.Source == "builtin")
                                 {
-                                    <span class="badge badge-muted ms-1">内置</span>
+                                    <span class="badge badge-muted ms-1">@I18n.T("内置")</span>
                                 }
                                 else
                                 {
-                                    <span class="badge badge-muted ms-1">内联</span>
+                                    <span class="badge badge-muted ms-1">@I18n.T("内联")</span>
                                 }
                                 @if (b.Count is not null)
                                 {
-                                    <span class="text-secondary small ms-1">@b.Count 条</span>
+                                    <span class="text-secondary small ms-1">@(I18n.IsEn ? $"{b.Count} rules" : $"{b.Count} 条")</span>
                                 }
                             </td>
                             <td>@b.DefaultTarget</td>
@@ -73,11 +73,11 @@
                                 @b.EffectiveTarget
                                 @if (b.Modified)
                                 {
-                                    <span class="badge badge-warn ms-1">自定义</span>
+                                    <span class="badge badge-warn ms-1">@I18n.T("自定义")</span>
                                 }
                                 @if (b.LiveTarget is not null && b.LiveTarget != b.EffectiveTarget)
                                 {
-                                    <span class="badge badge-warn ms-1">待构建</span>
+                                    <span class="badge badge-warn ms-1">@I18n.T("待构建")</span>
                                 }
                             </td>
                             <td>
@@ -91,7 +91,7 @@
 
         @if (FilteredRules.Count == 0)
         {
-            <div class="small text-secondary py-3 text-center">没有匹配的内置规则，换个关键字试试。</div>
+            <div class="small text-secondary py-3 text-center">@I18n.T("没有匹配的内置规则，换个关键字试试。", "No matching built-in rules.")</div>
         }
     </div>
 </div>
@@ -102,16 +102,16 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">修改内置规则 — @_editRule.Label</h5>
+                    <h5 class="modal-title">@I18n.T("修改内置规则", "Edit Built-in Rule") — @_editRule.Label</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editRule = null"></button>
                 </div>
                 <div class="modal-body">
                     <div class="small text-secondary mb-3">
-                        匹配内容：<code>@_editRule.Match</code><br />
-                        默认分组：<strong>@_editRule.DefaultTarget</strong>
+                        @I18n.T("匹配内容：", "Match: ")<code>@_editRule.Match</code><br />
+                        @I18n.T("默认分组：", "Default Group: ")<strong>@_editRule.DefaultTarget</strong>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">当前目标分组（仅自己生效）</label>
+                        <label class="form-label">@I18n.T("当前目标分组（仅自己生效）", "Your Target Group (personal override)")</label>
                         <select class="form-select" @bind="_editTarget">
                             @foreach (var t in _validTargets)
                             {
@@ -123,7 +123,7 @@
                     {
                         <hr />
                         <div class="mb-1">
-                            <label class="form-label">系统默认分组（仅管理员可改，影响所有未自定义的用户）</label>
+                            <label class="form-label">@I18n.T("系统默认分组（仅管理员可改，影响所有未自定义的用户）", "System Default Group (admin only; applies to users without overrides)")</label>
                             <div class="input-group">
                                 <select class="form-select" @bind="_editDefaultTarget">
                                     @foreach (var t in _validTargets)
@@ -131,7 +131,7 @@
                                         <option value="@t">@t</option>
                                     }
                                 </select>
-                                <button type="button" class="btn btn-outline-secondary" @onclick="SaveDefaultTargetAsync">设为系统默认</button>
+                                <button type="button" class="btn btn-outline-secondary" @onclick="SaveDefaultTargetAsync">@I18n.T("设为系统默认", "Set System Default")</button>
                             </div>
                         </div>
                     }
@@ -151,7 +151,7 @@
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">更新规则</h5>
+                    <h5 class="modal-title">@I18n.T("更新规则")</h5>
                     @if (!_refreshBusy)
                     {
                         <button type="button" class="btn-close" aria-label="Close" @onclick="() => _refreshModalOpen = false"></button>
@@ -162,16 +162,16 @@
                     {
                         <div class="text-center py-4">
                             <div class="spinner-border" role="status"></div>
-                            <div class="mt-2 text-secondary">正在拉取规则文件并检测全部链接规则集，请稍候…</div>
+                            <div class="mt-2 text-secondary">@I18n.T("正在拉取规则文件并检测全部链接规则集，请稍候…", "Fetching rule files and checking remote rule-set URLs...")</div>
                         </div>
                     }
                     else
                     {
                         var bad = _linkResults.Count(x => !x.Ok);
                         <div class="alert @(_refreshOk ? "alert-success" : "alert-warning") py-2">
-                            规则文件已刷新并重新构建发布。链接规则集共 @_linkResults.Count 个，失效 @bad 个。链接类规则由客户端每天自动拉取最新内容，这里检测的是链接本身是否可用。
+                            @(I18n.IsEn ? $"Rule files refreshed and rebuilt. Checked {_linkResults.Count} remote rule-sets: {bad} failed." : $"规则文件已刷新并重新构建发布。链接规则集共 {_linkResults.Count} 个，失效 {bad} 个。链接类规则由客户端每天自动拉取最新内容，这里检测的是链接本身是否可用。")
                         </div>
-                        <h3 class="h6 mt-3">面板拉取的规则文件</h3>
+                        <h3 class="h6 mt-3">@I18n.T("面板拉取的规则文件", "Fetched Rule Files")</h3>
                         <div class="table-responsive">
                             <table class="table table-sm mb-0">
                                 <tbody>
@@ -179,14 +179,14 @@
                                     {
                                         <tr>
                                             <td>@f.File</td>
-                                            <td><span class="badge @(f.Ok ? "badge-ok" : "badge-warn")">@(f.Ok ? "已更新" : "沿用旧快照")</span></td>
+                                            <td><span class="badge @(f.Ok ? "badge-ok" : "badge-warn")">@I18n.T(f.Ok ? "已更新" : "沿用旧快照", f.Ok ? "Updated" : "Cached")</span></td>
                                             <td class="small text-secondary">@f.Message</td>
                                         </tr>
                                     }
                                 </tbody>
                             </table>
                         </div>
-                        <h3 class="h6 mt-3">链接规则集检测</h3>
+                        <h3 class="h6 mt-3">@I18n.T("链接规则集检测", "Remote Rule-Set Health")</h3>
                         <div class="table-responsive" style="max-height:320px;overflow:auto">
                             <table class="table table-sm mb-0">
                                 <tbody>
@@ -194,7 +194,7 @@
                                     {
                                         <tr>
                                             <td>@x.Name</td>
-                                            <td><span class="badge @(x.Ok ? "badge-ok" : "badge-err")">@(x.Ok ? "正常" : "失效")</span></td>
+                                            <td><span class="badge @(x.Ok ? "badge-ok" : "badge-err")">@I18n.T(x.Ok ? "正常" : "失效", x.Ok ? "OK" : "Failed")</span></td>
                                             <td class="small text-secondary">@x.Detail</td>
                                         </tr>
                                     }
@@ -213,7 +213,7 @@
 
 <ConfirmModal Show="_confirmResetAll"
               Title="@I18n.T("全部恢复默认")"
-              Message="确定把全部内置规则恢复默认吗？"
+              Message="@I18n.T("确定把全部内置规则恢复默认吗？", "Reset all built-in rules to defaults?")"
               OnConfirm="ConfirmResetAllAsync"
               OnCancel="() => _confirmResetAll = false" />
 
@@ -302,7 +302,7 @@
         var (ok, err) = await Data.SetBuiltinOverrideAsync(_userId, _editRule.Key, _editTarget);
         if (!ok) { Toast.Show(err, true); return; }
         _editRule = null;
-        Toast.Show("规则目标已更新，构建发布后生效");
+        Toast.Show(I18n.T("规则目标已更新，构建发布后生效", "Rule target updated; rebuild to apply."));
         await LoadAsync();
     }
 
@@ -311,7 +311,7 @@
         if (_editRule is null || !_isAdmin) return;
         var (ok, err) = await Data.SetAdminBuiltinDefaultAsync(_userId, _editRule.Key, _editDefaultTarget);
         if (!ok) { Toast.Show(err, true); return; }
-        Toast.Show("系统默认分组已更新");
+        Toast.Show(I18n.T("系统默认分组已更新", "System default group updated."));
         await LoadAsync();
     }
 
@@ -319,7 +319,7 @@
     {
         _confirmResetAll = false;
         await Data.ResetBuiltinOverridesAsync(_userId);
-        Toast.Show("已全部恢复默认");
+        Toast.Show(I18n.T("已全部恢复默认", "All reset to defaults."));
         await LoadAsync();
     }
 

@@ -16,7 +16,7 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div>
                 <h2 class="card-title h5 mb-1">@I18n.T("发布记录")</h2>
-                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>汇总机场来源、节点资源与策略分流规则，生成最终 Clash / V2Ray / Shadowrocket 订阅</span></div>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>@I18n.T("汇总机场来源、节点资源与策略分流规则，生成最终 Clash / V2Ray / Shadowrocket 订阅", "Aggregates sources, nodes, and routing rules to publish Clash / V2Ray / Shadowrocket subscriptions.")</span></div>
             </div>
             <button type="button" class="btn btn-primary" disabled="@_building" @onclick="RunBuildAsync">
                 @if (_building)
@@ -68,13 +68,13 @@
 
         @if (_records.Count == 0)
         {
-            <div class="text-secondary py-3 text-center">（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）</div>
+            <div class="text-secondary py-3 text-center">@I18n.T("（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）", "(No build logs yet. Click \"Build & Publish Now\" to generate your first log.)")</div>
         }
         else
         {
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
-                <span class="text-secondary small">共 @_records.Count 条 · 第 @_page / @TotalPages 页</span>
-                <nav aria-label="分页">
+                <span class="text-secondary small">@(I18n.IsEn ? $"Total {_records.Count} · Page {_page} / {TotalPages}" : $"共 {_records.Count} 条 · 第 {_page} / {TotalPages} 页")</span>
+                <nav aria-label="Pagination">
                     <ul class="pagination pagination-sm mb-0">
                         <li class="page-item @(_page <= 1 ? "disabled" : "")">
                             <button type="button" class="page-link" @onclick="() => GotoPage(_page - 1)">@I18n.T("上一页")</button>
@@ -135,7 +135,7 @@
         {
             if (_liveOutput is not null) return _liveOutput;
             if (_selectedIdx >= 0 && _selectedIdx < _records.Count) return _records[_selectedIdx].DetailText;
-            return "（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）";
+            return I18n.T("（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）", "(No build logs yet. Click \"Build & Publish Now\" to generate your first log.)");
         }
     }
 
@@ -180,10 +180,10 @@
 
     private async Task RunBuildAsync()
     {
-        if (_building) { Toast.Show("当前已有构建正在进行中，请稍候"); return; }
+        if (_building) { Toast.Show(I18n.T("当前已有构建正在进行中，请稍候", "A build is already running, please wait.")); return; }
         _building = true;
-        _liveOutput = "正在拉取订阅并构建配置，请稍候...";
-        Toast.Show("正在拉取并构建订阅，请稍候...");
+        _liveOutput = I18n.T("正在拉取订阅并构建配置，请稍候...", "Fetching sources and building configs, please wait...");
+        Toast.Show(I18n.T("正在拉取并构建订阅，请稍候...", "Fetching sources and building configs..."));
         StateHasChanged();
 
         try
@@ -194,7 +194,7 @@
             {
                 _liveOutput = null;
                 _selectedIdx = 0;
-                Toast.Show("构建发布成功");
+                Toast.Show(I18n.T("构建发布成功", "Build & publish succeeded"));
             }
             else
             {
@@ -215,7 +215,7 @@
         try
         {
             await JS.InvokeVoidAsync("panelInterop.copyText", CurrentDetailText);
-            Toast.Show("已复制");
+            Toast.Show(I18n.T("已复制"));
         }
         catch { }
     }

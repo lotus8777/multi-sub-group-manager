@@ -29,7 +29,7 @@
                     <div class="anomaly-item">
                         <div style="flex:1;min-width:220px">
                             <strong class="text-danger">@s.Name @(I18n.IsEn ? "fetch failed" : "拉取失败")</strong>
-                            <div class="small text-secondary text-break">@(s.LastError ?? "拉取失败")</div>
+                            <div class="small text-secondary text-break">@(s.LastError ?? I18n.T("拉取失败", "Fetch failed"))</div>
                         </div>
                         <div class="d-flex gap-2">
                             <button type="button" class="btn btn-sm btn-danger" disabled="@(_fetchingKey == s.SourceKey)" @onclick="() => FetchOneAsync(s)">
@@ -168,22 +168,22 @@
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editModalOpen = false"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="small text-secondary mb-2">影响链路：该机场来源拉取的节点将按此默认加入策略组，构建发布后写入订阅。</div>
+                    <div class="small text-secondary mb-2">@I18n.T("影响链路：该机场来源拉取的节点将按此默认加入策略组，构建发布后写入订阅。", "Pipeline: Fetched nodes from this source join the selected policy groups by default once published.")</div>
                     @if (_editKey is null)
                     {
                         <div class="mb-3">
-                            <label class="form-label">订阅名称（可选）</label>
-                            <input type="text" class="form-control" @bind="_formName" placeholder="单个链接可自定义名称；多个链接留空则自动按域名或「名称: 链接」命名" />
+                            <label class="form-label">@I18n.T("订阅名称（可选）", "Name (Optional)")</label>
+                            <input type="text" class="form-control" @bind="_formName" placeholder="@I18n.T("单个链接可自定义名称；多个链接留空则自动按域名或「名称: 链接」命名", "Custom name for a single URL; leave blank for auto host/named parsing")" />
                         </div>
                         <div class="mb-3">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label class="form-label mb-0">订阅链接（支持单个或多个）</label>
+                                <label class="form-label mb-0">@I18n.T("订阅链接（支持单个或多个）", "Subscription URL(s)")</label>
                                 <span class="badge @(_urlPreview.Items.Count > 0 ? "badge-ok" : "badge-muted")">
                                     @(I18n.IsEn ? $"{_urlPreview.Items.Count} links detected" : $"已识别 {_urlPreview.Items.Count} 个链接")
                                 </span>
                             </div>
                             <textarea class="form-control font-monospace" rows="4"
-                                      placeholder="粘贴一个或多个机场订阅链接，支持换行、逗号、分号、空格分隔（可选「名称: 链接」格式）"
+                                      placeholder="@I18n.T("粘贴一个或多个机场订阅链接，支持换行、逗号、分号、空格分隔（可选「名称: 链接」格式）", "Paste one or more URLs separated by newlines, commas, semicolons, or spaces (supports \"Name: URL\")")"
                                       value="@_formUrl" @oninput="OnAddUrlInput"></textarea>
                             @if (!string.IsNullOrEmpty(AddUrlPreviewSummary))
                             {
@@ -194,29 +194,29 @@
                     else
                     {
                         <div class="mb-3">
-                            <label class="form-label">订阅名称</label>
-                            <input type="text" class="form-control" @bind="_formName" placeholder="如: 新订阅" />
+                            <label class="form-label">@I18n.T("订阅名称", "Name")</label>
+                            <input type="text" class="form-control" @bind="_formName" placeholder="@I18n.T("如: 新订阅", "e.g. My Airport")" />
                         </div>
                         <div class="mb-3">
-                            <label class="form-label">订阅链接</label>
+                            <label class="form-label">@I18n.T("订阅链接", "Subscription URL")</label>
                             <input type="text" class="form-control" @bind="_formUrl" placeholder="https://..." />
                         </div>
                     }
                     <div class="mb-3">
                         <div class="form-check form-check-inline">
                             <input class="form-check-input" type="checkbox" id="srcEnabledChk" @bind="_formEnabled" />
-                            <label class="form-check-label" for="srcEnabledChk">启用该订阅源</label>
+                            <label class="form-check-label" for="srcEnabledChk">@I18n.T("启用该订阅源", "Enable Source")</label>
                         </div>
                         @if (_isAdmin)
                         {
                             <div class="form-check form-check-inline">
                                 <input class="form-check-input" type="checkbox" id="srcInsecureChk" @bind="_formInsecure" />
-                                <label class="form-check-label" for="srcInsecureChk">跳过证书</label>
+                                <label class="form-check-label" for="srcInsecureChk">@I18n.T("跳过证书", "Skip TLS Verify")</label>
                             </div>
                         }
                     </div>
                     <div class="mb-2">
-                        <label class="form-label">加入的策略组（该源节点默认加入）</label>
+                        <label class="form-label">@I18n.T("加入的策略组（该源节点默认加入）", "Policy Groups (default for nodes from this source)")</label>
                         <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_formPgroups" />
                     </div>
                 </div>
@@ -246,13 +246,13 @@
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@_countryModalSource.Name — 覆盖国家分布</h5>
+                    <h5 class="modal-title">@_countryModalSource.Name — @I18n.T("覆盖国家分布", "Country Coverage")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _countryModalSource = null"></button>
                 </div>
                 <div class="modal-body">
                     <div class="table-responsive" style="max-height:360px;overflow:auto">
                         <table class="table table-sm mb-0">
-                            <thead><tr><th>地区</th><th class="text-end">节点数</th></tr></thead>
+                            <thead><tr><th>@I18n.T("地区")</th><th class="text-end">@I18n.T("节点数")</th></tr></thead>
                             <tbody>
                                 @foreach (var c in list)
                                 {
@@ -276,15 +276,15 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@_errSource.Name — 拉取异常详情</h5>
+                    <h5 class="modal-title">@_errSource.Name — @I18n.T("拉取异常详情", "Fetch Error Details")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errSource = null"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="alert alert-danger py-2 text-break mb-3">@(_errSource.LastError ?? "拉取失败")</div>
-                    <div class="small mb-2"><strong>订阅地址：</strong><code class="text-break">@_errSource.Url</code></div>
-                    <div class="small mb-2"><strong>最近尝试：</strong>@(_errSource.LastFetchTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
-                    <div class="small mb-2"><strong>最后成功时间：</strong>@(_errSource.LastOkTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
-                    <div class="small text-secondary"><strong>当前兜底状态：</strong>@(_errSource.LastNodeCount is not null ? $"{_errSource.LastNodeCount} 个节点（旧快照兜底中）" : "无旧快照")</div>
+                    <div class="alert alert-danger py-2 text-break mb-3">@(_errSource.LastError ?? I18n.T("拉取失败", "Fetch failed"))</div>
+                    <div class="small mb-2"><strong>@I18n.T("订阅地址：", "URL: ")</strong><code class="text-break">@_errSource.Url</code></div>
+                    <div class="small mb-2"><strong>@I18n.T("最近尝试：", "Last Attempt: ")</strong>@(_errSource.LastFetchTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small mb-2"><strong>@I18n.T("最后成功时间：", "Last OK: ")</strong>@(_errSource.LastOkTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small text-secondary"><strong>@I18n.T("当前兜底状态：", "Fallback: ")</strong>@(_errSource.LastNodeCount is not null ? (I18n.IsEn ? $"{_errSource.LastNodeCount} nodes (previous snapshot kept)" : $"{_errSource.LastNodeCount} 个节点（旧快照兜底中）") : I18n.T("无旧快照", "No previous snapshot"))</div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-primary" @onclick="() => _errSource = null">@I18n.T("关闭")</button>
@@ -296,7 +296,7 @@
 
 <ConfirmModal Show="_delSource is not null"
               Title="@I18n.T("删除")"
-              Message="确定删除该订阅源？"
+              Message="@I18n.T("确定删除该订阅源？", "Delete this subscription source?")"
               Danger="true"
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delSource = null" />
@@ -440,8 +440,8 @@
                 }
                 _editModalOpen = false;
                 var msg = added == 1
-                    ? "订阅源已添加" + (skipped > 0 ? $"（跳过 {skipped} 个重复）" : "")
-                    : $"已添加 {added} 个订阅源" + (skipped > 0 ? $"，跳过 {skipped} 个重复" : "");
+                    ? (I18n.IsEn ? "Subscription added" + (skipped > 0 ? $" ({skipped} duplicates skipped)" : "") : "订阅源已添加" + (skipped > 0 ? $"（跳过 {skipped} 个重复）" : ""))
+                    : (I18n.IsEn ? $"Added {added} subscriptions" + (skipped > 0 ? $" ({skipped} duplicates skipped)" : "") : $"已添加 {added} 个订阅源" + (skipped > 0 ? $"，跳过 {skipped} 个重复" : ""));
                 Toast.Show(msg);
                 await LoadAsync();
                 return;
@@ -455,7 +455,7 @@
                 return;
             }
             _editModalOpen = false;
-            Toast.Show("订阅列表已保存");
+            Toast.Show(I18n.T("订阅列表已保存", "Subscriptions saved"));
             await LoadAsync();
         }
         finally
@@ -475,7 +475,7 @@
         if (_delSource is null) return;
         await Data.DeleteSourceAsync(_userId, _delSource.SourceKey);
         _delSource = null;
-        Toast.Show("已删除");
+        Toast.Show(I18n.T("已删除"));
         await LoadAsync();
     }
 
@@ -486,9 +486,9 @@
         {
             var (ok, count, err) = await Builder.FetchOneSourceAsync(_userId, s.SourceKey, _isAdmin);
             if (ok)
-                Toast.Show($"「{s.Name}」已拉取 {count} 个节点，构建后发布到订阅");
+                Toast.Show(I18n.IsEn ? $"Fetched {count} nodes from \"{s.Name}\"; build to publish." : $"「{s.Name}」已拉取 {count} 个节点，构建后发布到订阅");
             else
-                Toast.Show($"「{s.Name}」拉取失败：{err}", true);
+                Toast.Show(I18n.IsEn ? $"Failed to fetch \"{s.Name}\": {err}" : $"「{s.Name}」拉取失败：{err}", true);
             await LoadAsync();
         }
         finally

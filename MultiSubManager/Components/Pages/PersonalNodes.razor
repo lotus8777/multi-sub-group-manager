@@ -13,7 +13,7 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div>
                 <h2 class="card-title h5 mb-1">@I18n.T("个人节点") <small class="text-secondary fw-normal">@I18n.T("粘贴分享链接，自动转为 Clash 节点并随订阅发布")</small></h2>
-                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>影响链路：个人节点 → 策略组 → 订阅发布</span></div>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>@I18n.T("影响链路：个人节点 → 策略组 → 订阅发布", "Pipeline: Personal Nodes -> Policy Groups -> Publish")</span></div>
             </div>
             <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
                 <i class="bi bi-plus-lg"></i> @I18n.T("添加个人节点")
@@ -37,7 +37,7 @@
                     <tr>
                         <th style="width:36px">
                             <input class="form-check-input" type="checkbox" checked="@AllSelected"
-                                   @onchange="e => ToggleSelectAll((bool)(e.Value ?? false))" title="全选" />
+                                   @onchange="e => ToggleSelectAll((bool)(e.Value ?? false))" title="@I18n.T("全选")" />
                         </th>
                         <SortHeader Label="@I18n.T("状态")" Key="enabled" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
                         <SortHeader Label="@I18n.T("名称")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
@@ -75,7 +75,7 @@
         {
             <pre class="logbox mt-3">@_previewYaml</pre>
         }
-        <div class="small text-secondary mt-2">个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。</div>
+        <div class="small text-secondary mt-2">@I18n.T("个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。", "Personal nodes are included in the full subscription; policy groups control where they appear in Clash. Click \"Build & Publish Now\" to apply.")</div>
     </div>
 </div>
 
@@ -90,21 +90,21 @@
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label class="form-label">分享链接（支持 vless / vmess / trojan / ss / hysteria2 / anytls）</label>
-                        <textarea class="form-control font-monospace" rows="3" @bind="_addLink" placeholder="vless://... 或 vmess://..."></textarea>
+                        <label class="form-label">@I18n.T("分享链接（支持 vless / vmess / trojan / ss / hysteria2 / anytls）", "Share Link (vless / vmess / trojan / ss / hysteria2 / anytls)")</label>
+                        <textarea class="form-control font-monospace" rows="3" @bind="_addLink" placeholder="@I18n.T("vless://... 或 vmess://...", "vless://... or vmess://...")"></textarea>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">自定义名称（可选，留空使用链接备注）</label>
+                        <label class="form-label">@I18n.T("自定义名称（可选，留空使用链接备注）", "Custom Name (optional; uses link remark if empty)")</label>
                         <input type="text" class="form-control" @bind="_addName" />
                     </div>
                     <div class="mb-2">
-                        <label class="form-label">加入的策略组</label>
+                        <label class="form-label">@I18n.T("加入的策略组", "Policy Groups")</label>
                         <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_addPgroups" />
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" @onclick="() => _addOpen = false">@I18n.T("取消")</button>
-                    <button type="button" class="btn btn-primary" @onclick="AddNodeAsync">添加</button>
+                    <button type="button" class="btn btn-primary" @onclick="AddNodeAsync">@I18n.T("添加")</button>
                 </div>
             </div>
         </div>
@@ -117,7 +117,7 @@
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">编辑节点策略组 — @_editNode.Name</h5>
+                    <h5 class="modal-title">@I18n.T("编辑节点策略组", "Edit Node Groups") — @_editNode.Name</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editNode = null"></button>
                 </div>
                 <div class="modal-body">
@@ -138,20 +138,20 @@
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">批量调整策略组（已选 @_selectedKeys.Count 个个人节点）</h5>
+                    <h5 class="modal-title">@(I18n.IsEn ? $"Batch Adjust Policy Groups ({_selectedKeys.Count} nodes)" : $"批量调整策略组（已选 {_selectedKeys.Count} 个个人节点）")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _batchGroupOpen = false"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label class="form-label">调整方式</label>
+                        <label class="form-label">@I18n.T("调整方式", "Mode")</label>
                         <select class="form-select" @bind="_batchMode">
-                            <option value="set_pgroups">覆盖为所选策略组</option>
-                            <option value="add_pgroups">追加所选策略组</option>
-                            <option value="remove_pgroups">从所选策略组移除</option>
+                            <option value="set_pgroups">@I18n.T("覆盖为所选策略组", "Replace with selected groups")</option>
+                            <option value="add_pgroups">@I18n.T("追加所选策略组", "Add selected groups")</option>
+                            <option value="remove_pgroups">@I18n.T("从所选策略组移除", "Remove from selected groups")</option>
                         </select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label">目标策略组</label>
+                        <label class="form-label">@I18n.T("目标策略组", "Target Policy Groups")</label>
                         <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_batchPgroups" />
                     </div>
                 </div>
@@ -166,7 +166,7 @@
 
 <ConfirmModal Show="_delNode is not null"
               Title="@I18n.T("删除")"
-              Message="确定删除该个人节点？"
+              Message="@I18n.T("确定删除该个人节点？", "Delete this personal node?")"
               Danger="true"
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delNode = null" />
@@ -264,14 +264,14 @@
         if (!ok) { Toast.Show(err, true); return; }
         _previewYaml = preview;
         _addOpen = false;
-        Toast.Show("个人节点已添加");
+        Toast.Show(I18n.T("个人节点已添加", "Personal node added"));
         await LoadAsync();
     }
 
     private async Task ToggleAsync(PersonalNodeViewModel n)
     {
         await Data.TogglePersonalNodeAsync(_userId, n.NodeKey, !n.Enabled);
-        Toast.Show(!n.Enabled ? "已启用" : "已停用");
+        Toast.Show(I18n.T(!n.Enabled ? "已启用" : "已停用"));
         await LoadAsync();
     }
 
@@ -287,7 +287,7 @@
         var (ok, err) = await Data.UpdatePersonalNodePolicyGroupsAsync(_userId, _editNode.NodeKey, _editPgroups);
         if (!ok) { Toast.Show(err, true); return; }
         _editNode = null;
-        Toast.Show("策略组已更新");
+        Toast.Show(I18n.T("策略组已更新", "Policy groups updated"));
         await LoadAsync();
     }
 
@@ -296,14 +296,14 @@
         if (_delNode is null) return;
         await Data.DeletePersonalNodeAsync(_userId, _delNode.NodeKey);
         _delNode = null;
-        Toast.Show("已删除");
+        Toast.Show(I18n.T("已删除"));
         await LoadAsync();
     }
 
     private async Task BatchActionAsync(string action)
     {
         var cnt = await Data.BatchPersonalNodesAsync(_userId, _selectedKeys, action);
-        Toast.Show($"已更新 {cnt} 个个人节点");
+        Toast.Show(I18n.IsEn ? $"Updated {cnt} personal nodes" : $"已更新 {cnt} 个个人节点");
         await LoadAsync();
     }
 
@@ -318,12 +318,12 @@
     {
         if (_batchMode == "set_pgroups" && _batchPgroups.Count == 0)
         {
-            Toast.Show("请至少选择一个策略组", true);
+            Toast.Show(I18n.T("请至少选择一个策略组", "Select at least one policy group"), true);
             return;
         }
         var cnt = await Data.BatchPersonalNodesAsync(_userId, _selectedKeys, _batchMode, _batchPgroups);
         _batchGroupOpen = false;
-        Toast.Show($"已更新 {cnt} 个个人节点");
+        Toast.Show(I18n.IsEn ? $"Updated {cnt} personal nodes" : $"已更新 {cnt} 个个人节点");
         await LoadAsync();
     }
 

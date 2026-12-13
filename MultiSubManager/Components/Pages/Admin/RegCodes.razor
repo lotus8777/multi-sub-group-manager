@@ -13,7 +13,7 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div>
                 <h2 class="card-title h5 mb-1">@I18n.T("注册码")</h2>
-                <div class="small text-secondary">注册必须凭有效注册码；没有可用注册码时注册页不提供表单</div>
+                <div class="small text-secondary">@I18n.T("注册必须凭有效注册码；没有可用注册码时注册页不提供表单", "Registration requires a valid code; registration form is hidden when no usable code exists.")</div>
             </div>
             <div class="d-flex gap-2">
                 <button type="button" class="btn btn-outline-secondary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> @I18n.T("刷新")</button>
@@ -37,7 +37,7 @@
                 <tbody>
                     @if (_codes.Count == 0)
                     {
-                        <tr><td colspan="7" class="text-secondary text-center py-3">还没有注册码，点「新增注册码」创建；没有可用注册码时注册页不提供表单</td></tr>
+                        <tr><td colspan="7" class="text-secondary text-center py-3">@I18n.T("还没有注册码，点「新增注册码」创建；没有可用注册码时注册页不提供表单", "No registration codes yet. Click \"Add Reg Code\" to create one.")</td></tr>
                     }
                     else
                     {
@@ -79,20 +79,20 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@(_isEdit ? "编辑注册码" : "新增注册码")</h5>
+                    <h5 class="modal-title">@(_isEdit ? I18n.T("编辑注册码", "Edit Reg Code") : I18n.T("新增注册码"))</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _modalOpen = false"></button>
                 </div>
                 <div class="modal-body">
                     @if (_isEdit)
                     {
-                        <div class="mb-3"><label class="form-label">注册码</label><div><code class="text-break">@_fCode</code></div></div>
+                        <div class="mb-3"><label class="form-label">@I18n.T("注册码")</label><div><code class="text-break">@_fCode</code></div></div>
                     }
                     else
                     {
-                        <div class="mb-3"><label class="form-label">注册码（留空自动生成）</label><input type="text" class="form-control" @bind="_fCode" placeholder="留空则随机生成" autocomplete="off" /></div>
+                        <div class="mb-3"><label class="form-label">@I18n.T("注册码（留空自动生成）", "Code (leave blank to generate)")</label><input type="text" class="form-control" @bind="_fCode" placeholder="@I18n.T("留空则随机生成", "Leave blank for random")" autocomplete="off" /></div>
                     }
-                    <div class="mb-3"><label class="form-label">可用次数（0 = 不限）</label><input type="number" class="form-control" min="0" max="100000" @bind="_fMaxUses" /></div>
-                    <div class="mb-1"><label class="form-label">备注</label><input type="text" class="form-control" maxlength="100" @bind="_fNote" placeholder="可选，例如：给朋友" /></div>
+                    <div class="mb-3"><label class="form-label">@I18n.T("可用次数（0 = 不限）", "Max Uses (0 = unlimited)")</label><input type="number" class="form-control" min="0" max="100000" @bind="_fMaxUses" /></div>
+                    <div class="mb-1"><label class="form-label">@I18n.T("备注")</label><input type="text" class="form-control" maxlength="100" @bind="_fNote" placeholder="@I18n.T("可选，例如：给朋友", "Optional note")" /></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" @onclick="() => _modalOpen = false">@I18n.T("取消")</button>
@@ -105,7 +105,7 @@
 
 <ConfirmModal Show="_delCode is not null"
               Title="@I18n.T("删除")"
-              Message="@($"确定删除注册码 {_delCode?.Code}？已经用它注册的账号不受影响。")"
+              Message="@(I18n.IsEn ? $"Delete registration code \"{_delCode?.Code}\"? Existing accounts are unaffected." : $"确定删除注册码 {_delCode?.Code}？已经用它注册的账号不受影响。")"
               Danger="true"
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delCode = null" />
@@ -153,20 +153,20 @@
     {
         if (_fMaxUses is < 0 or > 100000)
         {
-            Toast.Show("可用次数必须是 0–100000 的整数", true);
+            Toast.Show(I18n.T("可用次数必须是 0–100000 的整数", "Max uses must be 0–100000"), true);
             return;
         }
         if (_isEdit)
         {
             var (ok, err) = await Data.UpdateRegCodeAsync(_fCode, _fMaxUses, _fNote, _actor);
             if (!ok) { Toast.Show(err, true); return; }
-            Toast.Show("已保存");
+            Toast.Show(I18n.T("已保存"));
         }
         else
         {
             var (ok, err, code) = await Data.AddRegCodeAsync(_fCode, _fMaxUses, _fNote, _actor);
             if (!ok) { Toast.Show(err, true); return; }
-            Toast.Show($"已新增注册码：{code}");
+            Toast.Show(I18n.IsEn ? $"Added code: {code}" : $"已新增注册码：{code}");
         }
         _modalOpen = false;
         await LoadAsync();
@@ -175,7 +175,7 @@
     private async Task ToggleAsync(RegCodeViewModel c)
     {
         var (ok, err) = await Data.ToggleRegCodeAsync(c.Code, !c.Enabled, _actor);
-        if (ok) { Toast.Show(!c.Enabled ? "已启用" : "已停用"); await LoadAsync(); }
+        if (ok) { Toast.Show(I18n.T(!c.Enabled ? "已启用" : "已停用")); await LoadAsync(); }
         else Toast.Show(err, true);
     }
 
@@ -184,7 +184,7 @@
         if (_delCode is null) return;
         var (ok, err) = await Data.DeleteRegCodeAsync(_delCode.Code, _actor);
         _delCode = null;
-        if (ok) { Toast.Show("已删除"); await LoadAsync(); }
+        if (ok) { Toast.Show(I18n.T("已删除")); await LoadAsync(); }
         else Toast.Show(err, true);
     }
 

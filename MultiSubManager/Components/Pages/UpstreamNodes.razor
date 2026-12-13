@@ -14,7 +14,7 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div>
                 <h2 class="card-title h5 mb-1">@I18n.T("机场节点") <small class="text-secondary fw-normal">@I18n.T("搜索、停用、批量分配策略组；改完需发布生效")</small></h2>
-                <div class="impact-note"><i class="bi bi-diagram-2" aria-hidden="true"></i><span>来自「机场来源」快照，支持多选批量启用/停用/分配策略组，变更将在下次构建发布后写入订阅</span></div>
+                <div class="impact-note"><i class="bi bi-diagram-2" aria-hidden="true"></i><span>@I18n.T("来自「机场来源」快照，支持多选批量启用/停用/分配策略组，变更将在下次构建发布后写入订阅", "From airport snapshots. Multi-select to batch enable/disable or assign policy groups; publish to apply.")</span></div>
             </div>
             <button type="button" class="btn btn-outline-secondary" @onclick="LoadAsync">
                 <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @I18n.T("刷新列表")
@@ -22,33 +22,40 @@
         </div>
 
         <div class="d-flex flex-wrap gap-2 mb-2">
-            <select class="form-select" style="width:auto" @bind="_srcFilter" aria-label="按来源筛选">
-                <option value="all">全部来源</option>
+            <select class="form-select" style="width:auto" @bind="_srcFilter" aria-label="Filter by source">
+                <option value="all">@I18n.T("全部来源", "All Sources")</option>
                 @foreach (var kv in SourceCounts)
                 {
-                    <option value="@kv.Tag">@kv.Tag（@kv.Count）</option>
+                    <option value="@kv.Tag">@kv.Tag (@kv.Count)</option>
                 }
             </select>
-            <select class="form-select" style="width:auto" @bind="_countryFilter" aria-label="按国家筛选">
-                <option value="all">全部国家</option>
+            <select class="form-select" style="width:auto" @bind="_countryFilter" aria-label="Filter by country">
+                <option value="all">@I18n.T("全部国家", "All Countries")</option>
                 @foreach (var kv in CountryCounts)
                 {
-                    <option value="@kv.Code">@RegionDetector.CountryLabel(kv.Code)（@kv.Count）</option>
+                    <option value="@kv.Code">@RegionDetector.CountryLabel(kv.Code) (@kv.Count)</option>
                 }
             </select>
             <input class="form-control" style="flex:1;min-width:240px"
-                   placeholder="搜索：名称 / 服务器 / 协议 / 来源，例如 日本、洛杉矶、vless"
+                   placeholder="@I18n.T("搜索：名称 / 服务器 / 协议 / 来源，例如 日本、洛杉矶、vless", "Search: name / server / protocol / source...")"
                    @bind="_keyword" @bind:event="oninput" />
-            <select class="form-select" style="width:auto" @bind="_statusFilter" aria-label="按状态筛选">
-                <option value="all">全部节点</option>
-                <option value="enabled">仅已启用</option>
-                <option value="disabled">仅已停用</option>
-                <option value="modified">仅已修改</option>
+            <select class="form-select" style="width:auto" @bind="_statusFilter" aria-label="Filter by status">
+                <option value="all">@I18n.T("全部节点", "All Nodes")</option>
+                <option value="enabled">@I18n.T("仅已启用", "Enabled Only")</option>
+                <option value="disabled">@I18n.T("仅已停用", "Disabled Only")</option>
+                <option value="modified">@I18n.T("仅已修改", "Modified Only")</option>
             </select>
         </div>
 
         <div class="small text-secondary mb-2">
-            共 @_nodes.Count 个节点 · 已停用 @_nodes.Count(n => !n.Enabled) 个 · 已修改 @_nodes.Count(n => n.Overridden) 个 · 快照 @_stats.Snapshots 个订阅源 / @_stats.Raw 条原始记录（其中香港 @_stats.Hk 个、广告词 @_stats.BadWord 个、重复 @_stats.Dup 个）
+            @if (I18n.IsEn)
+            {
+                <span>Total @_nodes.Count nodes · Disabled @_nodes.Count(n => !n.Enabled) · Modified @_nodes.Count(n => n.Overridden) · Snapshots @_stats.Snapshots sources / @_stats.Raw raw (@_stats.Hk HK, @_stats.BadWord filtered, @_stats.Dup duplicates)</span>
+            }
+            else
+            {
+                <span>共 @_nodes.Count 个节点 · 已停用 @_nodes.Count(n => !n.Enabled) 个 · 已修改 @_nodes.Count(n => n.Overridden) 个 · 快照 @_stats.Snapshots 个订阅源 / @_stats.Raw 条原始记录（其中香港 @_stats.Hk 个、广告词 @_stats.BadWord 个、重复 @_stats.Dup 个）</span>
+            }
         </div>
 
         @if (_selectedIds.Count > 0)
@@ -80,7 +87,7 @@
                     <tr>
                         <th style="width:36px">
                             <input class="form-check-input" type="checkbox" checked="@AllFilteredSelected"
-                                   @onchange="e => ToggleSelectAllFiltered((bool)(e.Value ?? false))" title="全选当前筛选" />
+                                   @onchange="e => ToggleSelectAllFiltered((bool)(e.Value ?? false))" title="@I18n.T("全选当前筛选")" />
                         </th>
                         <SortHeader Label="@I18n.T("状态")" Key="enabled" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
                         <SortHeader Label="@I18n.T("名称")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
@@ -109,15 +116,15 @@
                                 <strong>@n.Name</strong>
                                 @if (n.Overridden)
                                 {
-                                    <span class="badge badge-warn ms-1">已修改</span>
+                                    <span class="badge badge-warn ms-1">@I18n.T("已修改")</span>
                                 }
                             </td>
                             <td><code>@n.Protocol</code></td>
                             <td>
-                                @dispReg
+                                @(string.IsNullOrEmpty(n.Region) ? I18n.T("全量") : n.Region)
                                 @if (n.Overridden && !string.IsNullOrEmpty(n.AutoRegion))
                                 {
-                                    <span class="text-secondary small"> (自动:@n.AutoRegion)</span>
+                                    <span class="text-secondary small"> (@I18n.T("自动", "Auto"):@n.AutoRegion)</span>
                                 }
                             </td>
                             <td><PolicyGroupChips Groups="@n.PolicyGroups" CountryGroups="@_countryGroups" Title="@n.Name" /></td>
@@ -138,27 +145,29 @@
 
         @if (FilteredNodes.Count == 0)
         {
-            <div class="small text-secondary py-3 text-center">没有匹配的节点，换个关键字试试。</div>
+            <div class="small text-secondary py-3 text-center">@I18n.T("没有匹配的节点，换个关键字试试。", "No matching nodes found.")</div>
         }
-        <div class="small text-secondary mt-2">节点状态与策略组修改保存在覆盖规则中，点击「立即构建并发布订阅」后写入最终订阅。</div>
+        <div class="small text-secondary mt-2">@I18n.T("节点状态与策略组修改保存在覆盖规则中，点击「立即构建并发布订阅」后写入最终订阅。", "Node status and group overrides are stored until you click \"Build & Publish Now\".")</div>
     </div>
 </div>
 
 @if (_editNode is not null)
 {
-    var info = $"名称：{_editNode.Name}\n协议：{_editNode.Protocol}\n服务器：{_editNode.Server}\n端口：{_editNode.Port}\n来源：{_editNode.Tag}";
+    var info = I18n.IsEn
+        ? $"Name: {_editNode.Name}\nProtocol: {_editNode.Protocol}\nServer: {_editNode.Server}\nPort: {_editNode.Port}\nSource: {_editNode.Tag}"
+        : $"名称：{_editNode.Name}\n协议：{_editNode.Protocol}\n服务器：{_editNode.Server}\n端口：{_editNode.Port}\n来源：{_editNode.Tag}";
     <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">编辑节点 — @_editNode.Name</h5>
+                    <h5 class="modal-title">@I18n.T("编辑节点", "Edit Node") — @_editNode.Name</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editNode = null"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="small text-secondary mb-2">影响链路：机场来源（@_editNode.Tag）→ 当前节点 → 策略组 → 订阅发布</div>
-                    <div class="mb-3"><label class="form-label">节点信息</label><pre class="logbox mb-0">@info</pre></div>
+                    <div class="small text-secondary mb-2">@(I18n.IsEn ? $"Pipeline: Source ({_editNode.Tag}) -> Node -> Policy Groups -> Publish" : $"影响链路：机场来源（{_editNode.Tag}）→ 当前节点 → 策略组 → 订阅发布")</div>
+                    <div class="mb-3"><label class="form-label">@I18n.T("节点信息", "Node Details")</label><pre class="logbox mb-0">@info</pre></div>
                     <div class="mb-2">
-                        <label class="form-label">加入的策略组（清空 = 不加入任何组）</label>
+                        <label class="form-label">@I18n.T("加入的策略组（清空 = 不加入任何组）", "Policy Groups (clear = none)")</label>
                         <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_editPgroups" />
                     </div>
                 </div>
@@ -177,21 +186,21 @@
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">批量分配策略组（已选 @_selectedIds.Count 个机场节点）</h5>
+                    <h5 class="modal-title">@(I18n.IsEn ? $"Batch Assign Policy Groups ({_selectedIds.Count} nodes)" : $"批量分配策略组（已选 {_selectedIds.Count} 个机场节点）")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _batchGroupOpen = false"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="small text-secondary mb-3">修改后保存在节点覆盖规则中，需点击「立即构建并发布订阅」写入最终订阅。</div>
+                    <div class="small text-secondary mb-3">@I18n.T("修改后保存在节点覆盖规则中，需点击「立即构建并发布订阅」写入最终订阅。", "Saved as node overrides; click \"Build & Publish Now\" to apply.")</div>
                     <div class="mb-3">
-                        <label class="form-label">操作方式</label>
+                        <label class="form-label">@I18n.T("操作方式", "Mode")</label>
                         <select class="form-select" @bind="_batchMode">
-                            <option value="set_pgroups">覆盖为所选策略组</option>
-                            <option value="add_pgroups">追加所选策略组</option>
-                            <option value="remove_pgroups">从所选策略组移除</option>
+                            <option value="set_pgroups">@I18n.T("覆盖为所选策略组", "Replace with selected groups")</option>
+                            <option value="add_pgroups">@I18n.T("追加所选策略组", "Add selected groups")</option>
+                            <option value="remove_pgroups">@I18n.T("从所选策略组移除", "Remove from selected groups")</option>
                         </select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label">目标策略组</label>
+                        <label class="form-label">@I18n.T("目标策略组", "Target Policy Groups")</label>
                         <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_batchPgroups" />
                     </div>
                 </div>
@@ -206,7 +215,7 @@
 
 <ConfirmModal Show="_confirmBatchReset"
               Title="@I18n.T("恢复默认")"
-              Message="@($"确定将选中的 {_selectedIds.Count} 个节点恢复为默认状态与策略组？")"
+              Message="@(I18n.IsEn ? $"Reset {_selectedIds.Count} selected nodes to default status and policy groups?" : $"确定将选中的 {_selectedIds.Count} 个节点恢复为默认状态与策略组？")"
               OnConfirm="ConfirmBatchResetAsync"
               OnCancel="() => _confirmBatchReset = false" />
 
@@ -334,7 +343,7 @@
     private async Task ToggleEnabledAsync(UpstreamNodeDto n, bool enabled)
     {
         var (ok, err) = await Data.SetUpstreamOverrideAsync(_userId, n.Id, enabled, null);
-        if (ok) { Toast.Show(enabled ? "已启用" : "已停用"); await LoadAsync(); }
+        if (ok) { Toast.Show(I18n.T(enabled ? "已启用" : "已停用")); await LoadAsync(); }
         else Toast.Show(err, true);
     }
 
@@ -350,7 +359,7 @@
         var (ok, err) = await Data.SetUpstreamOverrideAsync(_userId, _editNode.Id, null, _editPgroups);
         if (ok)
         {
-            Toast.Show(_editPgroups.Count > 0 ? "策略组已更新" : "已移出全部策略组");
+            Toast.Show(_editPgroups.Count > 0 ? I18n.T("策略组已更新", "Policy groups updated") : I18n.T("已移出全部策略组", "Removed from all policy groups"));
             _editNode = null;
             await LoadAsync();
         }
@@ -360,7 +369,7 @@
     private async Task BatchActionAsync(string action)
     {
         var cnt = await Data.BatchUpstreamOverridesAsync(_userId, _selectedIds, action);
-        Toast.Show($"已更新 {cnt} 个节点");
+        Toast.Show(I18n.IsEn ? $"Updated {cnt} nodes" : $"已更新 {cnt} 个节点");
         await LoadAsync();
     }
 
@@ -381,7 +390,7 @@
     {
         var cnt = await Data.BatchUpstreamOverridesAsync(_userId, _selectedIds, _batchMode, _batchPgroups);
         _batchGroupOpen = false;
-        Toast.Show($"已更新 {cnt} 个节点");
+        Toast.Show(I18n.IsEn ? $"Updated {cnt} nodes" : $"已更新 {cnt} 个节点");
         await LoadAsync();
     }
 

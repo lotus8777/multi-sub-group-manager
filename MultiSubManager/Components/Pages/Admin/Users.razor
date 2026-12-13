@@ -11,7 +11,7 @@
 
 <div class="card mb-3">
     <div class="card-body">
-        <h2 class="card-title h5 mb-3">已注册账号</h2>
+        <h2 class="card-title h5 mb-3">@I18n.T("已注册账号", "Registered Accounts")</h2>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead>
@@ -26,7 +26,7 @@
                 <tbody>
                     @if (_users.Count == 0)
                     {
-                        <tr><td colspan="5" class="text-secondary text-center py-3">暂无注册账号</td></tr>
+                        <tr><td colspan="5" class="text-secondary text-center py-3">@I18n.T("暂无注册账号", "No accounts found")</td></tr>
                     }
                     else
                     {
@@ -85,7 +85,7 @@
 
 <ConfirmModal Show="_delUser is not null"
               Title="@I18n.T("删除")"
-              Message="@($"确定删除账号「{_delUser?.Username}」？")"
+              Message="@(I18n.IsEn ? $"Delete account \"{_delUser?.Username}\"?" : $"确定删除账号「{_delUser?.Username}」？")"
               Danger="true"
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delUser = null" />
@@ -131,7 +131,7 @@
     private async Task ToggleDisabledAsync(AdminUserViewModel u)
     {
         var (ok, err) = await Data.ToggleUserDisabledAsync(u.Id, !u.IsDisabled, _actor);
-        if (ok) { Toast.Show(!u.IsDisabled ? "已禁用" : "已启用"); await LoadAsync(); }
+        if (ok) { Toast.Show(I18n.T(!u.IsDisabled ? "已禁用" : "已启用")); await LoadAsync(); }
         else Toast.Show(err, true);
     }
 
@@ -140,7 +140,7 @@
         if (_delUser is null) return;
         var (ok, err) = await Auth.DeleteUserAsync(_delUser.Id, _actor, "delete_account_admin");
         _delUser = null;
-        if (ok) { Toast.Show("已删除"); await LoadAsync(); }
+        if (ok) { Toast.Show(I18n.T("已删除")); await LoadAsync(); }
         else Toast.Show(err, true);
     }
 

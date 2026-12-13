@@ -47,7 +47,7 @@
                 </div>
             </div>
             <div class="row g-3 align-items-center">
-                <div class="col-sm-3 text-secondary">密码</div>
+                <div class="col-sm-3 text-secondary">@I18n.T("密码")</div>
                 <div class="col-sm-9">
                     <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => _showPwModal = true">
                         <i class="bi bi-lock"></i> @I18n.T("修改密码")
@@ -60,10 +60,10 @@
     <div class="card mb-3" style="border-color:var(--console-err-border)">
         <div class="card-body">
             <h2 class="card-title h5 text-danger mb-2">@I18n.T("删除账号")</h2>
-            <p class="text-secondary mb-3">删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。</p>
+            <p class="text-secondary mb-3">@I18n.T("删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。", "Deleting your account permanently erases your subscription links, sources, nodes, groups, rules, and build logs.")</p>
             @if (_acc.IsAdmin)
             {
-                <span class="text-secondary">管理员账号不能删除。</span>
+                <span class="text-secondary">@I18n.T("管理员账号不能删除。", "Admin accounts cannot be deleted.")</span>
             }
             else
             {
@@ -80,7 +80,7 @@
 
 @if (_showDelModal && _acc is not null)
 {
-    var phrase = $"我确定要删除账号{_acc.Username}";
+    var phrase = I18n.IsEn ? $"DELETE {_acc.Username}" : $"我确定要删除账号{_acc.Username}";
     <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
         <div class="modal-dialog">
             <div class="modal-content">
@@ -89,9 +89,9 @@
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _showDelModal = false"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="alert alert-danger py-2">此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。</div>
+                    <div class="alert alert-danger py-2">@I18n.T("此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。", "This cannot be undone: all your subscription links, sources, nodes, groups, rules, and build logs will be deleted.")</div>
                     <div class="mb-2">
-                        <label class="form-label">请输入「@phrase」确认删除</label>
+                        <label class="form-label">@(I18n.IsEn ? $"Type \"{phrase}\" to confirm" : $"请输入「{phrase}」确认删除")</label>
                         <input type="text" class="form-control" @bind="_delConfirmInput" placeholder="@phrase" autocomplete="off" />
                     </div>
                 </div>
@@ -125,15 +125,15 @@
     private async Task DeleteMyAccountAsync()
     {
         if (_acc is null) return;
-        var phrase = $"我确定要删除账号{_acc.Username}";
-        if (_delConfirmInput.Trim() != phrase)
+        var expected = I18n.IsEn ? $"DELETE {_acc.Username}" : $"我确定要删除账号{_acc.Username}";
+        if (_delConfirmInput.Trim() != expected)
         {
-            Toast.Show("确认文字不正确", true);
+            Toast.Show(I18n.T("确认文字不正确", "Confirmation text does not match"), true);
             return;
         }
         var (ok, err) = await Auth.DeleteUserAsync(_userId, _acc.Username, "delete_account_self");
         if (!ok) { Toast.Show(err, true); return; }
-        Toast.Show("账号已删除");
+        Toast.Show(I18n.T("账号已删除", "Account deleted"));
         Nav.NavigateTo("login", forceLoad: true);
     }
 

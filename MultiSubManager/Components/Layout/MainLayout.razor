@@ -48,7 +48,7 @@
     <div class="app-workspace">
         <header class="app-topbar">
             <div class="topbar-left">
-                <button type="button" class="circle-btn d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#mobileNavDrawer" aria-controls="mobileNavDrawer" aria-label="打开导航菜单">
+                <button type="button" class="circle-btn d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#mobileNavDrawer" aria-controls="mobileNavDrawer" aria-label="@I18n.T("打开导航菜单", "Open menu")">
                     <i class="bi bi-list" aria-hidden="true"></i>
                 </button>
                 <h1 class="topbar-page-title">@I18n.T(CurrentTitle)</h1>
@@ -57,7 +57,7 @@
                 <button type="button" class="circle-btn" @onclick="I18n.ToggleAsync" title="Language / 语言" aria-label="Language">
                     <span>@(I18n.IsEn ? "中" : "EN")</span>
                 </button>
-                <button type="button" class="circle-btn" @onclick="Theme.CycleAsync" title="主题：自动 / 浅色 / 深色（点击切换）" aria-label="Theme">
+                <button type="button" class="circle-btn" @onclick="Theme.CycleAsync" title="@I18n.T("主题：自动 / 浅色 / 深色（点击切换）", "Theme: Auto / Light / Dark")" aria-label="Theme">
                     @if (Theme.CurrentMode == "light")
                     {
                         <i class="bi bi-sun" aria-hidden="true"></i>
@@ -72,7 +72,7 @@
                     }
                 </button>
                 <div class="dropdown">
-                    <button type="button" class="circle-btn user-btn" data-bs-toggle="dropdown" aria-expanded="false" title="用户菜单" aria-label="用户菜单">
+                    <button type="button" class="circle-btn user-btn" data-bs-toggle="dropdown" aria-expanded="false" title="@I18n.T("用户菜单", "Account Menu")" aria-label="@I18n.T("用户菜单", "Account Menu")">
                         <i class="bi bi-person" aria-hidden="true"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end">

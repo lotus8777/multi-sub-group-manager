@@ -179,7 +179,7 @@
                                 <ul class="dropdown-menu">
                                     @foreach (var imp in s.Imports)
                                     {
-                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @imp.Name</button></li>
+                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @I18n.T(imp.Name)</button></li>
                                     }
                                 </ul>
                             </div>
@@ -193,20 +193,20 @@
                                 <ul class="dropdown-menu">
                                     @foreach (var imp in s.Imports)
                                     {
-                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @imp.Name</button></li>
+                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @I18n.T(imp.Name)</button></li>
                                     }
                                     @if (!string.IsNullOrEmpty(s.ImportNote))
                                     {
                                         <li><hr class="dropdown-divider" /></li>
-                                        <li><span class="dropdown-item-text small text-secondary" style="white-space:normal;max-width:240px">@s.ImportNote</span></li>
+                                        <li><span class="dropdown-item-text small text-secondary" style="white-space:normal;max-width:240px">@I18n.T(s.ImportNote)</span></li>
                                     }
                                 </ul>
                             </div>
                         }
                     </div>
                 </div>
-                <button type="button" class="sub-qr-btn" @onclick="() => OpenQr(s)" title="点击放大二维码" aria-label="点击放大二维码">
-                    <img src="@s.QrDataUri" alt="订阅二维码" />
+                <button type="button" class="sub-qr-btn" @onclick="() => OpenQr(s)" title="@I18n.T("点击放大二维码", "Zoom QR code")" aria-label="@I18n.T("点击放大二维码", "Zoom QR code")">
+                    <img src="@s.QrDataUri" alt="QR Code" />
                 </button>
             </div>
         }
@@ -261,11 +261,11 @@
                 </div>
                 <div class="modal-body text-center">
                     <div class="btn-group btn-group-sm mb-3" role="group">
-                        <button type="button" class="btn @(!_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = false">HTTPS 订阅链接</button>
-                        <button type="button" class="btn @(_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = true">@_qrModalSub.SchemeLabel</button>
+                        <button type="button" class="btn @(!_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = false">@I18n.T("HTTPS 订阅链接", "HTTPS URL")</button>
+                        <button type="button" class="btn @(_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = true">@I18n.T(_qrModalSub.SchemeLabel)</button>
                     </div>
                     <div>
-                        <img class="qr-modal-img" src="@(_qrShowScheme ? _qrModalSub.SchemeQrDataUri : _qrModalSub.QrDataUri)" alt="订阅二维码" />
+                        <img class="qr-modal-img" src="@(_qrShowScheme ? _qrModalSub.SchemeQrDataUri : _qrModalSub.QrDataUri)" alt="QR Code" />
                     </div>
                     @{
                         var curText = _qrShowScheme ? _qrModalSub.SchemeUrl : _qrModalSub.Url;
@@ -273,10 +273,10 @@
                     <div class="mt-3"><code class="text-break small d-block p-2 border">@curText</code></div>
                     <div class="mt-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CopyAsync(curText)">
-                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制当前链接
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> @I18n.T("复制当前链接", "Copy Link")
                         </button>
                     </div>
-                    <div class="small text-secondary mt-2">打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。</div>
+                    <div class="small text-secondary mt-2">@I18n.T("打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。", "Scan with your client to import. This QR code contains your subscription token; keep it private.")</div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-primary" @onclick="() => _qrModalSub = null">@I18n.T("关闭")</button>
@@ -292,14 +292,14 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@_errDetail.Name — 拉取异常详情</h5>
+                    <h5 class="modal-title">@_errDetail.Name — @I18n.T("拉取异常详情", "Fetch Error Details")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errDetail = null"></button>
                 </div>
                 <div class="modal-body">
                     <div class="alert alert-danger py-2 text-break mb-3">@_errDetail.Error</div>
-                    <div class="small mb-2"><strong>最近尝试：</strong>@(_errDetail.TimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
-                    <div class="small mb-2"><strong>最后成功时间：</strong>@(_errDetail.LastOkTimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
-                    <div class="small text-secondary"><strong>当前兜底状态：</strong>@(_errDetail.Count is not null ? $"{_errDetail.Count} 个节点（旧快照兜底中）" : "无旧快照")</div>
+                    <div class="small mb-2"><strong>@I18n.T("最近尝试：", "Last Attempt: ")</strong>@(_errDetail.TimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small mb-2"><strong>@I18n.T("最后成功时间：", "Last OK: ")</strong>@(_errDetail.LastOkTimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small text-secondary"><strong>@I18n.T("当前兜底状态：", "Fallback: ")</strong>@(_errDetail.Count is not null ? (I18n.IsEn ? $"{_errDetail.Count} nodes (previous snapshot kept)" : $"{_errDetail.Count} 个节点（旧快照兜底中）") : I18n.T("无旧快照", "No previous snapshot"))</div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-primary" @onclick="() => _errDetail = null">@I18n.T("关闭")</button>
@@ -311,7 +311,7 @@
 
 <ConfirmModal Show="_showResetConfirm"
               Title="@I18n.T("重置订阅链接")"
-              Message="确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。"
+              Message="@I18n.T("确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。", "Reset your subscription links? Old URLs will stop working immediately and all clients must re-import.")"
               Danger="true"
               Busy="_resetting"
               OnConfirm="ResetTokenAsync"
@@ -528,9 +528,9 @@
         {
             var (ok, count, err) = await Builder.FetchOneSourceAsync(_userId, f.SourceKey, _isAdmin);
             if (ok)
-                Toast.Show($"「{f.Name}」已拉取 {count} 个节点，构建后发布到订阅");
+                Toast.Show(I18n.IsEn ? $"Fetched {count} nodes from \"{f.Name}\"; build to publish." : $"「{f.Name}」已拉取 {count} 个节点，构建后发布到订阅");
             else
-                Toast.Show($"「{f.Name}」拉取失败：{err}", true);
+                Toast.Show(I18n.IsEn ? $"Failed to fetch \"{f.Name}\": {err}" : $"「{f.Name}」拉取失败：{err}", true);
             await LoadAsync();
         }
         finally
