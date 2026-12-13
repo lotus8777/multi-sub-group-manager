@@ -1,0 +1,20 @@
+@inject ToastService Toast
+@implements IDisposable
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index:1090">
+    @foreach (var m in Toast.Messages)
+    {
+        <div class="toast show align-items-center @(m.IsError ? "text-bg-danger" : "text-bg-success") border-0 mb-2" role="alert" aria-live="assertive" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body">@m.Text</div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" aria-label="Close" @onclick="() => Toast.Dismiss(m.Id)"></button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    protected override void OnInitialized() => Toast.OnChange += HandleChange;
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Toast.OnChange -= HandleChange;
+}

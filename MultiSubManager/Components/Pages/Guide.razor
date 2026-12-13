@@ -1,0 +1,145 @@
+@page "/guide"
+@layout EmptyLayout
+@attribute [AllowAnonymous]
+
+<PageTitle>使用说明 · 多订阅分组分流系统</PageTitle>
+
+<header class="guide-topbar">
+    <div class="guide-topbar-inner">
+        <a class="guide-brand" href="subs">
+            <span class="guide-brand-icon"><i class="bi bi-book" aria-hidden="true"></i></span>
+            <span><span class="lang-zh">多订阅分组分流系统 · 使用说明</span><span class="lang-en" style="display:none">Multi-Subscription Group Routing · Guide</span></span>
+        </a>
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="circle-btn" onclick="var m=panelInterop.cycleTheme();var ti=document.getElementById('guideThemeIco');if(ti)ti.innerHTML=m==='auto'?'A':m==='light'?'<i class=&quot;bi bi-sun&quot;></i>':'<i class=&quot;bi bi-moon&quot;></i>';" aria-label="Theme">
+                <span id="guideThemeIco">A</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" onclick="toggleGuideLang()">
+                <i class="bi bi-translate" aria-hidden="true"></i><span id="guideLangLbl">EN</span>
+            </button>
+            <a class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" href="subs">
+                <i class="bi bi-house" aria-hidden="true"></i> <span class="lang-zh">返回首页</span><span class="lang-en" style="display:none">Home</span>
+            </a>
+        </div>
+    </div>
+</header>
+
+<div class="guide-shell">
+    <aside class="guide-toc" aria-label="目录">
+        <div class="guide-toc-title"><span class="lang-zh">目录导航</span><span class="lang-en" style="display:none">Contents</span></div>
+        <a class="guide-toc-link" href="guide#g-about"><i class="bi bi-info-circle"></i><span class="lang-zh">这是什么</span><span class="lang-en" style="display:none">Overview</span></a>
+        <a class="guide-toc-link" href="guide#g-start"><i class="bi bi-rocket-takeoff"></i><span class="lang-zh">快速开始</span><span class="lang-en" style="display:none">Quick Start</span></a>
+        <a class="guide-toc-link" href="guide#g-pages"><i class="bi bi-grid"></i><span class="lang-zh">各页面说明</span><span class="lang-en" style="display:none">Pages</span></a>
+        <a class="guide-toc-link" href="guide#g-clients"><i class="bi bi-phone"></i><span class="lang-zh">客户端导入</span><span class="lang-en" style="display:none">Clients</span></a>
+        <a class="guide-toc-link" href="guide#g-updates"><i class="bi bi-arrow-repeat"></i><span class="lang-zh">更新机制</span><span class="lang-en" style="display:none">Updates</span></a>
+        <a class="guide-toc-link" href="guide#g-security"><i class="bi bi-shield-lock"></i><span class="lang-zh">安全说明</span><span class="lang-en" style="display:none">Security</span></a>
+        <a class="guide-toc-link" href="guide#g-faq"><i class="bi bi-question-circle"></i><span class="lang-zh">常见问题</span><span class="lang-en" style="display:none">FAQ</span></a>
+        <a class="guide-toc-link" href="guide#g-contact"><i class="bi bi-chat-dots"></i><span class="lang-zh">联系管理员</span><span class="lang-en" style="display:none">Contact</span></a>
+    </aside>
+
+    <main class="guide-content">
+        <div class="lang-zh">
+            <section id="g-about" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-info-circle"></i></span> 这是什么</h2>
+                <p class="mb-0">把多个机场订阅和零散的个人节点合并成<b>一份</b>订阅，统一分组和分流规则，生成 Clash、V2Ray、Shadowrocket 三种格式。客户端只需要导入一份链接，就能用到全部节点，并按服务（Google、Meta、Claude、Apple、AI、YouTube 等）自动分流。</p>
+            </div></section>
+            <section id="g-start" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-rocket-takeoff"></i></span> 快速开始（5 步）</h2>
+                <ol class="guide-steps">
+                    <li><span class="step-num">1</span><div><b>注册</b>：在注册页填写用户名、密码和邮箱（邮箱用于找回密码，若配置了邮件服务，注册后会收到一封验证邮件）。</div></li>
+                    <li><span class="step-num">2</span><div><b>添加订阅</b>：进入「机场来源」，点「添加订阅」或使用批量添加，粘贴你的机场订阅链接并保存。</div></li>
+                    <li><span class="step-num">3</span><div><b>构建</b>：回到「运营总览」，点「立即构建并发布订阅」，等构建完成（可在「发布记录」看进度）。</div></li>
+                    <li><span class="step-num">4</span><div><b>复制或扫码</b>：在「HTTPS 订阅地址」里点击复制对应格式的链接，或直接扫码 / 一键导入。</div></li>
+                    <li><span class="step-num">5</span><div><b>导入客户端</b>：把链接粘贴到 Clash / Shadowrocket 等客户端的订阅（配置）里并更新，选好节点即可使用。</div></li>
+                </ol>
+                <div class="guide-callout"><i class="bi bi-lightbulb text-primary flex-shrink-0 mt-1"></i><span>没有机场订阅也可以只用「个人节点」：粘贴节点分享链接（<code>ss://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code>hysteria2://</code>、<code>anytls://</code>）添加，然后构建。</span></div>
+            </div></section>
+            <section id="g-pages" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-grid"></i></span> 各页面说明</h2>
+                <ul class="guide-list">
+                    <li><b>运营总览</b>：健康 KPI 概览、拉取异常提示、三条订阅链接（Clash / V2Ray / Shadowrocket，复制/扫码/一键导入）、构建按钮、推荐客户端列表。</li>
+                    <li><b>机场来源</b>：管理机场订阅源——单个/批量添加、编辑、启用/停用；「拉取」可立即重新拉取节点；编辑时可勾选该订阅节点加入哪些策略组。</li>
+                    <li><b>个人节点</b>：粘贴分享链接添加零散节点，支持批量启停与批量分配策略组。</li>
+                    <li><b>机场节点</b>：查看全部上游节点，按来源/国家/关键词/状态筛选和搜索；可批量启用/停用或调整策略组。改完记得重新构建。</li>
+                    <li><b>策略组管理</b>：公共组是模板，新用户注册时自动获得一份；私有组只有自己可见。所有国家组在界面上合并显示为一个「国家分组」。</li>
+                    <li><b>内置分流规则</b>：系统预置 71 条分流规则，可修改目标策略组或恢复默认。</li>
+                    <li><b>个人分流规则</b>：添加你自己的规则，优先级高于内置规则。</li>
+                    <li><b>发布记录</b>：每次构建的记录（手动/自动）和详情，保留最近 30 天。</li>
+                </ul>
+            </div></section>
+            <section id="g-clients" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-phone"></i></span> 客户端导入</h2>
+                <ul class="guide-list">
+                    <li><b>Clash 系列</b>（Clash Verge、FlClash、Clash Meta 等）：配置 → 新建 → 粘贴 Clash 订阅链接 → 更新（或直接点「一键导入」）。</li>
+                    <li><b>Shadowrocket（小火箭）</b>：首页右上角 + → 类型选 Subscribe → 粘贴 Shadowrocket 链接（或扫码导入）。</li>
+                    <li><b>V2Ray 系列</b>（v2rayNG、v2rayN 等）：订阅 → 添加订阅链接 → 更新订阅。</li>
+                </ul>
+            </div></section>
+            <section id="g-updates" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-arrow-repeat"></i></span> 更新机制</h2>
+                <ul class="guide-list">
+                    <li>系统每 6 小时自动拉取全部已启用订阅并重新构建，订阅链接保持不变。</li>
+                    <li>手动修改订阅、节点、分组或规则后，请点击「立即构建并发布订阅」使其生效。</li>
+                </ul>
+            </div></section>
+            <section id="g-security" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-shield-lock"></i></span> 安全说明</h2>
+                <ul class="guide-list">
+                    <li><b>订阅凭证保护</b>：32 位随机 Token；怀疑泄露可随时在总览页点「重置订阅链接」。</li>
+                    <li><b>密码与限流</b>：PBKDF2-SHA256（600,000 次迭代）存储；登录/注册带验证码与 15 分钟防爆破锁定。</li>
+                    <li><b>数据隔离</b>：不同用户的数据在数据库中按 Owner 完全隔离。</li>
+                </ul>
+            </div></section>
+            <section id="g-faq" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-question-circle"></i></span> 常见问题</h2>
+                <ul class="guide-list">
+                    <li><b>修改后没生效</b>：点击「立即构建并发布订阅」，然后在客户端更新订阅。</li>
+                    <li><b>某网站打不开</b>：在「个人分流规则」添加一条规则，重新构建后更新订阅。</li>
+                </ul>
+            </div></section>
+            <section id="g-contact" class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-chat-dots"></i></span> 联系管理员</h2>
+                <img class="guide-qr" src="static/tg-qr.png" alt="Telegram 二维码" onerror="this.remove()" />
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    <a class="btn btn-outline-primary" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" rel="noopener"><i class="bi bi-telegram"></i> Telegram</a>
+                    <a class="btn btn-outline-secondary" href="https://x.com/capybalago" target="_blank" rel="noopener"><i class="bi bi-twitter-x"></i> X</a>
+                    <a class="btn btn-outline-secondary" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" rel="noopener"><i class="bi bi-github"></i> GitHub</a>
+                </div>
+            </div></section>
+        </div>
+
+        <div class="lang-en" style="display:none">
+            <section class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-info-circle"></i></span> What is this</h2>
+                <p class="mb-0">Merge multiple airport subscriptions and personal nodes into <b>one</b> unified subscription with custom policy groups and routing rules, output in Clash, V2Ray, and Shadowrocket formats.</p>
+            </div></section>
+            <section class="card guide-card"><div class="card-body">
+                <h2><span class="g-ico"><i class="bi bi-rocket-takeoff"></i></span> Quick Start (5 Steps)</h2>
+                <ol class="guide-steps">
+                    <li><span class="step-num">1</span><div><b>Register</b>: create an account with an invite code from the administrator.</div></li>
+                    <li><span class="step-num">2</span><div><b>Add Airports</b>: open “Airports” and add single or batch subscription URLs.</div></li>
+                    <li><span class="step-num">3</span><div><b>Build</b>: click “Build &amp; Publish Now” on Overview.</div></li>
+                    <li><span class="step-num">4</span><div><b>Copy or Scan</b>: copy the Clash / V2Ray / Shadowrocket URL or scan the QR code.</div></li>
+                    <li><span class="step-num">5</span><div><b>Import</b>: paste the subscription URL into your proxy client and update.</div></li>
+                </ol>
+            </div></section>
+        </div>
+    </main>
+</div>
+
+<script>
+function toggleGuideLang() {
+  var cur = panelInterop.getLang();
+  var next = cur === 'en' ? 'zh' : 'en';
+  panelInterop.setLang(next);
+  applyGuideLang();
+}
+function applyGuideLang() {
+  var isEn = panelInterop.getLang() === 'en';
+  var lbl = document.getElementById('guideLangLbl');
+  if (lbl) lbl.textContent = isEn ? '中' : 'EN';
+  document.querySelectorAll('.lang-zh').forEach(el => el.style.display = isEn ? 'none' : '');
+  document.querySelectorAll('.lang-en').forEach(el => el.style.display = isEn ? '' : 'none');
+}
+applyGuideLang();
+</script>

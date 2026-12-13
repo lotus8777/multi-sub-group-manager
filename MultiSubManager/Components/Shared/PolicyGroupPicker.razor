@@ -1,0 +1,66 @@
+@inject I18nService I18n
+
+<div>
+    <div class="d-flex flex-wrap gap-2 mb-2">
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="SelectAll">@I18n.T("全选", "Select All")</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearAll">@I18n.T("清空")</button>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        @foreach (var g in NonCountryGroups)
+        {
+            var checkedVal = Selected.Contains(g, StringComparer.Ordinal);
+            <label class="form-check form-check-inline border rounded px-2 py-1 m-0" style="background:var(--bg-surface-subtle)">
+                <input class="form-check-input me-1" type="checkbox" checked="@checkedVal"
+                       @onchange="e => ToggleGroup(g, (bool)(e.Value ?? false))" />
+                <span class="form-check-label small">@g</span>
+            </label>
+        }
+        @if (CountryGroups.Count > 0)
+        {
+            var countryChecked = CountryGroups.Any(c => Selected.Contains(c, StringComparer.Ordinal));
+            <label class="form-check form-check-inline border rounded px-2 py-1 m-0" style="background:var(--console-accent-soft);border-color:var(--console-accent-border)!important">
+                <input class="form-check-input me-1" type="checkbox" checked="@countryChecked"
+                       @onchange="e => ToggleCountryGroups((bool)(e.Value ?? false))" />
+                <span class="form-check-label small fw-semibold">@I18n.T("国家分组") (@CountryGroups.Count)</span>
+            </label>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public List<string> AllGroups { get; set; } = [];
+    [Parameter] public List<string> CountryGroups { get; set; } = [];
+    [Parameter] public List<string> Selected { get; set; } = [];
+    [Parameter] public EventCallback<List<string>> SelectedChanged { get; set; }
+
+    private IEnumerable<string> NonCountryGroups
+        => AllGroups.Where(g => !CountryGroups.Contains(g, StringComparer.Ordinal));
+
+    private async Task ToggleGroup(string g, bool isChecked)
+    {
+        var next = Selected.ToList();
+        if (isChecked)
+        {
+            if (!next.Contains(g, StringComparer.Ordinal)) next.Add(g);
+        }
+        else
+        {
+            next.RemoveAll(x => x == g);
+        }
+        await SelectedChanged.InvokeAsync(next);
+    }
+
+    private async Task ToggleCountryGroups(bool isChecked)
+    {
+        var next = Selected.Where(g => !CountryGroups.Contains(g, StringComparer.Ordinal)).ToList();
+        if (isChecked)
+            next.AddRange(CountryGroups);
+        await SelectedChanged.InvokeAsync(next);
+    }
+
+    private async Task SelectAll()
+        => await SelectedChanged.InvokeAsync(AllGroups.ToList());
+
+    private async Task ClearAll()
+        => await SelectedChanged.InvokeAsync([]);
+}

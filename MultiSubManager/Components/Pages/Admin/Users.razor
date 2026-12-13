@@ -1,0 +1,149 @@
+@page "/users"
+@attribute [Authorize(Policy = "AdminOnly")]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject PanelDataService Data
+@inject AuthService Auth
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("账号管理") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <h2 class="card-title h5 mb-3">已注册账号</h2>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <SortHeader Label="@I18n.T("用户名")" Key="username" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("注册时间")" Key="created" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("邮箱")" Key="email" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("状态")" Key="disabled" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th style="width:190px">@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_users.Count == 0)
+                    {
+                        <tr><td colspan="5" class="text-secondary text-center py-3">暂无注册账号</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var u in SortedUsers)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@u.Username</strong>
+                                    @if (u.IsAdmin)
+                                    {
+                                        <span class="badge badge-accent ms-1">@I18n.T("管理员")</span>
+                                    }
+                                </td>
+                                <td>@u.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td>
+                                    @if (!string.IsNullOrEmpty(u.Email))
+                                    {
+                                        <span>@u.Email</span>
+                                        <span class="badge @(u.EmailVerified ? "badge-ok" : "badge-warn") ms-1">@I18n.T(u.EmailVerified ? "已验证" : "未验证")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-secondary">@I18n.T("未绑定")</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (u.IsDisabled)
+                                    {
+                                        <span class="badge badge-err">@I18n.T("已禁用")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge badge-ok">@I18n.T("正常")</span>
+                                    }
+                                </td>
+                                <td style="white-space:nowrap">
+                                    @if (!u.IsAdmin)
+                                    {
+                                        <button type="button" class="btn btn-sm @(u.IsDisabled ? "btn-outline-success" : "btn-outline-warning")"
+                                                @onclick="() => ToggleDisabledAsync(u)">
+                                            @I18n.T(u.IsDisabled ? "启用" : "禁用")
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger ms-1" @onclick="() => _delUser = u">
+                                            <i class="bi bi-trash"></i> @I18n.T("删除")
+                                        </button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<ConfirmModal Show="_delUser is not null"
+              Title="@I18n.T("删除")"
+              Message="@($"确定删除账号「{_delUser?.Username}」？")"
+              Danger="true"
+              OnConfirm="ConfirmDeleteAsync"
+              OnCancel="() => _delUser = null" />
+
+@code {
+    private string _actor = "";
+    private List<AdminUserViewModel> _users = [];
+    private string _sortKey = "username";
+    private bool _sortAsc = true;
+    private AdminUserViewModel? _delUser;
+
+    private IEnumerable<AdminUserViewModel> SortedUsers
+    {
+        get
+        {
+            Func<AdminUserViewModel, IComparable> sel = _sortKey switch
+            {
+                "created" => u => u.CreatedAt,
+                "email" => u => u.Email,
+                "disabled" => u => u.IsDisabled ? 1 : 0,
+                _ => u => u.Username,
+            };
+            return _sortAsc ? _users.OrderBy(sel) : _users.OrderByDescending(sel);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _actor = state.User.GetUsername();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => _users = await Data.GetAllUsersAsync();
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private async Task ToggleDisabledAsync(AdminUserViewModel u)
+    {
+        var (ok, err) = await Data.ToggleUserDisabledAsync(u.Id, !u.IsDisabled, _actor);
+        if (ok) { Toast.Show(!u.IsDisabled ? "已禁用" : "已启用"); await LoadAsync(); }
+        else Toast.Show(err, true);
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_delUser is null) return;
+        var (ok, err) = await Auth.DeleteUserAsync(_delUser.Id, _actor, "delete_account_admin");
+        _delUser = null;
+        if (ok) { Toast.Show("已删除"); await LoadAsync(); }
+        else Toast.Show(err, true);
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

@@ -1,0 +1,387 @@
+﻿@inherits LayoutComponentBase
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ConfigBuilderService Builder
+@inject PanelOptions Options
+@inject ThemeService Theme
+@inject I18nService I18n
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div class="app-shell">
+    <aside class="app-sidebar desktop-only" aria-label="主导航">
+        <a class="sidebar-brand" href="subs">
+            <span class="sidebar-brand-mark">
+                <img src="static/kitty-icon.png" alt="Logo" style="width:28px;height:28px;object-fit:contain;border-radius:6px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
+                <i class="bi bi-diagram-3-fill" style="display:none" aria-hidden="true"></i>
+            </span>
+            <div>
+                <div class="sidebar-brand-title">@I18n.T("多订阅分组分流系统")</div>
+                <div class="sidebar-brand-sub">@I18n.T("订阅融合与策略控制台")</div>
+            </div>
+        </a>
+        <nav class="sidebar-nav">
+            @RenderNavItems(false)
+        </nav>
+        @RenderSidebarFooter()
+    </aside>
+
+    <div class="offcanvas offcanvas-start app-drawer" tabindex="-1" id="mobileNavDrawer" aria-labelledby="mobileNavLabel">
+        <div class="offcanvas-header border-bottom" style="border-color:var(--border-subtle)!important">
+            <div class="d-flex align-items-center gap-2" id="mobileNavLabel">
+                <span class="sidebar-brand-mark">
+                    <img src="static/kitty-icon.png" alt="Logo" style="width:24px;height:24px;object-fit:contain;border-radius:6px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
+                    <i class="bi bi-diagram-3-fill" style="display:none" aria-hidden="true"></i>
+                </span>
+                <span class="fw-bold small">@I18n.T("多订阅分组分流系统")</span>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div class="offcanvas-body p-0 d-flex flex-column">
+            <nav class="sidebar-nav">
+                @RenderNavItems(true)
+            </nav>
+            @RenderSidebarFooter()
+        </div>
+    </div>
+
+    <div class="app-workspace">
+        <header class="app-topbar">
+            <div class="topbar-left">
+                <button type="button" class="circle-btn d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#mobileNavDrawer" aria-controls="mobileNavDrawer" aria-label="打开导航菜单">
+                    <i class="bi bi-list" aria-hidden="true"></i>
+                </button>
+                <h1 class="topbar-page-title">@I18n.T(CurrentTitle)</h1>
+            </div>
+            <div class="header-actions">
+                <button type="button" class="circle-btn" @onclick="I18n.ToggleAsync" title="Language / 语言" aria-label="Language">
+                    <span>@(I18n.IsEn ? "中" : "EN")</span>
+                </button>
+                <button type="button" class="circle-btn" @onclick="Theme.CycleAsync" title="主题：自动 / 浅色 / 深色（点击切换）" aria-label="Theme">
+                    @if (Theme.CurrentMode == "light")
+                    {
+                        <i class="bi bi-sun" aria-hidden="true"></i>
+                    }
+                    else if (Theme.CurrentMode == "dark")
+                    {
+                        <i class="bi bi-moon" aria-hidden="true"></i>
+                    }
+                    else
+                    {
+                        <span>A</span>
+                    }
+                </button>
+                <div class="dropdown">
+                    <button type="button" class="circle-btn user-btn" data-bs-toggle="dropdown" aria-expanded="false" title="用户菜单" aria-label="用户菜单">
+                        <i class="bi bi-person" aria-hidden="true"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><span class="dropdown-item-text fw-bold"><i class="bi bi-person-circle me-1" aria-hidden="true"></i>@_username</span></li>
+                        <li><hr class="dropdown-divider"></li>
+                        @if (_isAdmin)
+                        {
+                            @if (Options.SsoEnabled)
+                            {
+                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/#/admin?tab=users")" target="_blank" rel="noopener"><i class="bi bi-person-gear me-1" aria-hidden="true"></i> @I18n.T("账号管理")</a></li>
+                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/#/admin?tab=invites")" target="_blank" rel="noopener"><i class="bi bi-key me-1" aria-hidden="true"></i> @I18n.T("注册码管理")</a></li>
+                            }
+                            else
+                            {
+                                <li><a class="dropdown-item" href="users"><i class="bi bi-person-gear me-1" aria-hidden="true"></i> @I18n.T("账号管理")</a></li>
+                                <li><a class="dropdown-item" href="regcodes"><i class="bi bi-key me-1" aria-hidden="true"></i> @I18n.T("注册码管理")</a></li>
+                            }
+                            <li><a class="dropdown-item" href="settings"><i class="bi bi-gear me-1" aria-hidden="true"></i> @I18n.T("设置")</a></li>
+                        }
+                        @if (Options.SsoEnabled)
+                        {
+                            <li><a class="dropdown-item" href="@Options.AuthPublicUrl" target="_blank" rel="noopener"><i class="bi bi-shield-lock me-1" aria-hidden="true"></i> @I18n.T("统一账号中心")</a></li>
+                        }
+                        else
+                        {
+                            <li><a class="dropdown-item" href="account"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i> @I18n.T("账户信息")</a></li>
+                            <li><button type="button" class="dropdown-item" @onclick="() => _showChangePw = true"><i class="bi bi-lock me-1" aria-hidden="true"></i> @I18n.T("修改密码")</button></li>
+                            <li><button type="button" class="dropdown-item" @onclick="() => _showBindEmail = true"><i class="bi bi-envelope me-1" aria-hidden="true"></i> @I18n.T("绑定邮箱")</button></li>
+                        }
+                        <li><hr class="dropdown-divider"></li>
+                        <li>
+                            <form method="post" action="auth/logout" class="m-0">
+                                <button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i> @I18n.T("退出登录")</button>
+                            </form>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </header>
+
+        <main class="panel-main">
+            @if (ShowPipeline)
+            {
+                <div class="pipeline-bar mb-3">
+                    <span class="pipeline-label">@I18n.T("调度链路")</span>
+                    <a class="pipeline-step @(CurrentTab == "sources" ? "active" : "")" href="sources">
+                        <i class="bi bi-cloud-arrow-down" aria-hidden="true"></i>
+                        <span>@I18n.T("1. 机场来源")</span>
+                        @if (_overview is not null)
+                        {
+                            <span class="badge badge-muted">@_overview.AirportsEnabled/@_overview.AirportsTotal</span>
+                            @if (_overview.AirportsFailed > 0)
+                            {
+                                <span class="badge badge-err">@_overview.AirportsFailed</span>
+                            }
+                        }
+                    </a>
+                    <span class="pipeline-arrow"><i class="bi bi-chevron-right" aria-hidden="true"></i></span>
+                    <a class="pipeline-step @(CurrentTab is "upnodes" or "nodes" ? "active" : "")" href="upnodes">
+                        <i class="bi bi-hdd-network" aria-hidden="true"></i>
+                        <span>@I18n.T("2. 节点资源")</span>
+                        @if (_overview is not null)
+                        {
+                            <span class="badge badge-muted">@_overview.NodesAvailable</span>
+                        }
+                    </a>
+                    <span class="pipeline-arrow"><i class="bi bi-chevron-right" aria-hidden="true"></i></span>
+                    <a class="pipeline-step @(CurrentTab is "groups" or "rules-builtin" or "rules-personal" ? "active" : "")" href="groups">
+                        <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                        <span>@I18n.T("3. 策略组")</span>
+                        @if (_overview is not null)
+                        {
+                            <span class="badge badge-muted">@_overview.GroupsCount</span>
+                        }
+                    </a>
+                    <span class="pipeline-arrow"><i class="bi bi-chevron-right" aria-hidden="true"></i></span>
+                    <a class="pipeline-step @(CurrentTab is "subs" or "log" ? "active" : "")" href="subs">
+                        <i class="bi bi-broadcast" aria-hidden="true"></i>
+                        <span>@I18n.T("4. 订阅发布")</span>
+                        @if (_overview is not null)
+                        {
+                            @if (_overview.PendingPublish)
+                            {
+                                <span class="badge badge-warn">@I18n.T("待发布")</span>
+                            }
+                            else if (_overview.LastPublishTimeUtc is not null)
+                            {
+                                <span class="badge badge-ok">@I18n.T("已同步")</span>
+                            }
+                        }
+                    </a>
+                </div>
+            }
+
+            @if (_isBuilding)
+            {
+                <div class="build-progress-banner mb-3" role="status" aria-live="polite">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true"></span>
+                        <div>
+                            <div class="fw-semibold">@I18n.T("正在构建并发布订阅，请稍候…")</div>
+                            <div class="small text-secondary">@I18n.T("正在拉取上游订阅源并生成最新配置，完成后将自动刷新构建记录。")</div>
+                        </div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge badge-accent">@I18n.T($"已用时 {_buildElapsedSec} 秒", $"Elapsed {_buildElapsedSec}s")</span>
+                        @if (CurrentTab != "log")
+                        {
+                            <a class="btn btn-sm btn-outline-primary" href="log">
+                                <i class="bi bi-clock-history" aria-hidden="true"></i> @I18n.T("查看发布记录")
+                            </a>
+                        }
+                    </div>
+                </div>
+            }
+
+            @Body
+        </main>
+    </div>
+</div>
+
+<ToastHost />
+@if (!Options.SsoEnabled)
+{
+    <ChangePasswordModal Show="_showChangePw" UserId="_userId" OnClose="() => _showChangePw = false" />
+    <BindEmailModal Show="_showBindEmail" UserId="_userId" Username="@_username" OnClose="() => _showBindEmail = false" OnSaved="RefreshOverviewAsync" />
+}
+
+@code {
+    private int _userId;
+    private string _username = "";
+    private bool _isAdmin;
+    private OverviewStats? _overview;
+    private bool _isBuilding;
+    private int _buildElapsedSec;
+    private System.Timers.Timer? _elapsedTimer;
+    private bool _showChangePw;
+    private bool _showBindEmail;
+
+    private static readonly HashSet<string> PipelineTabs = new(StringComparer.OrdinalIgnoreCase)
+        { "subs", "sources", "upnodes", "nodes", "groups", "rules-builtin", "rules-personal", "log" };
+
+    private static readonly Dictionary<string, string> TabTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["subs"] = "运营总览",
+        ["log"] = "发布记录",
+        ["sources"] = "机场来源",
+        ["upnodes"] = "机场节点",
+        ["nodes"] = "个人节点",
+        ["groups"] = "策略组管理",
+        ["rules-builtin"] = "内置分流规则",
+        ["rules-personal"] = "个人分流规则",
+        ["users"] = "账号管理",
+        ["regcodes"] = "注册码管理",
+        ["settings"] = "设置",
+        ["account"] = "账户信息",
+    };
+
+    private string CurrentTab
+    {
+        get
+        {
+            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/');
+            return string.IsNullOrEmpty(rel) ? "subs" : rel;
+        }
+    }
+
+    private string CurrentTitle => TabTitles.GetValueOrDefault(CurrentTab, "运营总览");
+    private bool ShowPipeline => PipelineTabs.Contains(CurrentTab);
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleStateChanged;
+        Theme.OnChange += HandleStateChanged;
+        Builder.BuildStateChanged += HandleBuildStateChanged;
+        Nav.LocationChanged += HandleLocationChanged;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _username = state.User.GetUsername();
+        _isAdmin = state.User.IsAdminUser();
+
+        if (_userId > 0)
+        {
+            _isBuilding = Builder.IsUserBuilding(_userId);
+            if (_isBuilding) StartElapsedTimer();
+            await RefreshOverviewAsync();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await Theme.InitializeAsync();
+            await I18n.InitializeAsync();
+        }
+    }
+
+    private async Task RefreshOverviewAsync()
+    {
+        if (_userId <= 0) return;
+        try
+        {
+            _overview = await Builder.ComputeOverviewAsync(_userId);
+        }
+        catch { }
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            try { await JS.InvokeVoidAsync("panelInterop.closeOffcanvas", "mobileNavDrawer"); } catch { }
+            await RefreshOverviewAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void HandleBuildStateChanged(int uid)
+    {
+        if (uid != _userId) return;
+        _ = InvokeAsync(async () =>
+        {
+            _isBuilding = Builder.IsUserBuilding(_userId);
+            if (_isBuilding) StartElapsedTimer();
+            else
+            {
+                StopElapsedTimer();
+                await RefreshOverviewAsync();
+            }
+            StateHasChanged();
+        });
+    }
+
+    private void StartElapsedTimer()
+    {
+        if (_elapsedTimer is not null) return;
+        _buildElapsedSec = 0;
+        _elapsedTimer = new System.Timers.Timer(1000);
+        _elapsedTimer.Elapsed += (_, _) =>
+        {
+            _buildElapsedSec++;
+            InvokeAsync(StateHasChanged);
+        };
+        _elapsedTimer.Start();
+    }
+
+    private void StopElapsedTimer()
+    {
+        _elapsedTimer?.Stop();
+        _elapsedTimer?.Dispose();
+        _elapsedTimer = null;
+        _buildElapsedSec = 0;
+    }
+
+    private RenderFragment RenderNavItems(bool mobile) => __builder =>
+    {
+        <div class="nav-section-label">@I18n.T("总览与发布")</div>
+        <a class="side-link @(CurrentTab == "subs" ? "active" : "")" href="subs"><i class="bi bi-speedometer2" aria-hidden="true"></i><span>@I18n.T("运营总览")</span></a>
+        <a class="side-link @(CurrentTab == "log" ? "active" : "")" href="log"><i class="bi bi-clock-history" aria-hidden="true"></i><span>@I18n.T("发布记录")</span></a>
+
+        <div class="nav-section-label">@I18n.T("资源接入")</div>
+        <a class="side-link @(CurrentTab == "sources" ? "active" : "")" href="sources"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i><span>@I18n.T("机场来源")</span></a>
+        <a class="side-link @(CurrentTab == "upnodes" ? "active" : "")" href="upnodes"><i class="bi bi-hdd-stack" aria-hidden="true"></i><span>@I18n.T("机场节点")</span></a>
+        <a class="side-link @(CurrentTab == "nodes" ? "active" : "")" href="nodes"><i class="bi bi-puzzle" aria-hidden="true"></i><span>@I18n.T("个人节点")</span></a>
+
+        <div class="nav-section-label">@I18n.T("分流编排")</div>
+        <a class="side-link @(CurrentTab == "groups" ? "active" : "")" href="groups"><i class="bi bi-diagram-3" aria-hidden="true"></i><span>@I18n.T("策略组管理")</span></a>
+        <a class="side-link @(CurrentTab == "rules-builtin" ? "active" : "")" href="rules-builtin"><i class="bi bi-list-check" aria-hidden="true"></i><span>@I18n.T("内置分流规则")</span></a>
+        <a class="side-link @(CurrentTab == "rules-personal" ? "active" : "")" href="rules-personal"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>@I18n.T("个人分流规则")</span></a>
+
+        @if (_isAdmin)
+        {
+            <div class="nav-section-label">@I18n.T("系统管理")</div>
+            @if (Options.SsoEnabled)
+            {
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/#/admin?tab=users")" target="_blank" rel="noopener"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/#/admin?tab=invites")" target="_blank" rel="noopener"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
+            }
+            else
+            {
+                <a class="side-link @(CurrentTab == "users" ? "active" : "")" href="users"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
+                <a class="side-link @(CurrentTab == "regcodes" ? "active" : "")" href="regcodes"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
+            }
+            <a class="side-link @(CurrentTab == "settings" ? "active" : "")" href="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>@I18n.T("设置")</span></a>
+        }
+    };
+
+    private RenderFragment RenderSidebarFooter() => __builder =>
+    {
+        <div class="sidebar-footer">
+            <a class="side-link" href="guide" target="_blank" rel="noopener"><i class="bi bi-book" aria-hidden="true"></i><span>@I18n.T("使用说明")</span></a>
+            <div class="sidebar-social">
+                <a class="circle-btn" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" rel="noopener" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram" aria-hidden="true"></i></a>
+                <a class="circle-btn" href="https://x.com/capybalago" target="_blank" rel="noopener" title="X" aria-label="X"><i class="bi bi-twitter-x" aria-hidden="true"></i></a>
+                <a class="circle-btn" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><i class="bi bi-github" aria-hidden="true"></i></a>
+            </div>
+        </div>
+    };
+
+    public void Dispose()
+    {
+        I18n.OnChange -= HandleStateChanged;
+        Theme.OnChange -= HandleStateChanged;
+        Builder.BuildStateChanged -= HandleBuildStateChanged;
+        Nav.LocationChanged -= HandleLocationChanged;
+        StopElapsedTimer();
+    }
+}

@@ -1,0 +1,26 @@
+@inherits LayoutComponentBase
+
+<div class="auth-body px-2">
+    <div class="auth-backdrop" aria-hidden="true"></div>
+    <div class="auth-grid-lines" aria-hidden="true"></div>
+
+    <div class="auth-topbar">
+        <button type="button" class="auth-top-btn" onclick="var m=panelInterop.cycleTheme();var ti=document.getElementById('authThemeIco');if(ti)ti.innerHTML=m==='auto'?'A':m==='light'?'<i class=&quot;bi bi-sun&quot;></i>':'<i class=&quot;bi bi-moon&quot;></i>';" title="主题：自动 / 浅色 / 深色（点击切换）" aria-label="Theme">
+            <span id="authThemeIco">A</span>
+        </button>
+    </div>
+
+    <main class="auth-card">
+        <div class="p-4 p-sm-5">
+            @Body
+        </div>
+    </main>
+</div>
+
+<script>
+(function(){
+  var m = window.panelInterop ? panelInterop.getTheme() : 'auto';
+  var ti = document.getElementById('authThemeIco');
+  if (ti) ti.innerHTML = m==='auto'?'A':m==='light'?'<i class="bi bi-sun"></i>':'<i class="bi bi-moon"></i>';
+})();
+</script>

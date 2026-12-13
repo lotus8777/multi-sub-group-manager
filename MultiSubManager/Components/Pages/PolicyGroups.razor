@@ -1,0 +1,370 @@
+@page "/groups"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject PanelDataService Data
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("策略组管理") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("策略组管理") <small class="text-secondary fw-normal">全部分组可编辑；公共组新用户注册时自动获得一份，私有组只有自己可见；改完需点“立即构建并发布订阅”生效</small></h2>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>策略组聚合「节点资源」并被「分流规则」引用，调整后需在运营总览或发布记录页重新发布</span></div>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-outline-secondary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> @I18n.T("刷新")</button>
+                <button type="button" class="btn btn-primary" @onclick="OpenAddModal"><i class="bi bi-plus-lg"></i> @I18n.T("新建分组")</button>
+            </div>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <SortHeader Label="@I18n.T("序号")" Key="idx" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("组名")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("类型")" Key="type" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("属性")" Key="visibility" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("排序")" Key="sortorder" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th>@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var it in SortedRows)
+                    {
+                        <tr>
+                            <td>@it.Rank</td>
+                            <td><strong>@it.Name</strong></td>
+                            <td><code>@it.Type</code></td>
+                            <td>
+                                @if (it.Visibility == "public")
+                                {
+                                    <span class="badge badge-accent">@I18n.T("公共")</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-muted">@I18n.T("私有")</span>
+                                }
+                            </td>
+                            <td>@it.SortDisp</td>
+                            <td style="white-space:nowrap">
+                                @if (it.IsCountryRow)
+                                {
+                                    <button type="button" class="btn btn-outline-secondary btn-sm me-1" @onclick="OpenEditCountryModal"><i class="bi bi-pencil"></i> @I18n.T("编辑")</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => _confirmDelCountry = true"><i class="bi bi-trash"></i> @I18n.T("删除")</button>
+                                }
+                                else if (it.Group is not null)
+                                {
+                                    <button type="button" class="btn btn-outline-secondary btn-sm me-1" @onclick="() => OpenEditModal(it.Group)"><i class="bi bi-pencil"></i> @I18n.T("编辑")</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => _delGroup = it.Group"><i class="bi bi-trash"></i> @I18n.T("删除")</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="small text-secondary mt-2">节点加入哪个组由订阅源/节点的「策略组」勾选决定（缺省 = 全部公共组）。公共组是模板：新用户注册时复制一份，之后各自修改互不影响；私有组只在创建人名下。分组也可作为分流规则的目标。</div>
+    </div>
+</div>
+
+@if (_editModalOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_oldName is null ? I18n.T("新建分组") : $"编辑分组 — {_oldName}")</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editModalOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3"><label class="form-label">组名</label><input type="text" class="form-control" @bind="_gName" placeholder="如: 游戏加速" /></div>
+                    <div class="mb-3"><label class="form-label">序号（排序，数字越小越靠前）</label><input type="number" min="1" class="form-control" @bind="_gSort" placeholder="留空自动排到最后" /></div>
+                    <div class="mb-3">
+                        <label class="form-label">类型</label>
+                        <select class="form-select" @bind="_gType">
+                            <option value="select">select（手动选）</option>
+                            <option value="url-test">url-test（自动测速）</option>
+                            <option value="fallback">fallback（故障转移）</option>
+                        </select>
+                    </div>
+                    @if (_isAdmin)
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">属性</label>
+                            <select class="form-select" @bind="_gVisibility">
+                                <option value="private">私有（只有自己）</option>
+                                <option value="public">公共（新用户注册时自动获得）</option>
+                            </select>
+                        </div>
+                    }
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="gIncCountry" @bind="_gIncludeCountry" />
+                        <label class="form-check-label" for="gIncCountry">包含国家分组（成员后引用全部国家分组）</label>
+                    </div>
+                    <div class="mb-3"><label class="form-label">前置引用（逗号分隔，可填组名/DIRECT/REJECT，如: 专线自动选择,故障转移）</label><input type="text" class="form-control" @bind="_gPrefix" /></div>
+                    <div class="mb-3"><label class="form-label">后置引用（逗号分隔，如: DIRECT）</label><input type="text" class="form-control" @bind="_gSuffix" /></div>
+                    <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="number" class="form-control" @bind="_gInterval" placeholder="默认 180 / 300" /></div>
+                    <div class="mb-1"><label class="form-label">容差（可选，url-test）</label><input type="number" class="form-control" @bind="_gTolerance" placeholder="默认 25" /></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _editModalOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveGroupAsync">@I18n.T(_oldName is null ? "新建" : "保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_countryModalOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">编辑国家分组（共 @CountryGroupItems.Count 个国家组，统一设置）</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _countryModalOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">类型</label>
+                        <select class="form-select" @bind="_cType">
+                            <option value="select">select（手动选）</option>
+                            <option value="url-test">url-test（自动测速）</option>
+                            <option value="fallback">fallback（故障转移）</option>
+                        </select>
+                    </div>
+                    @if (_isAdmin)
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">属性</label>
+                            <select class="form-select" @bind="_cVisibility">
+                                <option value="private">私有（只有自己）</option>
+                                <option value="public">公共（新用户注册时自动获得）</option>
+                            </select>
+                        </div>
+                    }
+                    <div class="mb-3"><label class="form-label">测速间隔秒（可选，url-test/fallback）</label><input type="number" class="form-control" @bind="_cInterval" placeholder="默认 180 / 300" /></div>
+                    <div class="mb-3"><label class="form-label">容差（可选，url-test）</label><input type="number" class="form-control" @bind="_cTolerance" placeholder="默认 25" /></div>
+                    <div class="mb-3"><label class="form-label">序号（起始号，之后依次递增）</label><input type="number" min="1" class="form-control" @bind="_cSortStart" /></div>
+                    <div class="small text-secondary">每个国家组的地区过滤保持不变；这里只统一修改类型、测速参数@(_isAdmin ? "与属性" : "")。</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _countryModalOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveCountryGroupsAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_delGroup is not null"
+              Title="@I18n.T("删除")"
+              Message="@($"确定删除自定义组「{_delGroup?.Name}」？已有规则引用它时会自动回退到默认组。")"
+              Danger="true"
+              OnConfirm="ConfirmDeleteGroupAsync"
+              OnCancel="() => _delGroup = null" />
+
+<ConfirmModal Show="_confirmDelCountry"
+              Title="@I18n.T("删除")"
+              Message="@($"确定删除全部 {CountryGroupItems.Count} 个国家分组？相关订阅源与个人节点的国家组归属会一并清除。")"
+              Danger="true"
+              OnConfirm="ConfirmDeleteCountryAsync"
+              OnCancel="() => _confirmDelCountry = false" />
+
+@code {
+    private sealed record DisplayGroupRow(int Rank, string Name, string Type, string Visibility, int SortOrder, string SortDisp, bool IsCountryRow, PolicyGroupViewModel? Group);
+
+    private int _userId;
+    private bool _isAdmin;
+    private List<PolicyGroupViewModel> _groups = [];
+    private string _sortKey = "";
+    private bool _sortAsc = true;
+
+    private bool _editModalOpen;
+    private string? _oldName;
+    private string _gName = "";
+    private int? _gSort;
+    private string _gType = "select";
+    private string _gVisibility = "private";
+    private string _gRegion = "";
+    private bool _gIncludeCountry = true;
+    private string _gPrefix = "";
+    private string _gSuffix = "";
+    private int? _gInterval;
+    private int? _gTolerance;
+
+    private bool _countryModalOpen;
+    private string _cType = "url-test";
+    private string _cVisibility = "public";
+    private int? _cInterval;
+    private int? _cTolerance;
+    private int? _cSortStart;
+
+    private PolicyGroupViewModel? _delGroup;
+    private bool _confirmDelCountry;
+
+    private static bool IsCountryGroup(PolicyGroupViewModel g)
+        => RegionDetector.CountryGroupCodes.Contains(g.Region) || g.Region == "OTHER";
+
+    private List<PolicyGroupViewModel> CountryGroupItems
+        => _groups.Where(IsCountryGroup).ToList();
+
+    private List<DisplayGroupRow> SortedRows
+    {
+        get
+        {
+            var rows = new List<DisplayGroupRow>();
+            var countryAdded = false;
+            var rank = 0;
+
+            foreach (var g in _groups)
+            {
+                if (IsCountryGroup(g))
+                {
+                    if (countryAdded) continue;
+                    countryAdded = true;
+                    rank++;
+                    var cgs = CountryGroupItems;
+                    var minSo = cgs.Min(x => x.SortOrder);
+                    var maxSo = cgs.Max(x => x.SortOrder);
+                    var types = cgs.Select(x => x.Type).Distinct().ToList();
+                    rows.Add(new DisplayGroupRow(
+                        rank,
+                        "国家分组",
+                        types.Count == 1 ? types[0] : "多种",
+                        cgs.All(x => x.Visibility == "public") ? "public" : "private",
+                        minSo,
+                        minSo == maxSo ? minSo.ToString() : $"{minSo}-{maxSo}",
+                        true,
+                        null));
+                }
+                else
+                {
+                    rank++;
+                    rows.Add(new DisplayGroupRow(rank, g.Name, g.Type, g.Visibility, g.SortOrder, g.SortOrder.ToString(), false, g));
+                }
+            }
+
+            if (string.IsNullOrEmpty(_sortKey)) return rows;
+            Func<DisplayGroupRow, IComparable> sel = _sortKey switch
+            {
+                "idx" => r => r.Rank,
+                "name" => r => r.Name,
+                "type" => r => r.Type,
+                "visibility" => r => r.Visibility,
+                "sortorder" => r => r.SortOrder,
+                _ => r => r.Rank,
+            };
+            return (_sortAsc ? rows.OrderBy(sel) : rows.OrderByDescending(sel)).ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _isAdmin = state.User.IsAdminUser();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => _groups = await Data.GetPolicyGroupsAsync(_userId);
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private void OpenAddModal()
+    {
+        _oldName = null;
+        _gName = "";
+        _gSort = null;
+        _gType = "select";
+        _gVisibility = "private";
+        _gRegion = "";
+        _gIncludeCountry = true;
+        _gPrefix = "";
+        _gSuffix = "";
+        _gInterval = null;
+        _gTolerance = null;
+        _editModalOpen = true;
+    }
+
+    private void OpenEditModal(PolicyGroupViewModel g)
+    {
+        _oldName = g.Name;
+        _gName = g.Name;
+        _gSort = g.SortOrder;
+        _gType = g.Type;
+        _gVisibility = g.Visibility;
+        _gRegion = g.Region;
+        _gIncludeCountry = g.IncludeCountry != "none";
+        _gPrefix = string.Join(',', g.Prefix);
+        _gSuffix = string.Join(',', g.Suffix);
+        _gInterval = g.Interval;
+        _gTolerance = g.Tolerance;
+        _editModalOpen = true;
+    }
+
+    private async Task SaveGroupAsync()
+    {
+        var (ok, err) = await Data.SavePolicyGroupAsync(
+            _userId, _isAdmin, _oldName, _gName, _gType, _gVisibility, _gRegion,
+            _gIncludeCountry ? "" : "none", _gPrefix, _gSuffix, _gInterval, _gTolerance, _gSort);
+        if (!ok) { Toast.Show(err, true); return; }
+        _editModalOpen = false;
+        Toast.Show(_oldName is null ? "分组已添加" : "分组已保存");
+        await LoadAsync();
+    }
+
+    private void OpenEditCountryModal()
+    {
+        var cgs = CountryGroupItems;
+        if (cgs.Count == 0) { Toast.Show("国家分组不存在", true); return; }
+        var g0 = cgs[0];
+        _cType = g0.Type;
+        _cVisibility = g0.Visibility;
+        _cInterval = g0.Interval;
+        _cTolerance = g0.Tolerance;
+        _cSortStart = cgs.Min(x => x.SortOrder);
+        _countryModalOpen = true;
+    }
+
+    private async Task SaveCountryGroupsAsync()
+    {
+        var names = CountryGroupItems.Select(x => x.Name).ToList();
+        var (ok, err) = await Data.UpdateCountryGroupsAsync(
+            _userId, _isAdmin, names, _cType, _isAdmin ? _cVisibility : null, _cInterval, _cTolerance, _cSortStart);
+        if (!ok) { Toast.Show(err, true); return; }
+        _countryModalOpen = false;
+        Toast.Show("国家分组已保存");
+        await LoadAsync();
+    }
+
+    private async Task ConfirmDeleteGroupAsync()
+    {
+        if (_delGroup is null) return;
+        await Data.DeletePolicyGroupsAsync(_userId, [_delGroup.Name]);
+        _delGroup = null;
+        Toast.Show("已删除");
+        await LoadAsync();
+    }
+
+    private async Task ConfirmDeleteCountryAsync()
+    {
+        _confirmDelCountry = false;
+        await Data.DeletePolicyGroupsAsync(_userId, CountryGroupItems.Select(x => x.Name));
+        Toast.Show("已删除");
+        await LoadAsync();
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

@@ -1,0 +1,55 @@
+@page "/setup"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<PageTitle>首次初始化 · 多订阅分组分流系统</PageTitle>
+
+<div class="text-center">
+    <div class="auth-logo"><i class="bi bi-rocket-takeoff" aria-hidden="true"></i></div>
+    <h1 class="auth-title">初始化管理员账号</h1>
+    <div class="auth-sub">首次启动，请创建面板管理员账号</div>
+</div>
+
+<form method="post" action="auth/setup">
+    @if (!string.IsNullOrEmpty(Err))
+    {
+        <div class="alert alert-danger py-2">@Err</div>
+    }
+    <div class="mb-3">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-person" aria-hidden="true"></i></span>
+            <input type="text" class="form-control" name="username" value="admin" placeholder="管理员用户名（3-32 位字母/数字/._-）" required autofocus />
+        </div>
+    </div>
+    <div class="mb-3">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-lock" aria-hidden="true"></i></span>
+            <input type="password" class="form-control" name="password" placeholder="管理员密码（至少 8 位）" autocomplete="new-password" required />
+        </div>
+    </div>
+    <div class="mb-3">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-lock-fill" aria-hidden="true"></i></span>
+            <input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required />
+        </div>
+    </div>
+    <div class="mb-3">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-envelope" aria-hidden="true"></i></span>
+            <input type="email" class="form-control" name="email" placeholder="管理员邮箱（可选，用于找回密码）" autocomplete="email" />
+        </div>
+    </div>
+    <button type="submit" class="btn auth-btn w-100">创建管理员并进入控制台</button>
+</form>
+
+@code {
+    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await Auth.IsSetupRequiredAsync())
+            Nav.NavigateTo("login");
+    }
+}

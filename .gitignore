@@ -1,10 +1,27 @@
-# 运行时数据，绝不入库
-panel.db
-panel.db-wal
-panel.db-shm
+# .NET build & IDE artifacts
+bin/
+obj/
+.vs/
+*.user
+*.suo
+publish-*/
+*.tar.gz
+.local-nuget/
+
+# Runtime data & SQLite databases (never commit)
+/data/
+MultiSubManager/data/_subs/
+MultiSubManager/data/_rules/
+MultiSubManager/data/users_out/
+MultiSubManager/data/published/
+*.db
+*.db-wal
+*.db-shm
 _subs/
+_rules/
 _archive/
 published/
+users_out/
 merged_*.yaml
 shadowrocket_*.txt
 shadowrocket_*.conf

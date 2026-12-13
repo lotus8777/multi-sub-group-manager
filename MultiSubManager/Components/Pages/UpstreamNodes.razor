@@ -1,0 +1,390 @@
+@page "/upnodes"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject UpstreamNodeService UpstreamService
+@inject PanelDataService Data
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("机场节点") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("机场节点") <small class="text-secondary fw-normal">@I18n.T("搜索、停用、批量分配策略组；改完需发布生效")</small></h2>
+                <div class="impact-note"><i class="bi bi-diagram-2" aria-hidden="true"></i><span>来自「机场来源」快照，支持多选批量启用/停用/分配策略组，变更将在下次构建发布后写入订阅</span></div>
+            </div>
+            <button type="button" class="btn btn-outline-secondary" @onclick="LoadAsync">
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @I18n.T("刷新列表")
+            </button>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2 mb-2">
+            <select class="form-select" style="width:auto" @bind="_srcFilter" aria-label="按来源筛选">
+                <option value="all">全部来源</option>
+                @foreach (var kv in SourceCounts)
+                {
+                    <option value="@kv.Tag">@kv.Tag（@kv.Count）</option>
+                }
+            </select>
+            <select class="form-select" style="width:auto" @bind="_countryFilter" aria-label="按国家筛选">
+                <option value="all">全部国家</option>
+                @foreach (var kv in CountryCounts)
+                {
+                    <option value="@kv.Code">@RegionDetector.CountryLabel(kv.Code)（@kv.Count）</option>
+                }
+            </select>
+            <input class="form-control" style="flex:1;min-width:240px"
+                   placeholder="搜索：名称 / 服务器 / 协议 / 来源，例如 日本、洛杉矶、vless"
+                   @bind="_keyword" @bind:event="oninput" />
+            <select class="form-select" style="width:auto" @bind="_statusFilter" aria-label="按状态筛选">
+                <option value="all">全部节点</option>
+                <option value="enabled">仅已启用</option>
+                <option value="disabled">仅已停用</option>
+                <option value="modified">仅已修改</option>
+            </select>
+        </div>
+
+        <div class="small text-secondary mb-2">
+            共 @_nodes.Count 个节点 · 已停用 @_nodes.Count(n => !n.Enabled) 个 · 已修改 @_nodes.Count(n => n.Overridden) 个 · 快照 @_stats.Snapshots 个订阅源 / @_stats.Raw 条原始记录（其中香港 @_stats.Hk 个、广告词 @_stats.BadWord 个、重复 @_stats.Dup 个）
+        </div>
+
+        @if (_selectedIds.Count > 0)
+        {
+            <div class="bulk-bar">
+                <span class="fw-semibold small">@(I18n.IsEn ? $"{_selectedIds.Count} selected" : $"已选 {_selectedIds.Count} 个")</span>
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="SelectAllFiltered">
+                    <i class="bi bi-check2-square"></i> @I18n.T("全选当前筛选")
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success" @onclick='() => BatchActionAsync("enable")'>
+                    <i class="bi bi-check-circle"></i> @I18n.T("批量启用")
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-warning" @onclick='() => BatchActionAsync("disable")'>
+                    <i class="bi bi-pause-circle"></i> @I18n.T("批量停用")
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" @onclick="OpenBatchGroupModal">
+                    <i class="bi bi-diagram-3"></i> @I18n.T("批量分组")
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _confirmBatchReset = true">
+                    <i class="bi bi-arrow-counterclockwise"></i> @I18n.T("恢复默认")
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="ClearSelection">@I18n.T("清空选择")</button>
+            </div>
+        }
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="width:36px">
+                            <input class="form-check-input" type="checkbox" checked="@AllFilteredSelected"
+                                   @onchange="e => ToggleSelectAllFiltered((bool)(e.Value ?? false))" title="全选当前筛选" />
+                        </th>
+                        <SortHeader Label="@I18n.T("状态")" Key="enabled" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("名称")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("协议")" Key="type" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("地区")" Key="region" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("策略组")" Key="groups" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th>@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var n in FilteredNodes)
+                    {
+                        var dispReg = string.IsNullOrEmpty(n.Region) ? "全量" : n.Region;
+                        <tr>
+                            <td>
+                                <input class="form-check-input" type="checkbox" checked="@_selectedIds.Contains(n.Id)"
+                                       @onchange="e => ToggleSelect(n.Id, (bool)(e.Value ?? false))" />
+                            </td>
+                            <td>
+                                <span class="badge badge-toggle @(n.Enabled ? "badge-ok" : "badge-muted")"
+                                      @onclick="() => ToggleEnabledAsync(n, !n.Enabled)">
+                                    @I18n.T(n.Enabled ? "启用" : "停用")
+                                </span>
+                            </td>
+                            <td>
+                                <strong>@n.Name</strong>
+                                @if (n.Overridden)
+                                {
+                                    <span class="badge badge-warn ms-1">已修改</span>
+                                }
+                            </td>
+                            <td><code>@n.Protocol</code></td>
+                            <td>
+                                @dispReg
+                                @if (n.Overridden && !string.IsNullOrEmpty(n.AutoRegion))
+                                {
+                                    <span class="text-secondary small"> (自动:@n.AutoRegion)</span>
+                                }
+                            </td>
+                            <td><PolicyGroupChips Groups="@n.PolicyGroups" CountryGroups="@_countryGroups" Title="@n.Name" /></td>
+                            <td style="white-space:nowrap">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => OpenEditModal(n)">
+                                    <i class="bi bi-pencil"></i> @I18n.T("编辑")
+                                </button>
+                                <button type="button" class="btn btn-sm ms-1 @(n.Enabled ? "btn-outline-danger" : "btn-outline-success")"
+                                        @onclick="() => ToggleEnabledAsync(n, !n.Enabled)">
+                                    @I18n.T(n.Enabled ? "禁用" : "启用")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (FilteredNodes.Count == 0)
+        {
+            <div class="small text-secondary py-3 text-center">没有匹配的节点，换个关键字试试。</div>
+        }
+        <div class="small text-secondary mt-2">节点状态与策略组修改保存在覆盖规则中，点击「立即构建并发布订阅」后写入最终订阅。</div>
+    </div>
+</div>
+
+@if (_editNode is not null)
+{
+    var info = $"名称：{_editNode.Name}\n协议：{_editNode.Protocol}\n服务器：{_editNode.Server}\n端口：{_editNode.Port}\n来源：{_editNode.Tag}";
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">编辑节点 — @_editNode.Name</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editNode = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-secondary mb-2">影响链路：机场来源（@_editNode.Tag）→ 当前节点 → 策略组 → 订阅发布</div>
+                    <div class="mb-3"><label class="form-label">节点信息</label><pre class="logbox mb-0">@info</pre></div>
+                    <div class="mb-2">
+                        <label class="form-label">加入的策略组（清空 = 不加入任何组）</label>
+                        <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_editPgroups" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _editNode = null">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveEditModalAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_batchGroupOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">批量分配策略组（已选 @_selectedIds.Count 个机场节点）</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _batchGroupOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-secondary mb-3">修改后保存在节点覆盖规则中，需点击「立即构建并发布订阅」写入最终订阅。</div>
+                    <div class="mb-3">
+                        <label class="form-label">操作方式</label>
+                        <select class="form-select" @bind="_batchMode">
+                            <option value="set_pgroups">覆盖为所选策略组</option>
+                            <option value="add_pgroups">追加所选策略组</option>
+                            <option value="remove_pgroups">从所选策略组移除</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">目标策略组</label>
+                        <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_batchPgroups" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _batchGroupOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveBatchGroupAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_confirmBatchReset"
+              Title="@I18n.T("恢复默认")"
+              Message="@($"确定将选中的 {_selectedIds.Count} 个节点恢复为默认状态与策略组？")"
+              OnConfirm="ConfirmBatchResetAsync"
+              OnCancel="() => _confirmBatchReset = false" />
+
+@code {
+    private int _userId;
+    private List<UpstreamNodeDto> _nodes = [];
+    private UpstreamStats _stats = new(0, 0, 0, 0, 0, 0);
+    private List<string> _allGroups = [];
+    private List<string> _publicGroups = [];
+    private List<string> _countryGroups = [];
+
+    private string _srcFilter = "all";
+    private string _countryFilter = "all";
+    private string _statusFilter = "all";
+    private string _keyword = "";
+    private string _sortKey = "";
+    private bool _sortAsc = true;
+
+    private readonly HashSet<string> _selectedIds = new(StringComparer.Ordinal);
+    private UpstreamNodeDto? _editNode;
+    private List<string> _editPgroups = [];
+    private bool _batchGroupOpen;
+    private string _batchMode = "set_pgroups";
+    private List<string> _batchPgroups = [];
+    private bool _confirmBatchReset;
+
+    private IEnumerable<(string Tag, int Count)> SourceCounts
+        => _nodes.GroupBy(n => n.Tag).Select(g => (g.Key, g.Count()));
+
+    private IEnumerable<(string Code, int Count)> CountryCounts
+        => _nodes.GroupBy(n => string.IsNullOrEmpty(n.Region) ? "NONE" : n.Region)
+            .Select(g => (g.Key, g.Count()))
+            .OrderByDescending(x => x.Item2);
+
+    private List<UpstreamNodeDto> FilteredNodes
+    {
+        get
+        {
+            var kw = _keyword.Trim();
+            var q = _nodes.Where(n =>
+            {
+                if (_srcFilter != "all" && n.Tag != _srcFilter) return false;
+                if (_countryFilter != "all")
+                {
+                    if (_countryFilter == "NONE" && !string.IsNullOrEmpty(n.Region)) return false;
+                    if (_countryFilter != "NONE" && n.Region != _countryFilter) return false;
+                }
+                if (_statusFilter == "enabled" && !n.Enabled) return false;
+                if (_statusFilter == "disabled" && n.Enabled) return false;
+                if (_statusFilter == "modified" && !n.Overridden) return false;
+                if (!string.IsNullOrEmpty(kw))
+                {
+                    if (!n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                        && !n.Server.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                        && !n.Protocol.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                        && !n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                return true;
+            });
+
+            if (string.IsNullOrEmpty(_sortKey)) return q.ToList();
+            Func<UpstreamNodeDto, IComparable> sel = _sortKey switch
+            {
+                "enabled" => n => n.Enabled ? 1 : 0,
+                "name" => n => n.Name,
+                "type" => n => n.Protocol,
+                "region" => n => string.IsNullOrEmpty(n.Region) ? "全量" : n.Region,
+                "groups" => n => string.Join(',', n.PolicyGroups),
+                _ => n => n.Name,
+            };
+            return (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel)).ToList();
+        }
+    }
+
+    private bool AllFilteredSelected
+    {
+        get
+        {
+            var vis = FilteredNodes;
+            return vis.Count > 0 && vis.All(n => _selectedIds.Contains(n.Id));
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        (_allGroups, _publicGroups, _countryGroups, _) = await Data.GetGroupLookupsAsync(_userId);
+        (_nodes, _stats) = await UpstreamService.LoadUpstreamNodesAsync(_userId);
+        var validIds = _nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        _selectedIds.IntersectWith(validIds);
+    }
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private void ToggleSelect(string id, bool chk)
+    {
+        if (chk) _selectedIds.Add(id);
+        else _selectedIds.Remove(id);
+    }
+
+    private void ToggleSelectAllFiltered(bool chk)
+    {
+        foreach (var n in FilteredNodes)
+        {
+            if (chk) _selectedIds.Add(n.Id);
+            else _selectedIds.Remove(n.Id);
+        }
+    }
+
+    private void SelectAllFiltered() => ToggleSelectAllFiltered(true);
+    private void ClearSelection() => _selectedIds.Clear();
+
+    private async Task ToggleEnabledAsync(UpstreamNodeDto n, bool enabled)
+    {
+        var (ok, err) = await Data.SetUpstreamOverrideAsync(_userId, n.Id, enabled, null);
+        if (ok) { Toast.Show(enabled ? "已启用" : "已停用"); await LoadAsync(); }
+        else Toast.Show(err, true);
+    }
+
+    private void OpenEditModal(UpstreamNodeDto n)
+    {
+        _editNode = n;
+        _editPgroups = [.. n.PolicyGroups];
+    }
+
+    private async Task SaveEditModalAsync()
+    {
+        if (_editNode is null) return;
+        var (ok, err) = await Data.SetUpstreamOverrideAsync(_userId, _editNode.Id, null, _editPgroups);
+        if (ok)
+        {
+            Toast.Show(_editPgroups.Count > 0 ? "策略组已更新" : "已移出全部策略组");
+            _editNode = null;
+            await LoadAsync();
+        }
+        else Toast.Show(err, true);
+    }
+
+    private async Task BatchActionAsync(string action)
+    {
+        var cnt = await Data.BatchUpstreamOverridesAsync(_userId, _selectedIds, action);
+        Toast.Show($"已更新 {cnt} 个节点");
+        await LoadAsync();
+    }
+
+    private async Task ConfirmBatchResetAsync()
+    {
+        _confirmBatchReset = false;
+        await BatchActionAsync("reset");
+    }
+
+    private void OpenBatchGroupModal()
+    {
+        _batchMode = "set_pgroups";
+        _batchPgroups = [.. _publicGroups];
+        _batchGroupOpen = true;
+    }
+
+    private async Task SaveBatchGroupAsync()
+    {
+        var cnt = await Data.BatchUpstreamOverridesAsync(_userId, _selectedIds, _batchMode, _batchPgroups);
+        _batchGroupOpen = false;
+        Toast.Show($"已更新 {cnt} 个节点");
+        await LoadAsync();
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

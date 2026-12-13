@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MultiSubManager.Tests/MultiSubManager.Tests.csproj" />
+  <Project Path="MultiSubManager/MultiSubManager.csproj" />
+</Solution>

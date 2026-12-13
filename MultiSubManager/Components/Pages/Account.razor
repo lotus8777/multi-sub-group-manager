@@ -1,0 +1,142 @@
+@page "/account"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject PanelDataService Data
+@inject AuthService Auth
+@inject ToastService Toast
+@inject I18nService I18n
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>@I18n.T("账户信息") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+@if (_acc is not null)
+{
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="card-title h5 mb-3">@I18n.T("账户信息")</h2>
+            <div class="row g-3 align-items-center mb-2">
+                <div class="col-sm-3 text-secondary">@I18n.T("用户名")</div>
+                <div class="col-sm-9">
+                    <strong>@_acc.Username</strong>
+                    @if (_acc.IsAdmin)
+                    {
+                        <span class="badge badge-accent ms-1">@I18n.T("管理员")</span>
+                    }
+                </div>
+            </div>
+            <div class="row g-3 align-items-center mb-2">
+                <div class="col-sm-3 text-secondary">@I18n.T("注册时间")</div>
+                <div class="col-sm-9">@_acc.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</div>
+            </div>
+            <div class="row g-3 align-items-center mb-2">
+                <div class="col-sm-3 text-secondary">@I18n.T("邮箱")</div>
+                <div class="col-sm-9 d-flex flex-wrap align-items-center gap-2">
+                    @if (!string.IsNullOrEmpty(_acc.Email))
+                    {
+                        <span>@_acc.Email</span>
+                        <span class="badge @(_acc.EmailVerified ? "badge-ok" : "badge-warn")">@I18n.T(_acc.EmailVerified ? "已验证" : "未验证")</span>
+                    }
+                    else
+                    {
+                        <span class="text-secondary">@I18n.T("未绑定")</span>
+                    }
+                    <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => _showEmailModal = true">
+                        <i class="bi bi-envelope"></i> @I18n.T("修改邮箱")
+                    </button>
+                </div>
+            </div>
+            <div class="row g-3 align-items-center">
+                <div class="col-sm-3 text-secondary">密码</div>
+                <div class="col-sm-9">
+                    <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => _showPwModal = true">
+                        <i class="bi bi-lock"></i> @I18n.T("修改密码")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3" style="border-color:var(--console-err-border)">
+        <div class="card-body">
+            <h2 class="card-title h5 text-danger mb-2">@I18n.T("删除账号")</h2>
+            <p class="text-secondary mb-3">删除后，你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除，无法恢复。</p>
+            @if (_acc.IsAdmin)
+            {
+                <span class="text-secondary">管理员账号不能删除。</span>
+            }
+            else
+            {
+                <button type="button" class="btn btn-danger" @onclick="() => { _delConfirmInput = string.Empty; _showDelModal = true; }">
+                    <i class="bi bi-trash"></i> @I18n.T("删除我的账号")
+                </button>
+            }
+        </div>
+    </div>
+}
+
+<ChangePasswordModal Show="_showPwModal" UserId="_userId" OnClose="() => _showPwModal = false" />
+<BindEmailModal Show="_showEmailModal" UserId="_userId" Username="@(_acc?.Username ?? "")" InitialEmail="@(_acc?.Email ?? "")" OnClose="() => _showEmailModal = false" OnSaved="LoadAsync" />
+
+@if (_showDelModal && _acc is not null)
+{
+    var phrase = $"我确定要删除账号{_acc.Username}";
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@I18n.T("删除我的账号")</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _showDelModal = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-danger py-2">此操作无法撤销：你的订阅链接、订阅源、节点、分组、规则和构建记录将被全部删除。</div>
+                    <div class="mb-2">
+                        <label class="form-label">请输入「@phrase」确认删除</label>
+                        <input type="text" class="form-control" @bind="_delConfirmInput" placeholder="@phrase" autocomplete="off" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _showDelModal = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-danger" @onclick="DeleteMyAccountAsync">@I18n.T("确认")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private int _userId;
+    private AccountInfoViewModel? _acc;
+    private bool _showPwModal;
+    private bool _showEmailModal;
+    private bool _showDelModal;
+    private string _delConfirmInput = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => _acc = await Data.GetAccountInfoAsync(_userId);
+
+    private async Task DeleteMyAccountAsync()
+    {
+        if (_acc is null) return;
+        var phrase = $"我确定要删除账号{_acc.Username}";
+        if (_delConfirmInput.Trim() != phrase)
+        {
+            Toast.Show("确认文字不正确", true);
+            return;
+        }
+        var (ok, err) = await Auth.DeleteUserAsync(_userId, _acc.Username, "delete_account_self");
+        if (!ok) { Toast.Show(err, true); return; }
+        Toast.Show("账号已删除");
+        Nav.NavigateTo("login", forceLoad: true);
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

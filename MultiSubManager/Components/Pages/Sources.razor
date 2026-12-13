@@ -1,0 +1,508 @@
+@page "/sources"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject PanelDataService Data
+@inject ConfigBuilderService Builder
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("机场来源") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("机场来源")</h2>
+                <div class="impact-note"><i class="bi bi-diagram-2" aria-hidden="true"></i><span>@I18n.T("拉取并合并上游订阅源，直接影响「节点资源」与后续策略组分配（需发布生效）")</span></div>
+            </div>
+            <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> @I18n.T("添加订阅")
+            </button>
+        </div>
+
+        <div class="batch-panel mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div class="small fw-semibold">
+                    <i class="bi bi-list-ul me-1" aria-hidden="true"></i>@I18n.T("批量添加订阅", "Batch Add Subscriptions")
+                    <span class="text-secondary fw-normal"> @I18n.T("支持逗号、分号、冒号、空格或换行分隔多个链接，自动识别并默认加入全部策略组")</span>
+                </div>
+                <span class="badge @(_batchPreview.Items.Count > 0 ? "badge-ok" : "badge-muted")">
+                    @(I18n.IsEn ? $"{_batchPreview.Items.Count} links detected" : $"已识别 {_batchPreview.Items.Count} 个链接")
+                </span>
+            </div>
+            <textarea class="form-control form-control-sm font-monospace" rows="3"
+                      placeholder="一次粘贴多个机场订阅链接，支持逗号、分号、冒号、空格或换行分隔（可选「名称: 链接」格式）"
+                      value="@_batchText" @oninput="OnBatchInput"></textarea>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+                <div class="small text-secondary">@BatchPreviewSummary</div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearBatch">@I18n.T("清空")</button>
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@_batchBusy" @onclick="BatchAddAsync">
+                        @if (_batchBusy) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        else { <i class="bi bi-plus-circle" aria-hidden="true"></i> }
+                        @I18n.T("批量添加")
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        @if (FailedSources.Count > 0)
+        {
+            <div class="anomaly-banner mb-3" role="alert">
+                @foreach (var s in FailedSources)
+                {
+                    <div class="anomaly-item">
+                        <div style="flex:1;min-width:220px">
+                            <strong class="text-danger">@s.Name @(I18n.IsEn ? "fetch failed" : "拉取失败")</strong>
+                            <div class="small text-secondary text-break">@(s.LastError ?? "拉取失败")</div>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-danger" disabled="@(_fetchingKey == s.SourceKey)" @onclick="() => FetchOneAsync(s)">
+                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @I18n.T("重试")
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _errSource = s">
+                                <i class="bi bi-info-circle" aria-hidden="true"></i> @I18n.T("查看错误")
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <SortHeader Label="@I18n.T("状态")" Key="status" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("名称")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("节点数")" Key="count" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("覆盖国家")" Key="countries" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("最后成功时间")" Key="last_ok" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("变化数")" Key="delta" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("策略组")" Key="groups" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th>@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in SortedSources)
+                    {
+                        var isErr = s.Enabled && s.LastFetchOk == false;
+                        var effGroups = OrderedGroups(s.PolicyGroups);
+                        var delta = (s.LastNodeCount.HasValue && s.PrevNodeCount.HasValue) ? s.LastNodeCount.Value - s.PrevNodeCount.Value : (int?)null;
+                        var countries = s.SnapshotMeta?.Countries ?? [];
+                        <tr>
+                            <td>
+                                @if (!s.Enabled)
+                                {
+                                    <span class="badge badge-toggle badge-muted" @onclick="() => ToggleAsync(s)">@I18n.T("停用")</span>
+                                }
+                                else if (isErr)
+                                {
+                                    <span class="badge badge-err badge-toggle" @onclick="() => _errSource = s" title="@s.LastError">@I18n.T("拉取失败", "Failed")</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-toggle badge-ok" @onclick="() => ToggleAsync(s)">@I18n.T("正常")</span>
+                                }
+                            </td>
+                            <td>
+                                <strong>@s.Name</strong>
+                                @if (isErr && !string.IsNullOrEmpty(s.LastError))
+                                {
+                                    <div class="small text-danger text-break mt-1">@s.LastError</div>
+                                }
+                            </td>
+                            <td>@(s.LastNodeCount?.ToString() ?? "—")</td>
+                            <td>
+                                @if (countries.Count == 0)
+                                {
+                                    <span class="text-secondary">—</span>
+                                }
+                                else
+                                {
+                                    var top = string.Join(" · ", countries.Take(3).Select(c => c.Code));
+                                    var rest = countries.Count > 3 ? $" +{countries.Count - 3}" : "";
+                                    var unit = I18n.IsEn ? $"{countries.Count}" : $"{countries.Count} 国";
+                                    <button type="button" class="pg-more-btn" @onclick="() => _countryModalSource = s">@unit · @top@rest</button>
+                                }
+                            </td>
+                            <td style="white-space:nowrap">@(s.LastOkTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</td>
+                            <td>
+                                @if (delta is null)
+                                {
+                                    <span class="text-secondary">—</span>
+                                }
+                                else if (delta > 0)
+                                {
+                                    <span class="badge badge-ok">+@delta</span>
+                                }
+                                else if (delta < 0)
+                                {
+                                    <span class="badge badge-warn">@delta</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-muted">0</span>
+                                }
+                            </td>
+                            <td><PolicyGroupChips Groups="@effGroups" CountryGroups="@_countryGroups" Title="@s.Name" /></td>
+                            <td style="white-space:nowrap">
+                                <button type="button" class="btn btn-sm @(isErr ? "btn-danger" : "btn-outline-primary")"
+                                        disabled="@(_fetchingKey == s.SourceKey)" @onclick="() => FetchOneAsync(s)">
+                                    @if (_fetchingKey == s.SourceKey)
+                                    {
+                                        <span class="spinner-border spinner-border-sm me-1"></span>
+                                    }
+                                    else
+                                    {
+                                        <i class="bi @(isErr ? "bi-arrow-clockwise" : "bi-cloud-download")" aria-hidden="true"></i>
+                                    }
+                                    @I18n.T(isErr ? "重试" : "拉取")
+                                </button>
+                                @if (isErr)
+                                {
+                                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => _errSource = s">
+                                        <i class="bi bi-info-circle" aria-hidden="true"></i> @I18n.T("查看错误")
+                                    </button>
+                                }
+                                <a class="btn btn-outline-info btn-sm ms-1" href="airport/@Uri.EscapeDataString(s.SourceKey)" target="_blank" rel="noopener">
+                                    <i class="bi bi-eye" aria-hidden="true"></i> @I18n.T("查看")
+                                </a>
+                                <button type="button" class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => OpenEditModal(s)">
+                                    <i class="bi bi-pencil" aria-hidden="true"></i> @I18n.T("编辑")
+                                </button>
+                                <button type="button" class="btn btn-outline-danger btn-sm ms-1" @onclick="() => _delSource = s">
+                                    <i class="bi bi-trash" aria-hidden="true"></i> @I18n.T("删除")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@if (_editModalOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editKey is null ? I18n.T("添加订阅源", "Add Subscription") : I18n.T("编辑订阅源", "Edit Subscription"))</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editModalOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-secondary mb-2">影响链路：该机场来源拉取的节点将按此默认加入策略组，构建发布后写入订阅。</div>
+                    <div class="mb-3">
+                        <label class="form-label">订阅名称</label>
+                        <input type="text" class="form-control" @bind="_formName" placeholder="如: 新订阅" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">订阅链接</label>
+                        <input type="text" class="form-control" @bind="_formUrl" placeholder="https://..." />
+                    </div>
+                    <div class="mb-3">
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="srcEnabledChk" @bind="_formEnabled" />
+                            <label class="form-check-label" for="srcEnabledChk">启用该订阅源</label>
+                        </div>
+                        @if (_isAdmin)
+                        {
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input" type="checkbox" id="srcInsecureChk" @bind="_formInsecure" />
+                                <label class="form-check-label" for="srcInsecureChk">跳过证书</label>
+                            </div>
+                        }
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">加入的策略组（该源节点默认加入）</label>
+                        <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_formPgroups" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _editModalOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveModalAsync">@I18n.T(_editKey is null ? "添加" : "保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_countryModalSource is not null)
+{
+    var list = _countryModalSource.SnapshotMeta?.Countries ?? [];
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@_countryModalSource.Name — 覆盖国家分布</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _countryModalSource = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="table-responsive" style="max-height:360px;overflow:auto">
+                        <table class="table table-sm mb-0">
+                            <thead><tr><th>地区</th><th class="text-end">节点数</th></tr></thead>
+                            <tbody>
+                                @foreach (var c in list)
+                                {
+                                    <tr><td><strong>@RegionDetector.CountryLabel(c.Code)</strong></td><td class="text-end">@c.Count</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" @onclick="() => _countryModalSource = null">@I18n.T("关闭")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_errSource is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@_errSource.Name — 拉取异常详情</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errSource = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-danger py-2 text-break mb-3">@(_errSource.LastError ?? "拉取失败")</div>
+                    <div class="small mb-2"><strong>订阅地址：</strong><code class="text-break">@_errSource.Url</code></div>
+                    <div class="small mb-2"><strong>最近尝试：</strong>@(_errSource.LastFetchTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small mb-2"><strong>最后成功时间：</strong>@(_errSource.LastOkTime?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small text-secondary"><strong>当前兜底状态：</strong>@(_errSource.LastNodeCount is not null ? $"{_errSource.LastNodeCount} 个节点（旧快照兜底中）" : "无旧快照")</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" @onclick="() => _errSource = null">@I18n.T("关闭")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_delSource is not null"
+              Title="@I18n.T("删除")"
+              Message="确定删除该订阅源？"
+              Danger="true"
+              OnConfirm="ConfirmDeleteAsync"
+              OnCancel="() => _delSource = null" />
+
+@code {
+    private int _userId;
+    private bool _isAdmin;
+    private List<SourceViewModel> _sources = [];
+    private List<string> _allGroups = [];
+    private List<string> _publicGroups = [];
+    private List<string> _countryGroups = [];
+
+    private string _sortKey = "";
+    private bool _sortAsc = true;
+
+    private string _batchText = "";
+    private BatchSourceParseResult _batchPreview = new([], 0, 0);
+    private bool _batchBusy;
+
+    private string? _fetchingKey;
+    private SourceViewModel? _errSource;
+    private SourceViewModel? _countryModalSource;
+    private SourceViewModel? _delSource;
+
+    private bool _editModalOpen;
+    private string? _editKey;
+    private string _formName = "";
+    private string _formUrl = "";
+    private bool _formEnabled = true;
+    private bool _formInsecure;
+    private List<string> _formPgroups = [];
+    private bool _saving;
+
+    private List<SourceViewModel> FailedSources
+        => _sources.Where(s => s.Enabled && s.LastFetchOk == false).ToList();
+
+    private IEnumerable<SourceViewModel> SortedSources
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(_sortKey)) return _sources;
+            Func<SourceViewModel, IComparable> sel = _sortKey switch
+            {
+                "status" => s => !s.Enabled ? 0 : (s.LastFetchOk == false ? 2 : 1),
+                "name" => s => s.Name,
+                "count" => s => s.LastNodeCount ?? -1,
+                "countries" => s => s.SnapshotMeta?.Countries.Count ?? -1,
+                "last_ok" => s => s.LastOkTime ?? DateTime.MinValue,
+                "delta" => s => (s.LastNodeCount.HasValue && s.PrevNodeCount.HasValue) ? s.LastNodeCount.Value - s.PrevNodeCount.Value : -999999,
+                "groups" => s => string.Join(',', OrderedGroups(s.PolicyGroups)),
+                _ => s => s.Id,
+            };
+            return _sortAsc ? _sources.OrderBy(sel) : _sources.OrderByDescending(sel);
+        }
+    }
+
+    private string BatchPreviewSummary
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_batchText)) return "";
+            var existingUrls = _sources.Select(s => s.Url).ToHashSet(StringComparer.Ordinal);
+            var dupExisting = _batchPreview.Items.Count(it => existingUrls.Contains(it.Url));
+            var newCnt = _batchPreview.Items.Count - dupExisting;
+            var parts = new List<string> { I18n.IsEn ? $"New: {newCnt}" : $"可新增 {newCnt} 个" };
+            if (dupExisting > 0) parts.Add(I18n.IsEn ? $"Existing dup: {dupExisting}" : $"已存在重复 {dupExisting} 个");
+            if (_batchPreview.DupInBatch > 0) parts.Add(I18n.IsEn ? $"Input dup: {_batchPreview.DupInBatch}" : $"输入重复 {_batchPreview.DupInBatch} 个");
+            if (_batchPreview.InvalidCount > 0) parts.Add(I18n.IsEn ? $"Ignored invalid: {_batchPreview.InvalidCount}" : $"忽略非链接 {_batchPreview.InvalidCount} 项");
+            return string.Join(" · ", parts);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _isAdmin = state.User.IsAdminUser();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        (_allGroups, _publicGroups, _countryGroups, _) = await Data.GetGroupLookupsAsync(_userId);
+        _sources = await Data.GetSourcesAsync(_userId);
+    }
+
+    private List<string> OrderedGroups(List<string>? pgs)
+    {
+        var eff = pgs ?? _publicGroups;
+        return _publicGroups.Concat(eff.Where(g => !_publicGroups.Contains(g))).Where(eff.Contains).ToList();
+    }
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private void OnBatchInput(ChangeEventArgs e)
+    {
+        _batchText = e.Value?.ToString() ?? "";
+        _batchPreview = BatchSourceParser.Parse(_batchText);
+    }
+
+    private void ClearBatch()
+    {
+        _batchText = "";
+        _batchPreview = new([], 0, 0);
+    }
+
+    private async Task BatchAddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_batchText))
+        {
+            Toast.Show("请先粘贴至少一个机场订阅链接", true);
+            return;
+        }
+        _batchBusy = true;
+        try
+        {
+            var (ok, err, added, skipped, _) = await Data.BatchAddSourcesAsync(_userId, _batchText);
+            if (!ok)
+            {
+                Toast.Show(err, true);
+                return;
+            }
+            ClearBatch();
+            var msg = $"已批量添加 {added} 个机场订阅（默认进入所有策略组）" + (skipped > 0 ? $"，跳过 {skipped} 个重复" : "");
+            Toast.Show(msg);
+            await LoadAsync();
+        }
+        finally
+        {
+            _batchBusy = false;
+        }
+    }
+
+    private void OpenAddModal()
+    {
+        _editKey = null;
+        _formName = "";
+        _formUrl = "";
+        _formEnabled = true;
+        _formInsecure = false;
+        _formPgroups = [.. _publicGroups];
+        _editModalOpen = true;
+    }
+
+    private void OpenEditModal(SourceViewModel s)
+    {
+        _editKey = s.SourceKey;
+        _formName = s.Name;
+        _formUrl = s.Url;
+        _formEnabled = s.Enabled;
+        _formInsecure = s.Insecure;
+        _formPgroups = s.PolicyGroups is not null ? [.. s.PolicyGroups] : [.. _publicGroups];
+        _editModalOpen = true;
+    }
+
+    private async Task SaveModalAsync()
+    {
+        _saving = true;
+        try
+        {
+            var (ok, err) = await Data.SaveSourceAsync(
+                _userId, _isAdmin, _editKey, _formName, _formUrl, _formEnabled, _formInsecure, _formPgroups);
+            if (!ok)
+            {
+                Toast.Show(err, true);
+                return;
+            }
+            _editModalOpen = false;
+            Toast.Show("订阅列表已保存");
+            await LoadAsync();
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task ToggleAsync(SourceViewModel s)
+    {
+        await Data.ToggleSourceAsync(_userId, s.SourceKey);
+        await LoadAsync();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_delSource is null) return;
+        await Data.DeleteSourceAsync(_userId, _delSource.SourceKey);
+        _delSource = null;
+        Toast.Show("已删除");
+        await LoadAsync();
+    }
+
+    private async Task FetchOneAsync(SourceViewModel s)
+    {
+        _fetchingKey = s.SourceKey;
+        try
+        {
+            var (ok, count, err) = await Builder.FetchOneSourceAsync(_userId, s.SourceKey, _isAdmin);
+            if (ok)
+                Toast.Show($"「{s.Name}」已拉取 {count} 个节点，构建后发布到订阅");
+            else
+                Toast.Show($"「{s.Name}」拉取失败：{err}", true);
+            await LoadAsync();
+        }
+        finally
+        {
+            _fetchingKey = null;
+        }
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

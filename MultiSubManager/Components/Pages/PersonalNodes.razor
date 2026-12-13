@@ -1,0 +1,332 @@
+@page "/nodes"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject PanelDataService Data
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("个人节点") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("个人节点") <small class="text-secondary fw-normal">@I18n.T("粘贴分享链接，自动转为 Clash 节点并随订阅发布")</small></h2>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>影响链路：个人节点 → 策略组 → 订阅发布</span></div>
+            </div>
+            <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
+                <i class="bi bi-plus-lg"></i> @I18n.T("添加个人节点")
+            </button>
+        </div>
+
+        @if (_selectedKeys.Count > 0)
+        {
+            <div class="bulk-bar">
+                <span class="fw-semibold small">@(I18n.IsEn ? $"{_selectedKeys.Count} selected" : $"已选 {_selectedKeys.Count} 个")</span>
+                <button type="button" class="btn btn-sm btn-outline-success" @onclick='() => BatchActionAsync("enable")'><i class="bi bi-check-circle"></i> @I18n.T("批量启用")</button>
+                <button type="button" class="btn btn-sm btn-outline-warning" @onclick='() => BatchActionAsync("disable")'><i class="bi bi-pause-circle"></i> @I18n.T("批量停用")</button>
+                <button type="button" class="btn btn-sm btn-primary" @onclick="OpenBatchGroupModal"><i class="bi bi-diagram-3"></i> @I18n.T("批量分组")</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => _selectedKeys.Clear()">@I18n.T("清空选择")</button>
+            </div>
+        }
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="width:36px">
+                            <input class="form-check-input" type="checkbox" checked="@AllSelected"
+                                   @onchange="e => ToggleSelectAll((bool)(e.Value ?? false))" title="全选" />
+                        </th>
+                        <SortHeader Label="@I18n.T("状态")" Key="enabled" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("名称")" Key="name" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("策略组")" Key="groups" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th>@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var n in SortedNodes)
+                    {
+                        <tr>
+                            <td>
+                                <input class="form-check-input" type="checkbox" checked="@_selectedKeys.Contains(n.NodeKey)"
+                                       @onchange="e => ToggleSelect(n.NodeKey, (bool)(e.Value ?? false))" />
+                            </td>
+                            <td>
+                                <span class="badge badge-toggle @(n.Enabled ? "badge-ok" : "badge-muted")"
+                                      @onclick="() => ToggleAsync(n)">
+                                    @I18n.T(n.Enabled ? "启用" : "停用")
+                                </span>
+                            </td>
+                            <td><strong>@n.Name</strong> <code class="ms-1">@n.Protocol</code></td>
+                            <td><PolicyGroupChips Groups="@n.PolicyGroups" CountryGroups="@_countryGroups" Title="@n.Name" /></td>
+                            <td style="white-space:nowrap">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => OpenEditModal(n)"><i class="bi bi-pencil"></i> @I18n.T("编辑")</button>
+                                <button type="button" class="btn btn-outline-danger btn-sm ms-1" @onclick="() => _delNode = n"><i class="bi bi-trash"></i> @I18n.T("删除")</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_previewYaml))
+        {
+            <pre class="logbox mt-3">@_previewYaml</pre>
+        }
+        <div class="small text-secondary mt-2">个人节点随全量订阅发布；策略组决定节点加入 Clash 配置里的哪些策略组。默认全部加入。添加后点“立即构建并发布订阅”生效。</div>
+    </div>
+</div>
+
+@if (_addOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@I18n.T("添加个人节点")</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _addOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">分享链接（支持 vless / vmess / trojan / ss / hysteria2 / anytls）</label>
+                        <textarea class="form-control font-monospace" rows="3" @bind="_addLink" placeholder="vless://... 或 vmess://..."></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">自定义名称（可选，留空使用链接备注）</label>
+                        <input type="text" class="form-control" @bind="_addName" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">加入的策略组</label>
+                        <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_addPgroups" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _addOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="AddNodeAsync">添加</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_editNode is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">编辑节点策略组 — @_editNode.Name</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editNode = null"></button>
+                </div>
+                <div class="modal-body">
+                    <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_editPgroups" />
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _editNode = null">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveEditAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_batchGroupOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">批量调整策略组（已选 @_selectedKeys.Count 个个人节点）</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _batchGroupOpen = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">调整方式</label>
+                        <select class="form-select" @bind="_batchMode">
+                            <option value="set_pgroups">覆盖为所选策略组</option>
+                            <option value="add_pgroups">追加所选策略组</option>
+                            <option value="remove_pgroups">从所选策略组移除</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">目标策略组</label>
+                        <PolicyGroupPicker AllGroups="_allGroups" CountryGroups="_countryGroups" @bind-Selected="_batchPgroups" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _batchGroupOpen = false">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveBatchGroupAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_delNode is not null"
+              Title="@I18n.T("删除")"
+              Message="确定删除该个人节点？"
+              Danger="true"
+              OnConfirm="ConfirmDeleteAsync"
+              OnCancel="() => _delNode = null" />
+
+@code {
+    private int _userId;
+    private List<PersonalNodeViewModel> _nodes = [];
+    private List<string> _allGroups = [];
+    private List<string> _publicGroups = [];
+    private List<string> _countryGroups = [];
+
+    private string _sortKey = "";
+    private bool _sortAsc = true;
+    private readonly HashSet<string> _selectedKeys = new(StringComparer.Ordinal);
+
+    private bool _addOpen;
+    private string _addLink = "";
+    private string _addName = "";
+    private List<string> _addPgroups = [];
+    private string? _previewYaml;
+
+    private PersonalNodeViewModel? _editNode;
+    private List<string> _editPgroups = [];
+    private PersonalNodeViewModel? _delNode;
+
+    private bool _batchGroupOpen;
+    private string _batchMode = "set_pgroups";
+    private List<string> _batchPgroups = [];
+
+    private IEnumerable<PersonalNodeViewModel> SortedNodes
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(_sortKey)) return _nodes;
+            Func<PersonalNodeViewModel, IComparable> sel = _sortKey switch
+            {
+                "enabled" => n => n.Enabled ? 1 : 0,
+                "name" => n => n.Name,
+                "groups" => n => string.Join(',', n.PolicyGroups),
+                _ => n => n.Id,
+            };
+            return _sortAsc ? _nodes.OrderBy(sel) : _nodes.OrderByDescending(sel);
+        }
+    }
+
+    private bool AllSelected => _nodes.Count > 0 && _nodes.All(n => _selectedKeys.Contains(n.NodeKey));
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        (_allGroups, _publicGroups, _countryGroups, _) = await Data.GetGroupLookupsAsync(_userId);
+        _nodes = await Data.GetPersonalNodesAsync(_userId);
+        _selectedKeys.IntersectWith(_nodes.Select(n => n.NodeKey).ToHashSet(StringComparer.Ordinal));
+    }
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private void ToggleSelect(string key, bool chk)
+    {
+        if (chk) _selectedKeys.Add(key);
+        else _selectedKeys.Remove(key);
+    }
+
+    private void ToggleSelectAll(bool chk)
+    {
+        _selectedKeys.Clear();
+        if (chk)
+        {
+            foreach (var n in _nodes) _selectedKeys.Add(n.NodeKey);
+        }
+    }
+
+    private void OpenAddModal()
+    {
+        _addLink = "";
+        _addName = "";
+        _addPgroups = [.. _publicGroups];
+        _addOpen = true;
+    }
+
+    private async Task AddNodeAsync()
+    {
+        var (ok, err, preview) = await Data.AddPersonalNodeAsync(_userId, _addLink, _addName, _addPgroups);
+        if (!ok) { Toast.Show(err, true); return; }
+        _previewYaml = preview;
+        _addOpen = false;
+        Toast.Show("个人节点已添加");
+        await LoadAsync();
+    }
+
+    private async Task ToggleAsync(PersonalNodeViewModel n)
+    {
+        await Data.TogglePersonalNodeAsync(_userId, n.NodeKey, !n.Enabled);
+        Toast.Show(!n.Enabled ? "已启用" : "已停用");
+        await LoadAsync();
+    }
+
+    private void OpenEditModal(PersonalNodeViewModel n)
+    {
+        _editNode = n;
+        _editPgroups = [.. n.PolicyGroups];
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (_editNode is null) return;
+        var (ok, err) = await Data.UpdatePersonalNodePolicyGroupsAsync(_userId, _editNode.NodeKey, _editPgroups);
+        if (!ok) { Toast.Show(err, true); return; }
+        _editNode = null;
+        Toast.Show("策略组已更新");
+        await LoadAsync();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_delNode is null) return;
+        await Data.DeletePersonalNodeAsync(_userId, _delNode.NodeKey);
+        _delNode = null;
+        Toast.Show("已删除");
+        await LoadAsync();
+    }
+
+    private async Task BatchActionAsync(string action)
+    {
+        var cnt = await Data.BatchPersonalNodesAsync(_userId, _selectedKeys, action);
+        Toast.Show($"已更新 {cnt} 个个人节点");
+        await LoadAsync();
+    }
+
+    private void OpenBatchGroupModal()
+    {
+        _batchMode = "set_pgroups";
+        _batchPgroups = [.. _publicGroups];
+        _batchGroupOpen = true;
+    }
+
+    private async Task SaveBatchGroupAsync()
+    {
+        if (_batchMode == "set_pgroups" && _batchPgroups.Count == 0)
+        {
+            Toast.Show("请至少选择一个策略组", true);
+            return;
+        }
+        var cnt = await Data.BatchPersonalNodesAsync(_userId, _selectedKeys, _batchMode, _batchPgroups);
+        _batchGroupOpen = false;
+        Toast.Show($"已更新 {cnt} 个个人节点");
+        await LoadAsync();
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

@@ -1,0 +1,345 @@
+@page "/rules-builtin"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ConfigBuilderService Builder
+@inject PanelDataService Data
+@inject ToastService Toast
+@inject I18nService I18n
+@implements IDisposable
+
+<PageTitle>@I18n.T("内置分流规则") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <h2 class="card-title h5 mb-1">@I18n.T("内置分流规则") <small class="text-secondary fw-normal">修改内置规则目标；同时生效于 Clash 与 Shadowrocket</small></h2>
+        <div class="impact-note mb-3"><i class="bi bi-diagram-2"></i><span>影响链路：内置规则目标 → 策略组 → 订阅发布（改目标后需重新构建并发布生效）</span></div>
+
+        <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+            <input class="form-control" style="flex:1;min-width:240px"
+                   placeholder="筛选：服务 / 匹配内容 / 目标，例如 Apple、YouTube、DIRECT"
+                   @bind="_filter" @bind:event="oninput" />
+            @if (_isAdmin)
+            {
+                <button type="button" class="btn btn-outline-primary" @onclick="RefreshRulesAsync">
+                    <i class="bi bi-cloud-arrow-down"></i> @I18n.T("更新规则")
+                </button>
+            }
+            <button type="button" class="btn btn-outline-secondary" @onclick="() => _confirmResetAll = true">
+                <i class="bi bi-arrow-counterclockwise"></i> @I18n.T("全部恢复默认")
+            </button>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <SortHeader Label="#" Key="idx" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("服务")" Key="label" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("匹配")" Key="match" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("默认分组")" Key="default" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <SortHeader Label="@I18n.T("当前分组")" Key="effective" CurrentKey="@_sortKey" Asc="@_sortAsc" OnSort="SortBy" />
+                        <th>@I18n.T("操作")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{ var rowNum = 0; }
+                    @foreach (var b in FilteredRules)
+                    {
+                        rowNum++;
+                        <tr>
+                            <td>@rowNum</td>
+                            <td><strong>@b.Label</strong></td>
+                            <td>
+                                <code>@b.Match</code>
+                                @if (b.Source == "link")
+                                {
+                                    <span class="badge badge-info ms-1">链接</span>
+                                }
+                                else if (b.Source == "builtin")
+                                {
+                                    <span class="badge badge-muted ms-1">内置</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-muted ms-1">内联</span>
+                                }
+                                @if (b.Count is not null)
+                                {
+                                    <span class="text-secondary small ms-1">@b.Count 条</span>
+                                }
+                            </td>
+                            <td>@b.DefaultTarget</td>
+                            <td>
+                                @b.EffectiveTarget
+                                @if (b.Modified)
+                                {
+                                    <span class="badge badge-warn ms-1">自定义</span>
+                                }
+                                @if (b.LiveTarget is not null && b.LiveTarget != b.EffectiveTarget)
+                                {
+                                    <span class="badge badge-warn ms-1">待构建</span>
+                                }
+                            </td>
+                            <td>
+                                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => OpenEditModal(b)">@I18n.T("修改")</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (FilteredRules.Count == 0)
+        {
+            <div class="small text-secondary py-3 text-center">没有匹配的内置规则，换个关键字试试。</div>
+        }
+    </div>
+</div>
+
+@if (_editRule is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">修改内置规则 — @_editRule.Label</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _editRule = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-secondary mb-3">
+                        匹配内容：<code>@_editRule.Match</code><br />
+                        默认分组：<strong>@_editRule.DefaultTarget</strong>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">当前目标分组（仅自己生效）</label>
+                        <select class="form-select" @bind="_editTarget">
+                            @foreach (var t in _validTargets)
+                            {
+                                <option value="@t">@t</option>
+                            }
+                        </select>
+                    </div>
+                    @if (_isAdmin)
+                    {
+                        <hr />
+                        <div class="mb-1">
+                            <label class="form-label">系统默认分组（仅管理员可改，影响所有未自定义的用户）</label>
+                            <div class="input-group">
+                                <select class="form-select" @bind="_editDefaultTarget">
+                                    @foreach (var t in _validTargets)
+                                    {
+                                        <option value="@t">@t</option>
+                                    }
+                                </select>
+                                <button type="button" class="btn btn-outline-secondary" @onclick="SaveDefaultTargetAsync">设为系统默认</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _editRule = null">@I18n.T("取消")</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveOverrideAsync">@I18n.T("保存")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_refreshModalOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">更新规则</h5>
+                    @if (!_refreshBusy)
+                    {
+                        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _refreshModalOpen = false"></button>
+                    }
+                </div>
+                <div class="modal-body">
+                    @if (_refreshBusy)
+                    {
+                        <div class="text-center py-4">
+                            <div class="spinner-border" role="status"></div>
+                            <div class="mt-2 text-secondary">正在拉取规则文件并检测全部链接规则集，请稍候…</div>
+                        </div>
+                    }
+                    else
+                    {
+                        var bad = _linkResults.Count(x => !x.Ok);
+                        <div class="alert @(_refreshOk ? "alert-success" : "alert-warning") py-2">
+                            规则文件已刷新并重新构建发布。链接规则集共 @_linkResults.Count 个，失效 @bad 个。链接类规则由客户端每天自动拉取最新内容，这里检测的是链接本身是否可用。
+                        </div>
+                        <h3 class="h6 mt-3">面板拉取的规则文件</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm mb-0">
+                                <tbody>
+                                    @foreach (var f in _fileResults)
+                                    {
+                                        <tr>
+                                            <td>@f.File</td>
+                                            <td><span class="badge @(f.Ok ? "badge-ok" : "badge-warn")">@(f.Ok ? "已更新" : "沿用旧快照")</span></td>
+                                            <td class="small text-secondary">@f.Message</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <h3 class="h6 mt-3">链接规则集检测</h3>
+                        <div class="table-responsive" style="max-height:320px;overflow:auto">
+                            <table class="table table-sm mb-0">
+                                <tbody>
+                                    @foreach (var x in _linkResults)
+                                    {
+                                        <tr>
+                                            <td>@x.Name</td>
+                                            <td><span class="badge @(x.Ok ? "badge-ok" : "badge-err")">@(x.Ok ? "正常" : "失效")</span></td>
+                                            <td class="small text-secondary">@x.Detail</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" disabled="@_refreshBusy" @onclick="() => _refreshModalOpen = false">@I18n.T("关闭")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_confirmResetAll"
+              Title="@I18n.T("全部恢复默认")"
+              Message="确定把全部内置规则恢复默认吗？"
+              OnConfirm="ConfirmResetAllAsync"
+              OnCancel="() => _confirmResetAll = false" />
+
+@code {
+    private int _userId;
+    private bool _isAdmin;
+    private List<BuiltinRuleViewModel> _rules = [];
+    private List<string> _validTargets = [];
+    private string _filter = "";
+    private string _sortKey = "";
+    private bool _sortAsc = true;
+
+    private BuiltinRuleViewModel? _editRule;
+    private string _editTarget = "";
+    private string _editDefaultTarget = "";
+    private bool _confirmResetAll;
+
+    private bool _refreshModalOpen;
+    private bool _refreshBusy;
+    private bool _refreshOk;
+    private List<ExternalRuleFetchResult> _fileResults = [];
+    private List<RuleLinkCheckResult> _linkResults = [];
+
+    private List<BuiltinRuleViewModel> FilteredRules
+    {
+        get
+        {
+            var indexed = _rules.Select((r, i) => (Rule: r, Idx: i));
+            var kw = _filter.Trim();
+            if (!string.IsNullOrEmpty(kw))
+            {
+                indexed = indexed.Where(x =>
+                    x.Rule.Label.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || x.Rule.Match.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || x.Rule.EffectiveTarget.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || x.Rule.DefaultTarget.Contains(kw, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrEmpty(_sortKey))
+            {
+                Func<(BuiltinRuleViewModel Rule, int Idx), IComparable> sel = _sortKey switch
+                {
+                    "idx" => x => x.Idx,
+                    "label" => x => x.Rule.Label,
+                    "match" => x => x.Rule.Match,
+                    "default" => x => x.Rule.DefaultTarget,
+                    "effective" => x => x.Rule.EffectiveTarget,
+                    _ => x => x.Idx,
+                };
+                indexed = _sortAsc ? indexed.OrderBy(sel) : indexed.OrderByDescending(sel);
+            }
+            return indexed.Select(x => x.Rule).ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _isAdmin = state.User.IsAdminUser();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        (_, _, _, _validTargets) = await Data.GetGroupLookupsAsync(_userId);
+        _rules = await Builder.GetBuiltinRulesViewAsync(_userId);
+    }
+
+    private void SortBy(string key)
+    {
+        if (_sortKey == key) _sortAsc = !_sortAsc;
+        else { _sortKey = key; _sortAsc = true; }
+    }
+
+    private void OpenEditModal(BuiltinRuleViewModel b)
+    {
+        _editRule = b;
+        _editTarget = b.EffectiveTarget;
+        _editDefaultTarget = b.DefaultTarget;
+    }
+
+    private async Task SaveOverrideAsync()
+    {
+        if (_editRule is null) return;
+        var (ok, err) = await Data.SetBuiltinOverrideAsync(_userId, _editRule.Key, _editTarget);
+        if (!ok) { Toast.Show(err, true); return; }
+        _editRule = null;
+        Toast.Show("规则目标已更新，构建发布后生效");
+        await LoadAsync();
+    }
+
+    private async Task SaveDefaultTargetAsync()
+    {
+        if (_editRule is null || !_isAdmin) return;
+        var (ok, err) = await Data.SetAdminBuiltinDefaultAsync(_userId, _editRule.Key, _editDefaultTarget);
+        if (!ok) { Toast.Show(err, true); return; }
+        Toast.Show("系统默认分组已更新");
+        await LoadAsync();
+    }
+
+    private async Task ConfirmResetAllAsync()
+    {
+        _confirmResetAll = false;
+        await Data.ResetBuiltinOverridesAsync(_userId);
+        Toast.Show("已全部恢复默认");
+        await LoadAsync();
+    }
+
+    private async Task RefreshRulesAsync()
+    {
+        if (!_isAdmin) return;
+        _refreshModalOpen = true;
+        _refreshBusy = true;
+        StateHasChanged();
+        try
+        {
+            (_fileResults, _linkResults, _refreshOk, _) = await Builder.RefreshRulesAndRebuildAllAsync();
+            await LoadAsync();
+        }
+        finally
+        {
+            _refreshBusy = false;
+        }
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

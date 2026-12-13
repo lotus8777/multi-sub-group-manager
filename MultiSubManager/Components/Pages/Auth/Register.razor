@@ -1,0 +1,90 @@
+@page "/register"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<PageTitle>注册账号 · 多订阅分组分流系统</PageTitle>
+
+<div class="text-center">
+    <div class="auth-logo"><i class="bi bi-person-plus" aria-hidden="true"></i></div>
+    <h1 class="auth-title">注册账号</h1>
+    <div class="auth-sub">订阅融合与分流规则管理</div>
+</div>
+
+@if (!string.IsNullOrEmpty(Err))
+{
+    <div class="alert alert-danger py-2">@Err</div>
+}
+
+@if (_regOpen)
+{
+    <form method="post" action="auth/register">
+        <div class="mb-3">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-person" aria-hidden="true"></i></span>
+                <input type="text" class="form-control" name="username" placeholder="用户名（3-32 位字母/数字/._-）" autocomplete="username" required autofocus />
+            </div>
+        </div>
+        <div class="mb-3">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-lock" aria-hidden="true"></i></span>
+                <input type="password" class="form-control" name="password" placeholder="密码（至少 8 位）" autocomplete="new-password" required />
+            </div>
+        </div>
+        <div class="mb-3">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-lock-fill" aria-hidden="true"></i></span>
+                <input type="password" class="form-control" name="password2" placeholder="再次输入密码" autocomplete="new-password" required />
+            </div>
+        </div>
+        <div class="mb-3">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-envelope" aria-hidden="true"></i></span>
+                <input type="email" class="form-control" name="email" placeholder="邮箱（找回密码用）" autocomplete="email" required />
+            </div>
+        </div>
+        <div class="mb-3">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-key" aria-hidden="true"></i></span>
+                <input type="text" class="form-control" name="reg_code" placeholder="注册码（向管理员索取）" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+            </div>
+        </div>
+        <div class="d-flex gap-2 mb-3 align-items-stretch">
+            <div class="input-group flex-grow-1">
+                <span class="input-group-text"><i class="bi bi-shield-check" aria-hidden="true"></i></span>
+                <input type="text" class="form-control" name="captcha" placeholder="验证码" autocomplete="off" autocapitalize="characters" required />
+            </div>
+            <button type="button" class="cap-btn" title="点击刷新验证码" aria-label="点击刷新验证码" onclick="var i=this.querySelector('img');if(i)i.src='captcha?t='+Date.now()">
+                <img class="cap-img" src="captcha" alt="验证码" />
+            </button>
+        </div>
+        <button type="submit" class="btn auth-btn w-100">注册</button>
+    </form>
+}
+else
+{
+    <div class="alert alert-warning py-2" role="alert">当前未开放注册：需要管理员提供有效注册码才能注册。</div>
+}
+
+<div class="text-center mt-3"><a class="auth-link" href="login">返回登录</a></div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
+    private bool _regOpen;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthStateTask is not null)
+        {
+            var state = await AuthStateTask;
+            if (state.User.Identity?.IsAuthenticated == true)
+            {
+                Nav.NavigateTo("subs");
+                return;
+            }
+        }
+        _regOpen = await Auth.AnyRegCodeOpenAsync();
+    }
+}

@@ -1,89 +1,114 @@
-# Multi-Subscription Group Routing System — Subscription Merging & Routing Rules Panel
+# MultiSubManager — Multi-Subscription Group Routing System (ASP.NET Core Blazor Server)
 
 [简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md)
 
-A lightweight self-hosted panel: pull multiple subscriptions (Clash format), merge and clean them, then regenerate subscriptions with your own policy groups and routing rules, outputting **Clash / V2Ray / Shadowrocket** formats. Pure Python standard library + PyYAML, all data in SQLite (`panel.db`), no framework dependencies.
+A lightweight self-hosted subscription fusion and routing rule management panel built with **.NET 10 + ASP.NET Core Blazor Server (InteractiveServer) + EF Core SQLite**. It fetches, merges, deduplicates, and cleans multiple upstream Clash subscriptions alongside personal nodes, then regenerates **Clash / V2Ray / Shadowrocket** subscriptions using customizable policy groups and routing rules.
 
-> **Live demo**: [3x4y.us.ci](https://3x4y.us.ci/) — invite code `FFSEY3CESF` (20 spots, first come first served)
+> **Live Instances**: [3x4y.us.ci](https://3x4y.us.ci/) / [sub.1x2y.uk](https://sub.1x2y.uk/)
 
 ## Features
 
-- **Multi-user**: registration by registration code (admin generates / disables / deletes codes under "Registration Codes" in the user menu, or through the `/api/reg_codes/*` endpoints; the registration page shows no form while no usable code exists); the first registered user automatically becomes admin; each user's data (sources, nodes, groups, rules) is fully isolated — admin can view everything but cannot modify others' data; per-user subscription links (token is the credential), download filename is the username; email verification and password reset by email (admin configures SMTP under Accounts, e.g. Brevo)
-- **Subscription sources**: add/enable/edit sources, one-click fetch latest (records last fetch time and node count); view each subscription's own groups
-- **Unified group model**: every group is a database record and editable; public groups are templates (copied to each user at registration), private groups are visible only to their creator; each source and each node can be assigned to specific groups; country groups collapse into a single "Country Groups" entry in the UI
-- **Seed data**: 24 public groups (Auto Select / Manual Select / Google / Meta / Claude / Apple / YouTube / Telegram / Fallback / Mining / country groups, etc.) and 71 built-in routing rules are stored in the database at initialization — import nodes and build right away
-- **Node management**: filter upstream nodes by source/country/keyword/status, per-node enable/disable and group overrides
-- **Single nodes**: paste a V2Ray link (vless/vmess/trojan/ss/hysteria2/anytls) to auto-convert it to a Clash node
-- **Routing rules**: built-in rules (Google/Meta/Claude/Apple/AI/IP-sensitive services such as X/Twitter, GitHub, PayPal, Stripe, Binance, OKX/mining/ads/GEOIP, etc., including DustinWin/ruleset_geodata, MetaCubeX, and HosheaPDNX rule-sets) + personal rules; built-in rule targets can be overridden per user, and admins can change the defaults (all stored in the database)
-- **Shadowrocket**: generates a native .conf (policy groups + rules) and a node bundle
-- **Build log**: build records grouped by date (manual/auto) with details, kept for 30 days
-- **UI**: Bootstrap 5.3, light/dark/auto (by time) themes, Chinese/English switch (auto-detected from browser language), sortable table columns; recommended clients on the home page
-- **Geodata**: generated Clash configs include `geo-auto-update` so clients keep GeoIP/GeoSite data fresh
+- **Multi-user Isolation & Registration Codes**: First-run setup wizard (`/setup`) or `PANEL_PASSWORD` bootstrap; users register with admin-issued registration codes (also manageable via `/api/reg_codes/*` JSON endpoints); strict per-user data isolation and dedicated subscription URLs (`/sub/{token}/clash|v2ray|sr/rules`) where `sub_token` acts as the credential and the download filename matches the username.
+- **Security & Authentication**: PBKDF2-SHA256 (600,000 iterations), SVG captcha on auth forms, 15-minute brute-force rate limiting, MailKit SMTP email verification and password reset, plus optional external SSO integration (Orbital SSO).
+- **Subscription Sources**: Single and batch import (multiple delimiters and `Name: URL` format), enable/disable, per-source policy group assignment, one-click refresh, SSRF public-IP validation, and upstream snapshot viewer (`/airport/{id}`).
+- **Unified Policy Group Model**: Seeds 24 public policy group templates and 71 built-in routing rules on initial setup; public groups are copied to newly registered users while private groups stay scoped to their owner.
+- **Upstream & Personal Nodes**: Filter upstream nodes by source, country/region, keyword, or status with per-node enable/disable and group overrides; paste `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, or `anytls://` share links to auto-convert into Clash proxy definitions.
+- **Routing Rules & Multi-Format Output**: Built-in rules (DustinWin/ruleset_geodata, MetaCubeX, HosheaPDNX rule-sets) + personal custom rules; outputs **Clash (`merged.yaml`)**, **V2Ray Base64 (`v2ray.txt`)**, and **Shadowrocket native config (`shadowrocket_rules.conf`)** + URI bundle; built-in 6-hour background auto-build service with 30-day build log retention.
+- **Modern Console UI**: Bootstrap 5.3 + Bootstrap Icons, auto (time-based) / light / dark themes, live Chinese/English switching, sortable tables, QR code export, and one-click client import links.
 
 ## Quick Start
 
+### Run Locally (.NET 10 SDK)
+
 ```bash
-pip install -r requirements.txt
-python3 init_panel.py        # create panel.db, set admin username and password (random tokens/secrets generated)
-python3 admin.py             # listens on 127.0.0.1:8088
+dotnet run --project MultiSubManager
 ```
 
-Open `http://127.0.0.1:8088/panel/` (path prefix from the `path_prefix` config key, default `/panel`; use an empty string for a standalone site) and log in with the admin username and password set at initialization. Public groups and built-in rules are already seeded in the database — add a subscription source or a personal node, then click "Build & Publish". Other users register with a code the admin generates under "Registration Codes" in the user menu (the registration page shows no form while no usable code exists).
+Open `http://127.0.0.1:8088/`. When no users exist and `PANEL_PASSWORD` is unset, the app redirects to `/setup` to create the initial admin account.
 
-> The panel listens on localhost by default (override with env vars `PANEL_BIND` / `PANEL_PORT`); put nginx with HTTPS in front of it. Subscriptions are served by the panel per user token (`/sub/<token>/clash|v2ray|sr/rules`), or run `publish.py` to publish build outputs to a static directory (env vars `AIRPORT_PUB` / `AIRPORT_USERS_PUB`, optional `SYNC_HOST` to sync to another server).
-
-### Registration codes
-
-Registration requires a valid code: while no usable code exists the registration page shows no form, and a direct `POST /register` is rejected.
-
-The admin manages codes in the panel under user menu → "Registration Codes" (create, edit, disable, delete), or through these endpoints (JSON, admin session required):
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/reg_codes` | List all codes (usage count, enabled flag) |
-| `POST /api/reg_codes/add` | Create; omit `code` to generate one, `max_uses` 0 = unlimited |
-| `POST /api/reg_codes/update` | Change `max_uses` and `note` |
-| `POST /api/reg_codes/toggle` | Disable or enable (`enabled`) |
-| `POST /api/reg_codes/delete` | Delete |
-
-Example (`PANEL` is the panel root, `COOKIE` the `adm_sess` value after login; adjust the path prefix per `path_prefix`):
+### Self-Contained Publish (Linux x64 example)
 
 ```bash
-curl -X POST "$PANEL/panel/api/reg_codes/add" -H "Cookie: adm_sess=$COOKIE" \
-     -H 'Content-Type: application/json' -d '{"max_uses":1,"note":"for a friend"}'
+dotnet publish MultiSubManager/MultiSubManager.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=false -o publish-linux-x64
 ```
 
-A code is consumed atomically after the account is created; if a concurrent request exhausts it first, that registration is rolled back so no code-less account is left behind. Create, disable and delete are all recorded in the `op_log` audit table.
-
-## Docker Deployment
+### Docker Deployment
 
 ```bash
-# Provide the admin password via env var (strong password, 8+ chars; admin is created on first start)
 PANEL_PASSWORD='your-strong-password' docker compose up -d
 ```
 
-The port is bound to `127.0.0.1:8088` by default; open `http://localhost:8088/panel/` and log in. Data (`panel.db`, build outputs) lives in `./data`, so image upgrades keep your data; after the first start you can remove the password env vars from the compose file. The login cookie is marked Secure: for public access put an HTTPS reverse proxy (e.g. Caddy / nginx) in front — do not expose the panel port directly to the internet.
+Binds to `127.0.0.1:8088` by default with persistent storage under `./data` (`multisub.db`, `_subs`, `_rules`, `users_out`, etc.). Place an HTTPS reverse proxy (Nginx / Caddy) in front for public access.
 
-### Config table (panel.db)
+## Environment Variables
 
-| key | Description |
+| Variable | Description | Default |
+|---|---|---|
+| `ASPNETCORE_URLS` | Listening URLs | `http://127.0.0.1:8088` |
+| `PANEL_DATA_DIR` | Data directory (SQLite DB and generated outputs) | `./data` |
+| `PANEL_PATH_PREFIX` | Optional URL path prefix (e.g. `/panel`) | `""` |
+| `PANEL_ADMIN_USER` | Initial admin username when `PANEL_PASSWORD` is set | `admin` |
+| `PANEL_PASSWORD` | Initial admin password (>= 8 chars) for headless setup | Empty (`/setup` wizard) |
+| `TRUSTED_PROXIES` | Comma-separated trusted reverse proxy IPs | Empty |
+| `AIRPORT_USERS_PUB` | Optional static publish directory for per-user outputs | `{PANEL_DATA_DIR}/published/users` |
+| `AUTH_VERIFY_URL` / `AUTH_PUBLIC_URL` | Optional external SSO verify & login URLs | Empty |
+| `SSO_RETURN_ORIGIN` / `SSO_COOKIE_DOMAIN` | Optional SSO return origin & cookie domain | Empty / `.1x2y.uk` |
+| `DOTNET_gcServer` | Recommended `0` on low-memory VPS instances | Runtime default |
+
+## Nginx Reverse Proxy (Blazor Server WebSockets)
+
+Blazor Server (`InteractiveServer`) uses SignalR over WebSockets, so Nginx must forward `Upgrade` and `Connection` headers:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name your.domain;
+
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_cache_bypass $http_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+## Registration Code API (JSON, Admin Session Required)
+
+| Endpoint | Purpose |
 |---|---|
-| `session_secret` | Login session signing secret |
-| `path_prefix` | Panel path prefix, e.g. `/panel` (empty string for a standalone site) |
-| `domain` | Domain used for subscription links shown on the home page |
-| `trusted_proxies` | Optional: comma-separated trusted reverse proxy IPs (e.g. `127.0.0.1,::1` or Docker gateway IP); `X-Forwarded-For` / `X-Real-IP` are honored only from these peers |
-| `google_first_node` | Optional: node name to place first in the Google group (empty = no reordering) |
+| `GET /api/reg_codes` | List all registration codes |
+| `POST /api/reg_codes/add` | Create code (`code` optional, `max_uses` 0 = unlimited) |
+| `POST /api/reg_codes/update` | Update `max_uses` and `note` |
+| `POST /api/reg_codes/toggle` | Enable or disable (`enabled`) |
+| `POST /api/reg_codes/delete` | Delete code |
 
-Example: `sqlite3 panel.db "UPDATE config SET value='your.domain' WHERE key='domain';"` (restart the panel to apply)
+## Migrating from Legacy Python (`panel.db`)
 
-### Migrating from legacy JSON data
+Data from the archived Python version (tagged at [`legacy-python`](../../tree/legacy-python)) can be imported losslessly into `multisub.db` using the built-in CLI migrator:
 
-If an old version stored data in JSON files, run `python3 migrate_to_sqlite.py [dir]` once to import them into `panel.db` (with read-back verification).
+```bash
+PANEL_DATA_DIR=/opt/multi-sub-manager/data \
+/opt/multi-sub-manager/MultiSubManager \
+  --migrate-from /path/to/backup/panel.db \
+  --source-root /opt/airport-handle
+```
 
 ## Contact
 
 Questions? Reach the admin on Telegram: [@KIRBYOFPOPSTAR](https://t.me/KIRBYOFPOPSTAR)
 
 ![Telegram QR code](tg-qr.png)
-
-(Self-hosters: search for `KIRBYOFPOPSTAR` in `admin.py` to set your own contact info.)

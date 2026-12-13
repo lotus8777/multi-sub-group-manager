@@ -1,0 +1,373 @@
+@page "/airport/{SourceKey}"
+@layout EmptyLayout
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject UpstreamNodeService UpstreamService
+@inject ToastService Toast
+@inject I18nService I18n
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>@(_data?.SourceName ?? SourceKey) · 机场快照详情</PageTitle>
+
+<header class="ap-header">
+    <div class="ap-header-inner">
+        <div class="ap-brand">
+            <a class="btn btn-sm btn-outline-secondary" href="sources"><i class="bi bi-arrow-left" aria-hidden="true"></i> 返回机场来源</a>
+            <div class="ap-crumb">
+                <a class="text-decoration-none" href="sources">机场来源</a>
+                <span>/</span>
+                <strong class="text-body">@(_data?.SourceName ?? SourceKey)</strong>
+                <span>· 快照节点与自带分组</span>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <a class="btn btn-sm btn-outline-primary" href="upnodes"><i class="bi bi-hdd-stack" aria-hidden="true"></i> 机场节点管理</a>
+        </div>
+    </div>
+</header>
+
+<main class="ap-main">
+    @if (_data is null)
+    {
+        <div class="text-center py-5"><div class="spinner-border"></div></div>
+    }
+    else if (_data.NoSnapshot)
+    {
+        <div class="card"><div class="card-body">
+            <h1 class="h5 mb-2">@_data.SourceName</h1>
+            <div class="alert alert-warning mb-3" role="alert"><i class="bi bi-exclamation-triangle me-1"></i> 还没有这个订阅源的快照，请先在「机场来源」点击「拉取」或构建一次。</div>
+            <a class="btn btn-primary" href="sources"><i class="bi bi-arrow-left"></i> 返回机场来源</a>
+        </div></div>
+    }
+    else if (!string.IsNullOrEmpty(_data.ParseError))
+    {
+        <div class="card"><div class="card-body">
+            <h1 class="h5 mb-2">@_data.SourceName</h1>
+            <div class="alert alert-danger mb-3" role="alert"><i class="bi bi-x-octagon me-1"></i> 快照解析失败：@_data.ParseError</div>
+            <a class="btn btn-primary" href="sources"><i class="bi bi-arrow-left"></i> 返回机场来源</a>
+        </div></div>
+    }
+    else
+    {
+        var protoTop = _data.SortedProtocols.Count > 0 ? string.Join(" · ", _data.SortedProtocols.Take(3).Select(x => $"{x.Protocol} {x.Count}")) : "—";
+        var regTop = _data.SortedRegions.Where(x => x.Region != "OTHER").Take(4).Select(x => x.Region).ToList();
+        var regTopStr = regTop.Count > 0 ? string.Join(" · ", regTop) : "—";
+        var mtimeStr = _data.SnapshotTimeUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "—";
+
+        <div class="kpi-grid-4 mb-3">
+            <div class="kpi-card kpi-ok">
+                <div class="kpi-title"><span>快照节点数</span><span class="kpi-icon-box"><i class="bi bi-hdd-network"></i></span></div>
+                <div class="kpi-val">@_data.ProxiesCount</div>
+                <div class="kpi-sub">@protoTop</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-title"><span>覆盖地区</span><span class="kpi-icon-box"><i class="bi bi-globe2"></i></span></div>
+                <div class="kpi-val">@_data.RegOnlyCount <span class="fs-6 fw-normal text-secondary">个地区</span></div>
+                <div class="kpi-sub">@regTopStr</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-title"><span>自带分组</span><span class="kpi-icon-box"><i class="bi bi-diagram-3"></i></span></div>
+                <div class="kpi-val">@_data.GroupsCount</div>
+                <div class="kpi-sub">@(_data.UngroupedCount > 0 ? $"未分组 {_data.UngroupedCount} 个" : "全部节点均已分组")</div>
+            </div>
+            <div class="kpi-card @(_data.FetchOk == false ? "kpi-err" : "kpi-ok")">
+                <div class="kpi-title"><span>快照时间</span><span class="kpi-icon-box"><i class="bi bi-clock-history"></i></span></div>
+                <div class="kpi-val kpi-val-sm">@mtimeStr</div>
+                <div class="kpi-sub d-flex align-items-center gap-2">
+                    <span class="badge @(_data.FetchOk == false ? "badge-err" : "badge-ok")">@(_data.FetchOk == false ? "最近拉取失败" : "快照正常")</span>
+                    <span>本地时间</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mb-3"><div class="card-body p-3">
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                <div class="input-group flex-grow-1" style="min-width:220px">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input class="form-control" placeholder="筛选：节点名称 / 协议 / 服务器 / 地区…" @bind="_search" @bind:event="oninput" />
+                </div>
+                <select class="form-select w-auto" @bind="_protoFilter">
+                    <option value="all">全部协议</option>
+                    @foreach (var p in _data.SortedProtocols)
+                    {
+                        <option value="@p.Protocol">@p.Protocol（@p.Count）</option>
+                    }
+                </select>
+                <select class="form-select w-auto" @bind="_regionFilter">
+                    <option value="all">全部地区</option>
+                    @foreach (var r in _data.SortedRegions)
+                    {
+                        <option value="@r.Region">@(r.Region == "OTHER" ? "其他/未识别" : r.Region)（@r.Count）</option>
+                    }
+                </select>
+                <select class="form-select w-auto" @bind="_sortMode">
+                    <option value="orig">原始顺序</option>
+                    <option value="name-asc">名称 A→Z</option>
+                    <option value="name-desc">名称 Z→A</option>
+                    <option value="len-asc">长度短→长</option>
+                    <option value="len-desc">长度长→短</option>
+                </select>
+                <div class="btn-group" role="group">
+                    <button type="button" class="btn @(_view == "groups" ? "btn-primary" : "btn-outline-secondary")" @onclick='() => _view = "groups"'><i class="bi bi-diagram-3"></i> 按自带分组</button>
+                    <button type="button" class="btn @(_view == "table" ? "btn-primary" : "btn-outline-secondary")" @onclick='() => _view = "table"'><i class="bi bi-table"></i> 节点明细表</button>
+                </div>
+                @if (_view == "groups")
+                {
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-secondary text-nowrap" @onclick="ExpandAll">全部展开</button>
+                        <button type="button" class="btn btn-outline-secondary text-nowrap" @onclick="CollapseAll">全部收起</button>
+                    </div>
+                }
+            </div>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="pill-bar">
+                    <button type="button" class="reg-pill @(_regionFilter == "all" ? "active" : "")" @onclick='() => _regionFilter = "all"'>全部 (@_data.ProxiesCount)</button>
+                    @foreach (var r in _data.SortedRegions.Take(12))
+                    {
+                        <button type="button" class="reg-pill @(_regionFilter == r.Region ? "active" : "")" @onclick="() => _regionFilter = r.Region">
+                            @(r.Region == "OTHER" ? "其他" : r.Region) (@r.Count)
+                        </button>
+                    }
+                </div>
+                <div class="small text-secondary">显示 @FilteredNodes.Count / @_data.ProxiesCount 个节点</div>
+            </div>
+        </div></div>
+
+        @if (_view == "groups")
+        {
+            var groupCards = GetGroupCards();
+            @for (var gi = 0; gi < groupCards.Count; gi++)
+            {
+                var card = groupCards[gi];
+                var expanded = _expandedGroups.Contains(gi);
+                <div class="card mb-3 group-card">
+                    <div class="card-header p-0">
+                        <button type="button" class="btn w-100 text-start d-flex justify-content-between align-items-center grp-btn @(expanded ? "" : "collapsed")"
+                                @onclick="() => ToggleGroup(gi)">
+                            <span><i class="bi bi-chevron-down me-2 grp-chev"></i>@card.Title</span>
+                            <span class="d-flex align-items-center">
+                                @if (!string.IsNullOrEmpty(card.Type))
+                                {
+                                    <span class="badge badge-muted me-2">@card.Type</span>
+                                }
+                                <span class="badge badge-ok grp-count">@card.Members.Count 个</span>
+                            </span>
+                        </button>
+                    </div>
+                    @if (expanded)
+                    {
+                        <div class="card-body p-3">
+                            <div class="node-grid">
+                                @foreach (var m in SortMembers(card.Members))
+                                {
+                                    @if (_data.NodeMeta.TryGetValue(m, out var nm))
+                                    {
+                                        if (!MatchesFilter(nm)) continue;
+                                        <button type="button" class="node-card" title="@nm.Name" @onclick="() => _detailNode = nm">
+                                            <span class="node-main">
+                                                <span class="node-reg">@(nm.Region == "OTHER" ? "—" : nm.Region)</span>
+                                                <span class="node-name">@nm.Name</span>
+                                            </span>
+                                            <span class="node-proto">@nm.Type</span>
+                                        </button>
+                                    }
+                                    else if (string.IsNullOrWhiteSpace(_search) && _protoFilter == "all" && _regionFilter == "all")
+                                    {
+                                        var icon = m == "DIRECT" ? "bi-shield-check" : m.StartsWith("REJECT") ? "bi-slash-circle" : "bi-arrow-return-right";
+                                        <span class="ref-chip" title="@m"><i class="bi @icon"></i><span class="node-name">@m</span></span>
+                                    }
+                                }
+                            </div>
+                            @if (card.Use.Count > 0)
+                            {
+                                <div class="text-secondary small mt-2">使用 proxy-provider：@string.Join(", ", card.Use)</div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <div class="card mb-3"><div class="card-body p-0"><div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th style="width:52px">#</th><th>节点名称</th><th>协议</th><th>地区</th><th>服务器:端口</th><th>自带分组</th><th>操作</th></tr></thead>
+                    <tbody>
+                        @{ var idx = 0; }
+                        @foreach (var n in FilteredNodes)
+                        {
+                            idx++;
+                            <tr>
+                                <td>@idx</td>
+                                <td><strong>@n.Name</strong></td>
+                                <td><code>@n.Type</code></td>
+                                <td>@(n.Region == "OTHER" ? "—" : n.Region)</td>
+                                <td class="font-monospace small">@n.Server:@n.Port</td>
+                                <td>
+                                    @foreach (var g in n.Groups.Take(3))
+                                    {
+                                        <span class="pg-chip me-1">@g</span>
+                                    }
+                                    @if (n.Groups.Count > 3)
+                                    {
+                                        <span class="pg-chip">+@(n.Groups.Count - 3)</span>
+                                    }
+                                </td>
+                                <td><button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => _detailNode = n">详情</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div></div></div>
+        }
+    }
+</main>
+
+@if (_detailNode is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@_detailNode.Name</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _detailNode = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2 small mb-3">
+                        <div class="col-4 text-secondary">协议</div><div class="col-8"><code>@_detailNode.Type</code></div>
+                        <div class="col-4 text-secondary">地区</div><div class="col-8"><strong>@(_detailNode.Region == "OTHER" ? "其他/未识别" : _detailNode.Region)</strong></div>
+                        <div class="col-4 text-secondary">服务器</div><div class="col-8 font-monospace">@_detailNode.Server:@_detailNode.Port</div>
+                    </div>
+                    <div class="mb-3">
+                        <div class="small text-secondary mb-1">所属自带分组</div>
+                        @if (_detailNode.Groups.Count > 0)
+                        {
+                            @foreach (var g in _detailNode.Groups)
+                            {
+                                <span class="pg-chip me-1 mb-1">@g</span>
+                            }
+                        }
+                        else
+                        {
+                            <span class="text-secondary small">未加入任何自带分组</span>
+                        }
+                    </div>
+                    <div>
+                        <div class="small text-secondary mb-1">节点配置摘要 (YAML)</div>
+                        <pre class="logbox mb-0">@_detailNode.SummaryYaml</pre>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => CopyNameAsync(_detailNode.Name)">
+                        <i class="bi bi-clipboard"></i> 复制节点名称
+                    </button>
+                    <button type="button" class="btn btn-primary" @onclick="() => _detailNode = null">关闭</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string SourceKey { get; set; } = "";
+
+    private AirportInspectorData? _data;
+    private string _search = "";
+    private string _protoFilter = "all";
+    private string _regionFilter = "all";
+    private string _sortMode = "orig";
+    private string _view = "groups";
+    private readonly HashSet<int> _expandedGroups = [0];
+    private AirportInspectorNode? _detailNode;
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var uid = state.User.GetUserId();
+        _data = await UpstreamService.InspectAirportSnapshotAsync(uid, SourceKey);
+    }
+
+    private bool MatchesFilter(AirportInspectorNode n)
+    {
+        if (_protoFilter != "all" && n.Type != _protoFilter) return false;
+        if (_regionFilter != "all" && n.Region != _regionFilter) return false;
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            var kw = _search.Trim();
+            if (!n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                && !n.Type.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                && !n.Server.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                && !n.Region.Contains(kw, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private List<AirportInspectorNode> FilteredNodes
+    {
+        get
+        {
+            if (_data is null) return [];
+            var q = _data.FlatNodes.Where(MatchesFilter);
+            return _sortMode switch
+            {
+                "name-asc" => q.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                "name-desc" => q.OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                "len-asc" => q.OrderBy(n => n.Name.Length).ThenBy(n => n.Index).ToList(),
+                "len-desc" => q.OrderByDescending(n => n.Name.Length).ThenBy(n => n.Index).ToList(),
+                _ => q.ToList(),
+            };
+        }
+    }
+
+    private IEnumerable<string> SortMembers(List<string> members)
+    {
+        return _sortMode switch
+        {
+            "name-asc" => members.OrderBy(m => m, StringComparer.OrdinalIgnoreCase),
+            "name-desc" => members.OrderByDescending(m => m, StringComparer.OrdinalIgnoreCase),
+            "len-asc" => members.OrderBy(m => m.Length),
+            "len-desc" => members.OrderByDescending(m => m.Length),
+            _ => members,
+        };
+    }
+
+    private List<(string Title, string Type, List<string> Members, List<string> Use)> GetGroupCards()
+    {
+        if (_data is null) return [];
+        var list = _data.Groups.Select(g => (g.Name, g.Type, g.Proxies, g.Use)).ToList();
+        if (_data.UngroupedNodes.Count > 0)
+            list.Add(("未分组节点", "", _data.UngroupedNodes, []));
+        return list;
+    }
+
+    private void ToggleGroup(int idx)
+    {
+        if (!_expandedGroups.Add(idx)) _expandedGroups.Remove(idx);
+    }
+
+    private void ExpandAll()
+    {
+        var count = GetGroupCards().Count;
+        for (var i = 0; i < count; i++) _expandedGroups.Add(i);
+    }
+
+    private void CollapseAll() => _expandedGroups.Clear();
+
+    private async Task CopyNameAsync(string name)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("panelInterop.copyText", name);
+            Toast.Show($"已复制：{name}");
+        }
+        catch { }
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+    public void Dispose() => I18n.OnChange -= HandleChange;
+}

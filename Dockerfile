@@ -1,20 +1,25 @@
-FROM python:3.12-slim
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY MultiSubManager.slnx ./
+COPY MultiSubManager/MultiSubManager.csproj MultiSubManager/
+RUN dotnet restore MultiSubManager/MultiSubManager.csproj
+COPY MultiSubManager/ MultiSubManager/
+RUN dotnet publish MultiSubManager/MultiSubManager.csproj -c Release -o /app/publish --no-restore
 
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /data \
+    && chown -R app:app /app /data
 
-COPY *.py ./
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-    && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app \
-    && chown -R app:app /app
+COPY --from=build --chown=app:app /app/publish .
 
-ENV PANEL_BIND=0.0.0.0 \
-    PANEL_PORT=8088
+ENV ASPNETCORE_URLS=http://0.0.0.0:8088 \
+    PANEL_DATA_DIR=/data
 
 EXPOSE 8088
 VOLUME ["/data"]
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+USER app
+ENTRYPOINT ["dotnet", "MultiSubManager.dll"]

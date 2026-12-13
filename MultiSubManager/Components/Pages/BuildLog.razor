@@ -1,0 +1,241 @@
+@page "/log"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ConfigBuilderService Builder
+@inject PanelDataService Data
+@inject ToastService Toast
+@inject I18nService I18n
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>@I18n.T("发布记录") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("发布记录")</h2>
+                <div class="impact-note"><i class="bi bi-diagram-2"></i><span>汇总机场来源、节点资源与策略分流规则，生成最终 Clash / V2Ray / Shadowrocket 订阅</span></div>
+            </div>
+            <button type="button" class="btn btn-primary" disabled="@_building" @onclick="RunBuildAsync">
+                @if (_building)
+                {
+                    <span class="spinner-border spinner-border-sm me-1"></span>
+                }
+                else
+                {
+                    <i class="bi bi-arrow-clockwise"></i>
+                }
+                @I18n.T(_building ? "正在构建中…" : "立即构建并发布订阅")
+            </button>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>@I18n.T("序号")</th>
+                        <th>@I18n.T("时间")</th>
+                        <th>@I18n.T("类型")</th>
+                        <th>@I18n.T("摘要")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var j = 0; j < PageRecords.Count; j++)
+                    {
+                        var rec = PageRecords[j];
+                        var idx = (_page - 1) * PageSize + j;
+                        <tr class="@(_selectedIdx == idx ? "table-active" : "")" style="cursor:pointer" @onclick="() => SelectRecord(idx)">
+                            <td>@(idx + 1)</td>
+                            <td>@rec.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                            <td>
+                                @if (rec.Trigger == "manual")
+                                {
+                                    <span class="badge badge-accent">@I18n.T("手动构建")</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-muted">@I18n.T("自动构建")</span>
+                                }
+                            </td>
+                            <td>@rec.Summary</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (_records.Count == 0)
+        {
+            <div class="text-secondary py-3 text-center">（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）</div>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+                <span class="text-secondary small">共 @_records.Count 条 · 第 @_page / @TotalPages 页</span>
+                <nav aria-label="分页">
+                    <ul class="pagination pagination-sm mb-0">
+                        <li class="page-item @(_page <= 1 ? "disabled" : "")">
+                            <button type="button" class="page-link" @onclick="() => GotoPage(_page - 1)">@I18n.T("上一页")</button>
+                        </li>
+                        @for (var n = 1; n <= TotalPages; n++)
+                        {
+                            var pn = n;
+                            if (pn == 1 || pn == TotalPages || Math.Abs(pn - _page) <= 1)
+                            {
+                                <li class="page-item @(pn == _page ? "active" : "")">
+                                    <button type="button" class="page-link" @onclick="() => GotoPage(pn)">@pn</button>
+                                </li>
+                            }
+                        }
+                        <li class="page-item @(_page >= TotalPages ? "disabled" : "")">
+                            <button type="button" class="page-link" @onclick="() => GotoPage(_page + 1)">@I18n.T("下一页")</button>
+                        </li>
+                    </ul>
+                </nav>
+            </div>
+        }
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="card-title h5 mb-0">@I18n.T("构建日志详情")</h2>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CopyLogAsync">
+                <i class="bi bi-clipboard"></i> @I18n.T("复制日志")
+            </button>
+        </div>
+        <pre class="logbox mb-0">@CurrentDetailText</pre>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "rebuild")] public string? RebuildParam { get; set; }
+
+    private const int PageSize = 10;
+    private int _userId;
+    private bool _isAdmin;
+    private bool _building;
+    private List<MultiSubManager.Data.Entities.BuildLogRecord> _records = [];
+    private int _page = 1;
+    private int _selectedIdx;
+    private string? _liveOutput;
+    private bool _autoTriggered;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(_records.Count / (double)PageSize));
+
+    private List<MultiSubManager.Data.Entities.BuildLogRecord> PageRecords
+        => _records.Skip((_page - 1) * PageSize).Take(PageSize).ToList();
+
+    private string CurrentDetailText
+    {
+        get
+        {
+            if (_liveOutput is not null) return _liveOutput;
+            if (_selectedIdx >= 0 && _selectedIdx < _records.Count) return _records[_selectedIdx].DetailText;
+            return "（暂无构建记录。点击「立即构建并发布订阅」后，这里会保留你自己的构建日志）";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        Builder.BuildStateChanged += HandleBuildChange;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _isAdmin = state.User.IsAdminUser();
+        _building = Builder.IsUserBuilding(_userId);
+
+        await LoadAsync();
+
+        if (RebuildParam == "1" && !_autoTriggered)
+        {
+            _autoTriggered = true;
+            Nav.NavigateTo("log", replace: true);
+            _ = RunBuildAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _records = await Data.GetBuildLogsAsync(_userId);
+        if (_page > TotalPages) _page = TotalPages;
+        if (_selectedIdx >= _records.Count) _selectedIdx = 0;
+    }
+
+    private void SelectRecord(int idx)
+    {
+        _liveOutput = null;
+        _selectedIdx = idx;
+    }
+
+    private void GotoPage(int n)
+    {
+        _page = Math.Clamp(n, 1, TotalPages);
+        SelectRecord((_page - 1) * PageSize);
+    }
+
+    private async Task RunBuildAsync()
+    {
+        if (_building) { Toast.Show("当前已有构建正在进行中，请稍候"); return; }
+        _building = true;
+        _liveOutput = "正在拉取订阅并构建配置，请稍候...";
+        Toast.Show("正在拉取并构建订阅，请稍候...");
+        StateHasChanged();
+
+        try
+        {
+            var (ok, _, output) = await Builder.TriggerManualBuildAsync(_userId, _isAdmin);
+            await LoadAsync();
+            if (ok)
+            {
+                _liveOutput = null;
+                _selectedIdx = 0;
+                Toast.Show("构建发布成功");
+            }
+            else
+            {
+                _liveOutput = output;
+                Toast.Show(output, true);
+            }
+        }
+        finally
+        {
+            _building = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task CopyLogAsync()
+    {
+        if (string.IsNullOrEmpty(CurrentDetailText)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("panelInterop.copyText", CurrentDetailText);
+            Toast.Show("已复制");
+        }
+        catch { }
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+
+    private void HandleBuildChange(int uid)
+    {
+        if (uid != _userId) return;
+        _ = InvokeAsync(async () =>
+        {
+            _building = Builder.IsUserBuilding(_userId);
+            if (!_building) await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        I18n.OnChange -= HandleChange;
+        Builder.BuildStateChanged -= HandleBuildChange;
+    }
+}

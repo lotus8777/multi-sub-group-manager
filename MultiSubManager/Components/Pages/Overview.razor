@@ -1,0 +1,578 @@
+@page "/"
+@page "/subs"
+@attribute [Authorize]
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ConfigBuilderService Builder
+@inject PanelDataService Data
+@inject QrCodeService QrCode
+@inject ToastService Toast
+@inject I18nService I18n
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>@I18n.T("运营总览") · @I18n.T("多订阅分组分流系统")</PageTitle>
+
+@if (_overview is not null)
+{
+    @if (_overview.FailedSources.Count > 0)
+    {
+        <div class="anomaly-banner mb-3" role="alert">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                <strong class="text-danger">
+                    <i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i>
+                    @(I18n.IsEn ? $"Source Fetch Anomalies ({_overview.FailedSources.Count})" : $"机场拉取异常（{_overview.FailedSources.Count} 项待处理）")
+                </strong>
+                <a class="small text-decoration-none fw-semibold" href="sources">@I18n.T("前往机场来源 →", "Go to Airports →")</a>
+            </div>
+            @foreach (var f in _overview.FailedSources)
+            {
+                var snapTxt = f.Count is not null
+                    ? (I18n.IsEn ? $"Snapshot kept: {f.Count} nodes" : $"沿用快照 {f.Count} 个节点")
+                    : (I18n.IsEn ? "No snapshot" : "无旧快照");
+                var lastOk = f.LastOkTimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—";
+                <div class="anomaly-item">
+                    <div style="min-width:220px;flex:1">
+                        <div class="fw-semibold text-danger">@f.Name @(I18n.IsEn ? "fetch failed" : "拉取失败")</div>
+                        <div class="small text-secondary text-break">@f.Error · @snapTxt · @(I18n.IsEn ? "Last OK: " : "上次成功: ")@lastOk</div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-sm btn-danger" disabled="@(_retryingKey == f.SourceKey)" @onclick="() => RetrySourceAsync(f)">
+                            @if (_retryingKey == f.SourceKey)
+                            {
+                                <span class="spinner-border spinner-border-sm me-1"></span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                            }
+                            @I18n.T("重试")
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _errDetail = f">
+                            <i class="bi bi-info-circle" aria-hidden="true"></i> @I18n.T("查看错误")
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    @if (_overview.AirportsTotal == 0 && _overview.PersonalTotal == 0)
+    {
+        <div class="alert alert-warning mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+            @I18n.T("还没有订阅链接或个人节点，构建出的订阅将没有节点。请至少添加一个订阅链接或个人节点。", "No airport sources or personal nodes yet. Add at least one before building.")
+            <a class="alert-link ms-1" href="sources">@I18n.T("去添加")</a>
+        </div>
+    }
+
+    <div class="kpi-grid mb-3">
+        @{
+            var airCls = _overview.AirportsFailed > 0 ? "kpi-err" : (_overview.AirportsEnabled > 0 ? "kpi-ok" : "kpi-warn");
+            var airSub = _overview.AirportsFailed > 0
+                ? (I18n.IsEn ? $"{_overview.AirportsFailed} failed" : $"{_overview.AirportsFailed} 个异常")
+                : (I18n.IsEn ? $"{_overview.AirportsEnabled} enabled" : $"已启用 {_overview.AirportsEnabled} 个");
+            var nodeCls = _overview.NodesAvailable > 0 ? "kpi-ok" : "kpi-warn";
+            var nodeSub = I18n.IsEn
+                ? $"Airports {_overview.UpEnabled} · Personal {_overview.PersonalEnabled} · Disabled {_overview.UpDisabled}"
+                : $"机场 {_overview.UpEnabled} · 个人 {_overview.PersonalEnabled} · 停用 {_overview.UpDisabled}";
+            var errCls = _overview.AirportsFailed > 0 ? "kpi-err" : "kpi-ok";
+            var errSub = _overview.AirportsFailed > 0 ? I18n.T("需要处理") : I18n.T("全部健康");
+            var pubCls = _overview.PendingPublish ? "kpi-warn" : (_overview.LastPublishTimeUtc is not null ? "kpi-ok" : "kpi-warn");
+            var pubVal = _overview.LastPublishTimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? I18n.T("尚未发布");
+        }
+        <a class="kpi-card @airCls" href="sources">
+            <div class="kpi-title"><span>@I18n.T("机场数")</span><span class="kpi-icon-box"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i></span></div>
+            <div class="kpi-val">@_overview.AirportsEnabled <span class="fs-6 fw-normal text-secondary">/ @_overview.AirportsTotal</span></div>
+            <div class="kpi-sub">@airSub</div>
+        </a>
+        <a class="kpi-card @nodeCls" href="upnodes">
+            <div class="kpi-title"><span>@I18n.T("可用节点")</span><span class="kpi-icon-box"><i class="bi bi-hdd-network" aria-hidden="true"></i></span></div>
+            <div class="kpi-val">@_overview.NodesAvailable</div>
+            <div class="kpi-sub">@nodeSub</div>
+        </a>
+        <a class="kpi-card @errCls" href="sources">
+            <div class="kpi-title"><span>@I18n.T("异常数")</span><span class="kpi-icon-box"><i class="bi bi-shield-exclamation" aria-hidden="true"></i></span></div>
+            <div class="kpi-val" style="color:@(_overview.AirportsFailed > 0 ? "var(--console-err)" : "var(--console-ok)")">@_overview.AirportsFailed</div>
+            <div class="kpi-sub">@errSub</div>
+        </a>
+        <a class="kpi-card" href="groups">
+            <div class="kpi-title"><span>@I18n.T("策略组")</span><span class="kpi-icon-box"><i class="bi bi-diagram-3" aria-hidden="true"></i></span></div>
+            <div class="kpi-val">@_overview.GroupsCount</div>
+            <div class="kpi-sub">@(I18n.IsEn ? $"{_customRulesCount} custom rules" : $"含分流规则 {_customRulesCount} 条自定义")</div>
+        </a>
+        <a class="kpi-card @pubCls" href="log">
+            <div class="kpi-title"><span>@I18n.T("最近发布时间")</span><span class="kpi-icon-box"><i class="bi bi-clock-history" aria-hidden="true"></i></span></div>
+            <div class="kpi-val kpi-val-sm">@pubVal</div>
+            <div class="kpi-sub">
+                @if (_overview.PendingPublish)
+                {
+                    <span style="color:var(--console-warn);font-weight:600">@I18n.T("有变更待发布")</span>
+                }
+                else
+                {
+                    <span style="color:var(--console-ok)">@I18n.T("已同步")@(string.IsNullOrEmpty(_overview.LastPublishSummary) ? "" : $" · {_overview.LastPublishSummary}")</span>
+                }
+            </div>
+        </a>
+    </div>
+}
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+                <h2 class="card-title h5 mb-1">@I18n.T("HTTPS 订阅地址（复制、扫码或一键导入）")</h2>
+                <div class="impact-note">
+                    @if (_overview?.AirportsEnabled == 0)
+                    {
+                        <i class="bi bi-pause-circle" aria-hidden="true"></i>
+                        <span>@I18n.T("当前无已启用的订阅地址，已暂停每 6 小时自动构建；添加并启用订阅地址后自动恢复", "No enabled subscription URLs — 6-hour auto-build is paused until an airport source is enabled.")</span>
+                    }
+                    else
+                    {
+                        <i class="bi bi-clock" aria-hidden="true"></i>
+                        <span>@I18n.T("系统每 6 小时自动拉取并发布；变更机场、节点或策略后需手动发布", "Auto-fetches & publishes every 6 hours; manually publish after source/node/policy edits.")</span>
+                    }
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-secondary" href="guide" target="_blank" rel="noopener"><i class="bi bi-book" aria-hidden="true"></i> @I18n.T("使用说明")</a>
+                <button type="button" class="btn btn-outline-danger" @onclick="() => _showResetConfirm = true"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> @I18n.T("重置订阅链接")</button>
+                <button type="button" class="btn btn-primary" disabled="@(_building || NothingToBuild)" @onclick="TriggerBuild">
+                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @I18n.T(_building ? "正在构建中…" : "立即构建并发布订阅")
+                </button>
+            </div>
+        </div>
+
+        @foreach (var s in _subs)
+        {
+            <div class="sub-card">
+                <div class="flex-grow-1" style="min-width:220px">
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <span class="fw-bold">@I18n.T(s.Label)</span>
+                        <span class="badge badge-accent">@s.Badge</span>
+                    </div>
+                    <div class="sub-url-box mb-2">@s.Url</div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center">
+                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" @onclick="() => CopyAsync(s.Url)">
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> @I18n.T("复制")
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" @onclick="() => OpenQr(s)">
+                            <i class="bi bi-qr-code" aria-hidden="true"></i> @I18n.T("扫码导入")
+                        </button>
+                        @if (s.Imports.Count == 1)
+                        {
+                            <button type="button" class="btn btn-sm btn-primary text-nowrap" @onclick="() => LaunchImportAsync(s, s.Imports[0])">
+                                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> @I18n.T("一键导入")
+                            </button>
+                        }
+                        else if (s.SplitImport)
+                        {
+                            <div class="btn-group btn-group-sm">
+                                <button type="button" class="btn btn-primary text-nowrap" @onclick="() => LaunchImportAsync(s, s.Imports[0])">
+                                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> @I18n.T("一键导入")
+                                </button>
+                                <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
+                                    <span class="visually-hidden">More</span>
+                                </button>
+                                <ul class="dropdown-menu">
+                                    @foreach (var imp in s.Imports)
+                                    {
+                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @imp.Name</button></li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="dropdown">
+                                <button type="button" class="btn btn-sm btn-primary dropdown-toggle text-nowrap" data-bs-toggle="dropdown" aria-expanded="false">
+                                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> @I18n.T("一键导入")
+                                </button>
+                                <ul class="dropdown-menu">
+                                    @foreach (var imp in s.Imports)
+                                    {
+                                        <li><button type="button" class="dropdown-item" @onclick="() => LaunchImportAsync(s, imp)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> @imp.Name</button></li>
+                                    }
+                                    @if (!string.IsNullOrEmpty(s.ImportNote))
+                                    {
+                                        <li><hr class="dropdown-divider" /></li>
+                                        <li><span class="dropdown-item-text small text-secondary" style="white-space:normal;max-width:240px">@s.ImportNote</span></li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                    </div>
+                </div>
+                <button type="button" class="sub-qr-btn" @onclick="() => OpenQr(s)" title="点击放大二维码" aria-label="点击放大二维码">
+                    <img src="@s.QrDataUri" alt="订阅二维码" />
+                </button>
+            </div>
+        }
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <h2 class="card-title h5 mb-3">@I18n.T("推荐客户端")</h2>
+        <div class="small text-secondary fw-semibold mb-2">@I18n.T("系统")</div>
+        <div class="row g-2">
+            @foreach (var (key, p) in ClientPlatforms)
+            {
+                <div class="col-4 col-md-2">
+                    <button type="button" class="platform-tile @(_clientPlatform == key ? "active" : "")" @onclick="() => _clientPlatform = key">
+                        <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width:46px;height:46px;background:@p.Bg;color:@p.Color;font-size:21px">
+                            <i class="bi @p.Icon" aria-hidden="true"></i>
+                        </span>
+                        <span class="d-block mt-2 small fw-semibold">@p.Label</span>
+                    </button>
+                </div>
+            }
+        </div>
+        <hr class="my-3" style="border-color:var(--border-subtle)" />
+        @{
+            var curPlat = ClientPlatforms[_clientPlatform];
+        }
+        <div class="small text-secondary fw-semibold mb-2">@curPlat.Label @(I18n.IsEn ? "Clients" : "客户端")</div>
+        <div class="client-grid">
+            @foreach (var app in curPlat.Apps)
+            {
+                <a class="client-tile" href="@app.Url" target="_blank" rel="noopener">
+                    <img src="static/@app.IconFile" alt="@app.Name" style="width:44px;height:44px;object-fit:contain;border-radius:10px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" />
+                    <span class="align-items-center justify-content-center rounded bg-body-tertiary" style="display:none;width:44px;height:44px;font-size:1.25rem">
+                        <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                    </span>
+                    <span class="small fw-medium">@app.Name</span>
+                </a>
+            }
+        </div>
+    </div>
+</div>
+
+@if (_qrModalSub is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@I18n.T(_qrModalSub.Label)</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _qrModalSub = null"></button>
+                </div>
+                <div class="modal-body text-center">
+                    <div class="btn-group btn-group-sm mb-3" role="group">
+                        <button type="button" class="btn @(!_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = false">HTTPS 订阅链接</button>
+                        <button type="button" class="btn @(_qrShowScheme ? "btn-primary" : "btn-outline-secondary")" @onclick="() => _qrShowScheme = true">@_qrModalSub.SchemeLabel</button>
+                    </div>
+                    <div>
+                        <img class="qr-modal-img" src="@(_qrShowScheme ? _qrModalSub.SchemeQrDataUri : _qrModalSub.QrDataUri)" alt="订阅二维码" />
+                    </div>
+                    @{
+                        var curText = _qrShowScheme ? _qrModalSub.SchemeUrl : _qrModalSub.Url;
+                    }
+                    <div class="mt-3"><code class="text-break small d-block p-2 border rounded">@curText</code></div>
+                    <div class="mt-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CopyAsync(curText)">
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制当前链接
+                        </button>
+                    </div>
+                    <div class="small text-secondary mt-2">打开客户端扫一扫即可导入；二维码包含你的订阅凭证，请勿分享给他人。</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" @onclick="() => _qrModalSub = null">@I18n.T("关闭")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_errDetail is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@_errDetail.Name — 拉取异常详情</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errDetail = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-danger py-2 text-break mb-3">@_errDetail.Error</div>
+                    <div class="small mb-2"><strong>最近尝试：</strong>@(_errDetail.TimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small mb-2"><strong>最后成功时间：</strong>@(_errDetail.LastOkTimeUtc?.ToLocalTime().ToString("MM-dd HH:mm") ?? "—")</div>
+                    <div class="small text-secondary"><strong>当前兜底状态：</strong>@(_errDetail.Count is not null ? $"{_errDetail.Count} 个节点（旧快照兜底中）" : "无旧快照")</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" @onclick="() => _errDetail = null">@I18n.T("关闭")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmModal Show="_showResetConfirm"
+              Title="@I18n.T("重置订阅链接")"
+              Message="确定重置订阅链接？旧链接将立即失效，所有客户端需要重新导入新链接。怀疑链接泄露时使用。"
+              Danger="true"
+              Busy="_resetting"
+              OnConfirm="ResetTokenAsync"
+              OnCancel="() => _showResetConfirm = false" />
+
+@code {
+    private sealed record ImportOption(string Name, string Url);
+    private sealed record SubLinkCard(
+        string Label, string Badge, string Url, string QrDataUri,
+        string SchemeLabel, string SchemeUrl, string SchemeQrDataUri,
+        bool SplitImport, List<ImportOption> Imports, string? ImportNote);
+    private sealed record ClientApp(string Name, string Url, string IconFile);
+    private sealed record ClientPlatform(string Label, string Icon, string Bg, string Color, List<ClientApp> Apps);
+
+    private int _userId;
+    private string _username = "";
+    private bool _isAdmin;
+    private OverviewStats? _overview;
+    private int _customRulesCount;
+    private List<SubLinkCard> _subs = [];
+    private bool _building;
+    private string? _retryingKey;
+    private FailedSourceInfo? _errDetail;
+    private SubLinkCard? _qrModalSub;
+    private bool _qrShowScheme;
+    private bool _showResetConfirm;
+    private bool _resetting;
+    private string _clientPlatform = "ios";
+
+    private bool NothingToBuild => !_isAdmin && _overview is not null && _overview.AirportsTotal == 0 && _overview.PersonalTotal == 0;
+
+    private static readonly Dictionary<string, ClientPlatform> ClientPlatforms = new()
+    {
+        ["ios"] = new("iOS", "bi-apple", "#e3f0ff", "#0b84ff",
+        [
+            new("Shadowrocket", "https://apps.apple.com/app/shadowrocket/id932747118", "client-shadowrocket.png"),
+            new("Clash", "https://apps.apple.com/app/clash-rule-based-proxy/id6794257189", "client-clash.png"),
+            new("Clash Mi", "https://apps.apple.com/app/clash-mi/id6744321968", "client-clashmi.png"),
+            new("Stash", "https://stash.ws", "client-stash.png"),
+            new("Surge", "https://nssurge.com", "client-surge.png"),
+            new("Quantumult X", "https://apps.apple.com/app/quantumult-x/id1443988620", "client-quantumultx.png"),
+            new("Loon", "https://apps.apple.com/app/loon/id1373567447", "client-loon.png"),
+            new("Egern", "https://apps.apple.com/app/egern/id1616105820", "client-egern.png"),
+            new("Karing", "https://apps.apple.com/app/karing/id6472431552", "client-karing.png"),
+            new("Streisand", "https://apps.apple.com/app/streisand/id6450534064", "client-streisand.png"),
+            new("Happ", "https://apps.apple.com/app/happ-proxy-utility/id6504287215", "client-happ.png"),
+            new("Hiddify", "https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532", "client-hiddify.png"),
+            new("V2Box", "https://apps.apple.com/app/v2box-v2ray-client/id6446814690", "client-v2box.png"),
+        ]),
+        ["android"] = new("Android", "bi-android2", "#e2f6e9", "#1faa59",
+        [
+            new("Clash Meta for Android", "https://github.com/MetaCubeX/ClashMetaForAndroid", "client-cmfa.png"),
+            new("Clash Mi", "https://github.com/KaringX/clashmi", "client-clashmi.png"),
+            new("FlClash", "https://github.com/chen08209/FlClash", "client-flclash.png"),
+            new("Karing", "https://github.com/KaringX/karing", "client-karing.png"),
+            new("v2rayNG", "https://github.com/2dust/v2rayNG", "client-v2rayng.png"),
+            new("NekoBox", "https://github.com/MatsuriDayo/NekoBoxForAndroid", "client-nekobox.png"),
+            new("Surfboard", "https://github.com/getsurfboard/surfboard", "client-surfboard.png"),
+            new("Hiddify", "https://github.com/hiddify/hiddify-app", "client-hiddify.png"),
+            new("sing-box", "https://github.com/SagerNet/sing-box", "client-singbox.png"),
+            new("Happ", "https://happ.su", "client-happ.png"),
+        ]),
+        ["macos"] = new("MacOS", "bi-laptop", "#eeeeee", "#555555",
+        [
+            new("Clash Verge Rev", "https://github.com/clash-verge-rev/clash-verge-rev", "client-clashverge.png"),
+            new("Clash Party（原 Mihomo Party）", "https://github.com/mihomo-party-org/clash-party", "client-clashparty.png"),
+            new("Clash Mi", "https://github.com/KaringX/clashmi", "client-clashmi.png"),
+            new("FlClash", "https://github.com/chen08209/FlClash", "client-flclash.png"),
+            new("Karing", "https://github.com/KaringX/karing", "client-karing.png"),
+            new("Stash", "https://stash.ws", "client-stash.png"),
+            new("Surge", "https://nssurge.com", "client-surge.png"),
+            new("Hiddify", "https://github.com/hiddify/hiddify-app", "client-hiddify.png"),
+            new("v2rayN", "https://github.com/2dust/v2rayN", "client-v2rayn.png"),
+            new("sing-box", "https://github.com/SagerNet/sing-box", "client-singbox.png"),
+        ]),
+        ["windows"] = new("Windows", "bi-windows", "#e3f0ff", "#0b84ff",
+        [
+            new("Clash Verge Rev", "https://github.com/clash-verge-rev/clash-verge-rev", "client-clashverge.png"),
+            new("v2rayN", "https://github.com/2dust/v2rayN", "client-v2rayn.png"),
+            new("Clash Party（原 Mihomo Party）", "https://github.com/mihomo-party-org/clash-party", "client-clashparty.png"),
+            new("Clash Mi", "https://github.com/KaringX/clashmi", "client-clashmi.png"),
+            new("FlClash", "https://github.com/chen08209/FlClash", "client-flclash.png"),
+            new("Karing", "https://github.com/KaringX/karing", "client-karing.png"),
+            new("Hiddify", "https://github.com/hiddify/hiddify-app", "client-hiddify.png"),
+            new("sing-box", "https://github.com/SagerNet/sing-box", "client-singbox.png"),
+            new("GUI.for.Clash", "https://github.com/GUI-for-Cores/GUI.for.Clash", "client-guiforclash.png"),
+            new("Happ", "https://happ.su", "client-happ.png"),
+        ]),
+        ["linux"] = new("Linux", "bi-terminal", "#fdeee2", "#e06c00",
+        [
+            new("Clash Verge Rev", "https://github.com/clash-verge-rev/clash-verge-rev", "client-clashverge.png"),
+            new("Clash Party（原 Mihomo Party）", "https://github.com/mihomo-party-org/clash-party", "client-clashparty.png"),
+            new("Clash Mi", "https://github.com/KaringX/clashmi", "client-clashmi.png"),
+            new("FlClash", "https://github.com/chen08209/FlClash", "client-flclash.png"),
+            new("Karing", "https://github.com/KaringX/karing", "client-karing.png"),
+            new("Hiddify", "https://github.com/hiddify/hiddify-app", "client-hiddify.png"),
+            new("v2rayN", "https://github.com/2dust/v2rayN", "client-v2rayn.png"),
+            new("v2rayA", "https://github.com/v2rayA/v2rayA", "client-v2raya.png"),
+            new("sing-box", "https://github.com/SagerNet/sing-box", "client-singbox.png"),
+        ]),
+        ["openwrt"] = new("OpenWrt", "bi-router", "#e3f0ff", "#0b84ff",
+        [
+            new("OpenClash", "https://github.com/vernesong/OpenClash", "client-openclash.png"),
+            new("Nikki", "https://github.com/nikkinikki-org/OpenWrt-nikki", "client-nikki.png"),
+            new("PassWall", "https://github.com/Openwrt-Passwall/openwrt-passwall", "client-passwall.png"),
+            new("PassWall2", "https://github.com/Openwrt-Passwall/openwrt-passwall2", "client-passwall.png"),
+            new("HomeProxy", "https://github.com/immortalwrt/homeproxy", "client-homeproxy.png"),
+            new("SSR-Plus", "https://github.com/fw876/helloworld", "client-ssrplus.png"),
+        ]),
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        I18n.OnChange += HandleChange;
+        Builder.BuildStateChanged += HandleBuildChange;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = state.User.GetUserId();
+        _username = state.User.GetUsername();
+        _isAdmin = state.User.IsAdminUser();
+        _building = Builder.IsUserBuilding(_userId);
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_userId <= 0) return;
+        _overview = await Builder.ComputeOverviewAsync(_userId);
+        var builtin = await Builder.GetBuiltinRulesViewAsync(_userId);
+        var personal = await Data.GetCustomRulesAsync(_userId);
+        _customRulesCount = builtin.Count(b => b.Modified) + personal.Count;
+
+        var acc = await Data.GetAccountInfoAsync(_userId);
+        if (acc is not null) BuildSubscriptionCards(acc.SubToken);
+    }
+
+    private void BuildSubscriptionCards(string token)
+    {
+        var origin = Nav.BaseUri.TrimEnd('/');
+        var qName = Uri.EscapeDataString(_username);
+
+        var clashUrl = $"{origin}/sub/{token}/clash";
+        var qClash = Uri.EscapeDataString(clashUrl);
+        var clashScheme = $"clash://install-config?url={qClash}&name={qName}";
+
+        var v2rayUrl = $"{origin}/sub/{token}/v2ray";
+        var qV2ray = Uri.EscapeDataString(v2rayUrl);
+        var v2rayB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(v2rayUrl))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        var v2rayScheme = $"sub://{v2rayB64}?remark={qName}";
+
+        var srUrl = $"{origin}/sub/{token}/sr/rules";
+        var srScheme = $"shadowrocket://config/add/{Uri.EscapeDataString(srUrl)}";
+
+        _subs =
+        [
+            new("我的 Clash 订阅", "YAML", clashUrl, QrCode.MakeQrDataUri(clashUrl),
+                "Clash 一键导入 (clash://)", clashScheme, QrCode.MakeQrDataUri(clashScheme),
+                true,
+                [
+                    new("Clash 一键导入", clashScheme),
+                    new("Clash Party (mihomo://)", $"mihomo://install-config?url={qClash}&name={qName}"),
+                    new("Karing", $"karing://install-config?url={qClash}&name={qName}"),
+                    new("Hiddify", $"hiddify://import/{clashUrl}#{qName}"),
+                ], null),
+            new("我的 V2Ray/Shadowrocket 订阅", "URI", v2rayUrl, QrCode.MakeQrDataUri(v2rayUrl),
+                "小火箭扫码 (sub://)", v2rayScheme, QrCode.MakeQrDataUri(v2rayScheme),
+                false,
+                [
+                    new("Shadowrocket (iOS / macOS)", $"shadowrocket://add/sub://{v2rayB64}?remark={qName}"),
+                    new("v2rayNG (Android)", $"v2rayng://install-config?url={qV2ray}&name={qName}"),
+                    new("Hiddify", $"hiddify://import/{v2rayUrl}#{qName}"),
+                    new("Karing", $"karing://install-config?url={qV2ray}&name={qName}"),
+                    new("V2Box", $"v2box://install-sub?url={qV2ray}&name={qName}"),
+                ], "桌面端 v2rayN 暂不支持协议唤起，请点击「复制」后粘贴导入"),
+            new("我的 Shadowrocket 原生规则 (.conf)", "CONF", srUrl, QrCode.MakeQrDataUri(srUrl),
+                "小火箭配置 (shadowrocket://)", srScheme, QrCode.MakeQrDataUri(srScheme),
+                false,
+                [new("一键导入", srScheme)], null),
+        ];
+    }
+
+    private void OpenQr(SubLinkCard s)
+    {
+        _qrModalSub = s;
+        _qrShowScheme = false;
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("panelInterop.copyText", text);
+            Toast.Show(I18n.T("已复制", "Copied"));
+        }
+        catch
+        {
+            Toast.Show(I18n.T("复制失败", "Copy failed"), true);
+        }
+    }
+
+    private async Task LaunchImportAsync(SubLinkCard s, ImportOption imp)
+    {
+        try { await JS.InvokeVoidAsync("panelInterop.copyText", s.Url); } catch { }
+        Toast.Show(I18n.T("正在唤起客户端（链接已同步复制，若未弹出请直接粘贴）", "Launching client (link copied)..."));
+        try { await JS.InvokeVoidAsync("panelInterop.launchUrl", imp.Url); } catch { }
+    }
+
+    private async Task RetrySourceAsync(FailedSourceInfo f)
+    {
+        _retryingKey = f.SourceKey;
+        try
+        {
+            var (ok, count, err) = await Builder.FetchOneSourceAsync(_userId, f.SourceKey, _isAdmin);
+            if (ok)
+                Toast.Show($"「{f.Name}」已拉取 {count} 个节点，构建后发布到订阅");
+            else
+                Toast.Show($"「{f.Name}」拉取失败：{err}", true);
+            await LoadAsync();
+        }
+        finally
+        {
+            _retryingKey = null;
+        }
+    }
+
+    private async Task ResetTokenAsync()
+    {
+        _resetting = true;
+        try
+        {
+            var newTok = await Data.ResetSubTokenAsync(_userId);
+            BuildSubscriptionCards(newTok);
+            _showResetConfirm = false;
+            Toast.Show(I18n.T("订阅链接已重置", "Subscription links reset"));
+        }
+        finally
+        {
+            _resetting = false;
+        }
+    }
+
+    private void TriggerBuild() => Nav.NavigateTo("log?rebuild=1");
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+
+    private void HandleBuildChange(int uid)
+    {
+        if (uid != _userId) return;
+        _ = InvokeAsync(async () =>
+        {
+            _building = Builder.IsUserBuilding(_userId);
+            if (!_building) await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        I18n.OnChange -= HandleChange;
+        Builder.BuildStateChanged -= HandleBuildChange;
+    }
+}
