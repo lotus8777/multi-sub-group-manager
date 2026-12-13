@@ -224,7 +224,14 @@ public sealed partial class PanelDataService(
     }
 
     public async Task<(bool Ok, string Error, int AddedCount, int SkippedDup, int InvalidCount)> BatchAddSourcesAsync(
-        int userId, string rawText, CancellationToken ct = default)
+        int userId,
+        string rawText,
+        bool isAdmin = false,
+        string? defaultName = null,
+        bool enabled = true,
+        bool insecure = false,
+        List<string>? selectedPgroups = null,
+        CancellationToken ct = default)
     {
         if (rawText.Length > 200_000)
             return (false, "输入内容过长", 0, 0, 0);
@@ -242,11 +249,26 @@ public sealed partial class PanelDataService(
         var usedKeys = existing.Select(s => s.SourceKey).ToHashSet(StringComparer.Ordinal);
 
         var groups = await db.PolicyGroups.AsNoTracking().Where(g => g.OwnerId == userId).ToListAsync(ct);
-        var allPgs = groups.Select(g => g.Name).ToList();
-        var pubPgs = groups.Where(g => g.Visibility == "public").Select(g => g.Name).ToList();
-        string? pgJson = !allPgs.ToHashSet(StringComparer.Ordinal).SetEquals(pubPgs)
-            ? YamlJsonHelper.ToJson(allPgs)
-            : null;
+        var validSet = groups.Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
+        var pubSet = groups.Where(g => g.Visibility == "public").Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
+        string? pgJson;
+        if (selectedPgroups is not null)
+        {
+            var cleanedPgs = selectedPgroups.Where(validSet.Contains).Distinct(StringComparer.Ordinal).ToList();
+            pgJson = cleanedPgs.ToHashSet(StringComparer.Ordinal).SetEquals(pubSet)
+                ? null
+                : YamlJsonHelper.ToJson(cleanedPgs);
+        }
+        else
+        {
+            var allPgs = groups.Select(g => g.Name).ToList();
+            pgJson = !allPgs.ToHashSet(StringComparer.Ordinal).SetEquals(pubSet)
+                ? YamlJsonHelper.ToJson(allPgs)
+                : null;
+        }
+
+        var cleanDefaultName = (defaultName ?? "").Replace("\r", "").Replace("\n", "").Trim();
+        if (cleanDefaultName.Length > 40) cleanDefaultName = cleanDefaultName[..40];
 
         var baseMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var maxSort = existing.Count > 0 ? existing.Max(s => s.SortOrder) : 0;
@@ -263,6 +285,8 @@ public sealed partial class PanelDataService(
             }
 
             var baseName = item.Name;
+            if (string.IsNullOrEmpty(baseName))
+                baseName = cleanDefaultName;
             if (string.IsNullOrEmpty(baseName))
             {
                 var host = Uri.TryCreate(item.Url, UriKind.Absolute, out var u) ? u.Host.ToLowerInvariant() : "机场";
@@ -294,8 +318,8 @@ public sealed partial class PanelDataService(
                 SourceKey = sid,
                 Name = name,
                 Url = item.Url,
-                Enabled = true,
-                Insecure = false,
+                Enabled = enabled,
+                Insecure = isAdmin && insecure,
                 PolicyGroupsJson = pgJson,
                 SortOrder = ++maxSort,
             });

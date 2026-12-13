@@ -21,32 +21,6 @@
             </button>
         </div>
 
-        <div class="batch-panel mb-3">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <div class="small fw-semibold">
-                    <i class="bi bi-list-ul me-1" aria-hidden="true"></i>@I18n.T("批量添加订阅", "Batch Add Subscriptions")
-                    <span class="text-secondary fw-normal"> @I18n.T("支持逗号、分号、冒号、空格或换行分隔多个链接，自动识别并默认加入全部策略组")</span>
-                </div>
-                <span class="badge @(_batchPreview.Items.Count > 0 ? "badge-ok" : "badge-muted")">
-                    @(I18n.IsEn ? $"{_batchPreview.Items.Count} links detected" : $"已识别 {_batchPreview.Items.Count} 个链接")
-                </span>
-            </div>
-            <textarea class="form-control form-control-sm font-monospace" rows="3"
-                      placeholder="一次粘贴多个机场订阅链接，支持逗号、分号、冒号、空格或换行分隔（可选「名称: 链接」格式）"
-                      value="@_batchText" @oninput="OnBatchInput"></textarea>
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
-                <div class="small text-secondary">@BatchPreviewSummary</div>
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearBatch">@I18n.T("清空")</button>
-                    <button type="button" class="btn btn-sm btn-primary" disabled="@_batchBusy" @onclick="BatchAddAsync">
-                        @if (_batchBusy) { <span class="spinner-border spinner-border-sm me-1"></span> }
-                        else { <i class="bi bi-plus-circle" aria-hidden="true"></i> }
-                        @I18n.T("批量添加")
-                    </button>
-                </div>
-            </div>
-        </div>
-
         @if (FailedSources.Count > 0)
         {
             <div class="anomaly-banner mb-3" role="alert">
@@ -195,14 +169,39 @@
                 </div>
                 <div class="modal-body">
                     <div class="small text-secondary mb-2">影响链路：该机场来源拉取的节点将按此默认加入策略组，构建发布后写入订阅。</div>
-                    <div class="mb-3">
-                        <label class="form-label">订阅名称</label>
-                        <input type="text" class="form-control" @bind="_formName" placeholder="如: 新订阅" />
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">订阅链接</label>
-                        <input type="text" class="form-control" @bind="_formUrl" placeholder="https://..." />
-                    </div>
+                    @if (_editKey is null)
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">订阅名称（可选）</label>
+                            <input type="text" class="form-control" @bind="_formName" placeholder="单个链接可自定义名称；多个链接留空则自动按域名或「名称: 链接」命名" />
+                        </div>
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label mb-0">订阅链接（支持单个或多个）</label>
+                                <span class="badge @(_urlPreview.Items.Count > 0 ? "badge-ok" : "badge-muted")">
+                                    @(I18n.IsEn ? $"{_urlPreview.Items.Count} links detected" : $"已识别 {_urlPreview.Items.Count} 个链接")
+                                </span>
+                            </div>
+                            <textarea class="form-control font-monospace" rows="4"
+                                      placeholder="粘贴一个或多个机场订阅链接，支持换行、逗号、分号、空格分隔（可选「名称: 链接」格式）"
+                                      value="@_formUrl" @oninput="OnAddUrlInput"></textarea>
+                            @if (!string.IsNullOrEmpty(AddUrlPreviewSummary))
+                            {
+                                <div class="small text-secondary mt-1">@AddUrlPreviewSummary</div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">订阅名称</label>
+                            <input type="text" class="form-control" @bind="_formName" placeholder="如: 新订阅" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">订阅链接</label>
+                            <input type="text" class="form-control" @bind="_formUrl" placeholder="https://..." />
+                        </div>
+                    }
                     <div class="mb-3">
                         <div class="form-check form-check-inline">
                             <input class="form-check-input" type="checkbox" id="srcEnabledChk" @bind="_formEnabled" />
@@ -223,7 +222,17 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" @onclick="() => _editModalOpen = false">@I18n.T("取消")</button>
-                    <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveModalAsync">@I18n.T(_editKey is null ? "添加" : "保存")</button>
+                    <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveModalAsync">
+                        @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        @if (_editKey is null)
+                        {
+                            @(_urlPreview.Items.Count > 1 ? $"{I18n.T("添加")} ({_urlPreview.Items.Count})" : I18n.T("添加"))
+                        }
+                        else
+                        {
+                            @I18n.T("保存")
+                        }
+                    </button>
                 </div>
             </div>
         </div>
@@ -303,9 +312,7 @@
     private string _sortKey = "";
     private bool _sortAsc = true;
 
-    private string _batchText = "";
-    private BatchSourceParseResult _batchPreview = new([], 0, 0);
-    private bool _batchBusy;
+    private BatchSourceParseResult _urlPreview = new([], 0, 0);
 
     private string? _fetchingKey;
     private SourceViewModel? _errSource;
@@ -344,18 +351,18 @@
         }
     }
 
-    private string BatchPreviewSummary
+    private string AddUrlPreviewSummary
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(_batchText)) return "";
+            if (string.IsNullOrWhiteSpace(_formUrl)) return "";
             var existingUrls = _sources.Select(s => s.Url).ToHashSet(StringComparer.Ordinal);
-            var dupExisting = _batchPreview.Items.Count(it => existingUrls.Contains(it.Url));
-            var newCnt = _batchPreview.Items.Count - dupExisting;
+            var dupExisting = _urlPreview.Items.Count(it => existingUrls.Contains(it.Url));
+            var newCnt = _urlPreview.Items.Count - dupExisting;
             var parts = new List<string> { I18n.IsEn ? $"New: {newCnt}" : $"可新增 {newCnt} 个" };
             if (dupExisting > 0) parts.Add(I18n.IsEn ? $"Existing dup: {dupExisting}" : $"已存在重复 {dupExisting} 个");
-            if (_batchPreview.DupInBatch > 0) parts.Add(I18n.IsEn ? $"Input dup: {_batchPreview.DupInBatch}" : $"输入重复 {_batchPreview.DupInBatch} 个");
-            if (_batchPreview.InvalidCount > 0) parts.Add(I18n.IsEn ? $"Ignored invalid: {_batchPreview.InvalidCount}" : $"忽略非链接 {_batchPreview.InvalidCount} 项");
+            if (_urlPreview.DupInBatch > 0) parts.Add(I18n.IsEn ? $"Input dup: {_urlPreview.DupInBatch}" : $"输入重复 {_urlPreview.DupInBatch} 个");
+            if (_urlPreview.InvalidCount > 0) parts.Add(I18n.IsEn ? $"Ignored invalid: {_urlPreview.InvalidCount}" : $"忽略非链接 {_urlPreview.InvalidCount} 项");
             return string.Join(" · ", parts);
         }
     }
@@ -387,43 +394,10 @@
         else { _sortKey = key; _sortAsc = true; }
     }
 
-    private void OnBatchInput(ChangeEventArgs e)
+    private void OnAddUrlInput(ChangeEventArgs e)
     {
-        _batchText = e.Value?.ToString() ?? "";
-        _batchPreview = BatchSourceParser.Parse(_batchText);
-    }
-
-    private void ClearBatch()
-    {
-        _batchText = "";
-        _batchPreview = new([], 0, 0);
-    }
-
-    private async Task BatchAddAsync()
-    {
-        if (string.IsNullOrWhiteSpace(_batchText))
-        {
-            Toast.Show("请先粘贴至少一个机场订阅链接", true);
-            return;
-        }
-        _batchBusy = true;
-        try
-        {
-            var (ok, err, added, skipped, _) = await Data.BatchAddSourcesAsync(_userId, _batchText);
-            if (!ok)
-            {
-                Toast.Show(err, true);
-                return;
-            }
-            ClearBatch();
-            var msg = $"已批量添加 {added} 个机场订阅（默认进入所有策略组）" + (skipped > 0 ? $"，跳过 {skipped} 个重复" : "");
-            Toast.Show(msg);
-            await LoadAsync();
-        }
-        finally
-        {
-            _batchBusy = false;
-        }
+        _formUrl = e.Value?.ToString() ?? "";
+        _urlPreview = BatchSourceParser.Parse(_formUrl);
     }
 
     private void OpenAddModal()
@@ -431,6 +405,7 @@
         _editKey = null;
         _formName = "";
         _formUrl = "";
+        _urlPreview = new([], 0, 0);
         _formEnabled = true;
         _formInsecure = false;
         _formPgroups = [.. _publicGroups];
@@ -442,6 +417,7 @@
         _editKey = s.SourceKey;
         _formName = s.Name;
         _formUrl = s.Url;
+        _urlPreview = new([], 0, 0);
         _formEnabled = s.Enabled;
         _formInsecure = s.Insecure;
         _formPgroups = s.PolicyGroups is not null ? [.. s.PolicyGroups] : [.. _publicGroups];
@@ -453,11 +429,29 @@
         _saving = true;
         try
         {
-            var (ok, err) = await Data.SaveSourceAsync(
-                _userId, _isAdmin, _editKey, _formName, _formUrl, _formEnabled, _formInsecure, _formPgroups);
-            if (!ok)
+            if (_editKey is null)
             {
-                Toast.Show(err, true);
+                var (ok, err, added, skipped, _) = await Data.BatchAddSourcesAsync(
+                    _userId, _formUrl, _isAdmin, _formName, _formEnabled, _formInsecure, _formPgroups);
+                if (!ok)
+                {
+                    Toast.Show(err, true);
+                    return;
+                }
+                _editModalOpen = false;
+                var msg = added == 1
+                    ? "订阅源已添加" + (skipped > 0 ? $"（跳过 {skipped} 个重复）" : "")
+                    : $"已添加 {added} 个订阅源" + (skipped > 0 ? $"，跳过 {skipped} 个重复" : "");
+                Toast.Show(msg);
+                await LoadAsync();
+                return;
+            }
+
+            var (saveOk, saveErr) = await Data.SaveSourceAsync(
+                _userId, _isAdmin, _editKey, _formName, _formUrl, _formEnabled, _formInsecure, _formPgroups);
+            if (!saveOk)
+            {
+                Toast.Show(saveErr, true);
                 return;
             }
             _editModalOpen = false;

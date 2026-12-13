@@ -679,14 +679,6 @@ html[data-bs-theme=dark] .app-topbar{background:rgba(9,14,26,.86)}
   color:var(--console-accent);
 }
 
-/* Batch Add Panel */
-.batch-panel{
-  background:var(--bg-surface-subtle);
-  border:1px dashed var(--border-strong);
-  border-radius:0;
-  padding:1rem;
-}
-
 .pg-summary{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.25rem}
 
 /* Guide Page */
