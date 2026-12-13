@@ -12,7 +12,7 @@
     <aside class="app-sidebar desktop-only" aria-label="主导航">
         <a class="sidebar-brand" href="subs">
             <span class="sidebar-brand-mark">
-                <img src="static/kitty-icon.png" alt="Logo" style="width:28px;height:28px;object-fit:contain;border-radius:6px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
+                <img src="static/kitty-icon.png" alt="Logo" style="width:28px;height:28px;object-fit:contain" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
                 <i class="bi bi-diagram-3-fill" style="display:none" aria-hidden="true"></i>
             </span>
             <div>
@@ -30,7 +30,7 @@
         <div class="offcanvas-header border-bottom" style="border-color:var(--border-subtle)!important">
             <div class="d-flex align-items-center gap-2" id="mobileNavLabel">
                 <span class="sidebar-brand-mark">
-                    <img src="static/kitty-icon.png" alt="Logo" style="width:24px;height:24px;object-fit:contain;border-radius:6px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
+                    <img src="static/kitty-icon.png" alt="Logo" style="width:24px;height:24px;object-fit:contain" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" />
                     <i class="bi bi-diagram-3-fill" style="display:none" aria-hidden="true"></i>
                 </span>
                 <span class="fw-bold small">@I18n.T("多订阅分组分流系统")</span>
@@ -222,9 +222,9 @@
         ["sources"] = "机场来源",
         ["upnodes"] = "机场节点",
         ["nodes"] = "个人节点",
-        ["groups"] = "策略组管理",
-        ["rules-builtin"] = "内置分流规则",
-        ["rules-personal"] = "个人分流规则",
+        ["groups"] = "策略分组",
+        ["rules-builtin"] = "内置规则",
+        ["rules-personal"] = "个人规则",
         ["users"] = "账号管理",
         ["regcodes"] = "注册码管理",
         ["settings"] = "设置",
@@ -343,9 +343,9 @@
         <a class="side-link @(CurrentTab == "nodes" ? "active" : "")" href="nodes"><i class="bi bi-puzzle" aria-hidden="true"></i><span>@I18n.T("个人节点")</span></a>
 
         <div class="nav-section-label">@I18n.T("分流编排")</div>
-        <a class="side-link @(CurrentTab == "groups" ? "active" : "")" href="groups"><i class="bi bi-diagram-3" aria-hidden="true"></i><span>@I18n.T("策略组管理")</span></a>
-        <a class="side-link @(CurrentTab == "rules-builtin" ? "active" : "")" href="rules-builtin"><i class="bi bi-list-check" aria-hidden="true"></i><span>@I18n.T("内置分流规则")</span></a>
-        <a class="side-link @(CurrentTab == "rules-personal" ? "active" : "")" href="rules-personal"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>@I18n.T("个人分流规则")</span></a>
+        <a class="side-link @(CurrentTab == "groups" ? "active" : "")" href="groups"><i class="bi bi-diagram-3" aria-hidden="true"></i><span>@I18n.T("策略分组")</span></a>
+        <a class="side-link @(CurrentTab == "rules-builtin" ? "active" : "")" href="rules-builtin"><i class="bi bi-list-check" aria-hidden="true"></i><span>@I18n.T("内置规则")</span></a>
+        <a class="side-link @(CurrentTab == "rules-personal" ? "active" : "")" href="rules-personal"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>@I18n.T("个人规则")</span></a>
 
         @if (_isAdmin)
         {

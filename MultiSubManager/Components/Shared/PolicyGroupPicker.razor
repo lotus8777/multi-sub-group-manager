@@ -9,19 +9,19 @@
         @foreach (var g in NonCountryGroups)
         {
             var checkedVal = Selected.Contains(g, StringComparer.Ordinal);
-            <label class="form-check form-check-inline border rounded px-2 py-1 m-0" style="background:var(--bg-surface-subtle)">
-                <input class="form-check-input me-1" type="checkbox" checked="@checkedVal"
+            <label class="pg-pick-opt @(checkedVal ? "selected" : "")">
+                <input class="form-check-input m-0" type="checkbox" checked="@checkedVal"
                        @onchange="e => ToggleGroup(g, (bool)(e.Value ?? false))" />
-                <span class="form-check-label small">@g</span>
+                <span class="small">@g</span>
             </label>
         }
         @if (CountryGroups.Count > 0)
         {
             var countryChecked = CountryGroups.Any(c => Selected.Contains(c, StringComparer.Ordinal));
-            <label class="form-check form-check-inline border rounded px-2 py-1 m-0" style="background:var(--console-accent-soft);border-color:var(--console-accent-border)!important">
-                <input class="form-check-input me-1" type="checkbox" checked="@countryChecked"
+            <label class="pg-pick-opt pg-pick-country @(countryChecked ? "selected" : "")">
+                <input class="form-check-input m-0" type="checkbox" checked="@countryChecked"
                        @onchange="e => ToggleCountryGroups((bool)(e.Value ?? false))" />
-                <span class="form-check-label small fw-semibold">@I18n.T("国家分组") (@CountryGroups.Count)</span>
+                <span class="small fw-semibold">@I18n.T("国家分组") (@CountryGroups.Count)</span>
             </label>
         }
     </div>

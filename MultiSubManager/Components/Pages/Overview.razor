@@ -222,7 +222,7 @@
             {
                 <div class="col-4 col-md-2">
                     <button type="button" class="platform-tile @(_clientPlatform == key ? "active" : "")" @onclick="() => _clientPlatform = key">
-                        <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width:46px;height:46px;background:@p.Bg;color:@p.Color;font-size:21px">
+                        <span class="d-inline-flex align-items-center justify-content-center" style="width:46px;height:46px;background:@p.Bg;color:@p.Color;font-size:21px">
                             <i class="bi @p.Icon" aria-hidden="true"></i>
                         </span>
                         <span class="d-block mt-2 small fw-semibold">@p.Label</span>
@@ -239,8 +239,8 @@
             @foreach (var app in curPlat.Apps)
             {
                 <a class="client-tile" href="@app.Url" target="_blank" rel="noopener">
-                    <img src="static/@app.IconFile" alt="@app.Name" style="width:44px;height:44px;object-fit:contain;border-radius:10px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" />
-                    <span class="align-items-center justify-content-center rounded bg-body-tertiary" style="display:none;width:44px;height:44px;font-size:1.25rem">
+                    <img src="static/@app.IconFile" alt="@app.Name" style="width:44px;height:44px;object-fit:contain" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" />
+                    <span class="align-items-center justify-content-center bg-body-tertiary" style="display:none;width:44px;height:44px;font-size:1.25rem">
                         <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
                     </span>
                     <span class="small fw-medium">@app.Name</span>
@@ -270,7 +270,7 @@
                     @{
                         var curText = _qrShowScheme ? _qrModalSub.SchemeUrl : _qrModalSub.Url;
                     }
-                    <div class="mt-3"><code class="text-break small d-block p-2 border rounded">@curText</code></div>
+                    <div class="mt-3"><code class="text-break small d-block p-2 border">@curText</code></div>
                     <div class="mt-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CopyAsync(curText)">
                             <i class="bi bi-clipboard" aria-hidden="true"></i> 复制当前链接
