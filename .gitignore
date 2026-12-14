@@ -28,3 +28,4 @@ shadowrocket_*.conf
 v2ray*.txt
 *.tmp
 __pycache__/
+deploy-koala.ps1
