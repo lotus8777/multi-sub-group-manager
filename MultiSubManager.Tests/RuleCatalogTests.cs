@@ -7,9 +7,19 @@ public class RuleCatalogTests
     [Fact]
     public void BuiltinRulesAndSeedGroups_CountsMatchReference()
     {
-        Assert.Equal(71, RuleCatalog.OverridableRules.Length);
-        Assert.Equal(71, RuleCatalog.OverridableKeys.Count);
+        Assert.Equal(72, RuleCatalog.OverridableRules.Length);
+        Assert.Equal(72, RuleCatalog.OverridableKeys.Count);
         Assert.Equal(24, RuleCatalog.SeedGroups.Length);
+        Assert.Contains("RULE-SET:anti-ad", RuleCatalog.OverridableKeys);
+
+        var antiAdProv = RuleCatalog.Providers["anti-ad"];
+        Assert.Equal("domain", antiAdProv.Behavior);
+        Assert.Equal("yaml", antiAdProv.Format);
+        Assert.Equal(RuleCatalog.AntiAdClashUrl, antiAdProv.Url);
+        Assert.Equal("./ruleset/anti-ad.yaml", antiAdProv.Path);
+
+        Assert.Equal(RuleCatalog.AntiAdSurgeUrl, RuleCatalog.ResolveSrRulesetUrl(RuleCatalog.SrRulesetMap["anti-ad"][0]));
+        Assert.Equal($"{RuleCatalog.SrRuleBase}/AdvertisingLite/AdvertisingLite.list", RuleCatalog.ResolveSrRulesetUrl("AdvertisingLite"));
     }
 
     [Fact]

@@ -102,9 +102,16 @@ public class ConfigBuilderTests
         // US + JP + HK (in proxies list) + MyAnyTLS = 4 (badword + dup excluded)
         Assert.Equal(4, proxies.Count);
 
+        var providers = Assert.IsType<Dictionary<string, object?>>(clashDict["rule-providers"]);
+        var antiAdProvider = Assert.IsType<Dictionary<string, object?>>(providers["anti-ad"]);
+        Assert.Equal(RuleCatalog.AntiAdClashUrl, antiAdProvider["url"]?.ToString());
+        Assert.Equal("domain", antiAdProvider["behavior"]?.ToString());
+        Assert.Equal("yaml", antiAdProvider["format"]?.ToString());
+
         var rules = Assert.IsType<List<object?>>(clashDict["rules"]).Cast<string>().ToList();
         Assert.Contains("DOMAIN-SUFFIX,custom-test.example,DIRECT", rules);
         Assert.Contains("DOMAIN-SUFFIX,youtube.com,手动选择", rules);
+        Assert.Contains("RULE-SET,anti-ad,Rejected", rules);
 
         // Verify V2Ray Base64 decodes cleanly
         var v2Raw = Encoding.UTF8.GetString(Convert.FromBase64String(await File.ReadAllTextAsync(v2Path)));
@@ -118,6 +125,7 @@ public class ConfigBuilderTests
         Assert.Contains("[Proxy Group]", srConf);
         Assert.Contains("[Rule]", srConf);
         Assert.Contains("DOMAIN-SUFFIX,custom-test.example,DIRECT", srConf);
+        Assert.Contains("RULE-SET,https://anti-ad.net/surge.txt,Rejected", srConf);
         Assert.Contains("FINAL,漏网之鱼", srConf);
 
         // Verify BuildLogRecord saved

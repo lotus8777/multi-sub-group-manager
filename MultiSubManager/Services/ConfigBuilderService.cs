@@ -199,12 +199,19 @@ public sealed partial class ConfigBuilderService(
             targets.Add(($"Clash · {name}", prov.Url));
 
         var seenSr = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var list in RuleCatalog.SrRulesetMap.Values)
+        foreach (var (key, list) in RuleCatalog.SrRulesetMap)
         {
             foreach (var bm in list)
             {
-                if (seenSr.Add(bm))
-                    targets.Add(($"SR · {bm}", $"{RuleCatalog.SrRuleBase}/{bm}/{bm}.list"));
+                var url = RuleCatalog.ResolveSrRulesetUrl(bm);
+                if (seenSr.Add(url))
+                {
+                    var label = bm.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                                || bm.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                        ? key
+                        : bm;
+                    targets.Add(($"SR · {label}", url));
+                }
             }
         }
 
@@ -870,6 +877,7 @@ public sealed partial class ConfigBuilderService(
         rules.AddRange(RuleCatalog.MiningDomainSuffix.Select(d => $"DOMAIN-SUFFIX,{d},挖矿专用"));
         rules.AddRange(RuleCatalog.MiningIpCidrs.Select(c => $"IP-CIDR,{c},挖矿专用"));
         rules.Add("RULE-SET,reject,Rejected");
+        rules.Add("RULE-SET,anti-ad,Rejected");
         rules.Add($"DOMAIN-KEYWORD,msftconnecttest.com,{proxy}");
         rules.Add($"DOMAIN-KEYWORD,msftncsi.com,{proxy}");
         rules.Add("RULE-SET,Telegram-Site,Telegram");
@@ -1089,8 +1097,9 @@ public sealed partial class ConfigBuilderService(
                 {
                     foreach (var bm in list)
                     {
-                        if (seenRs.Add(bm))
-                            sb.AppendLine($"RULE-SET,{RuleCatalog.SrRuleBase}/{bm}/{bm}.list,{target}");
+                        var srUrl = RuleCatalog.ResolveSrRulesetUrl(bm);
+                        if (seenRs.Add(srUrl))
+                            sb.AppendLine($"RULE-SET,{srUrl},{target}");
                     }
                 }
             }

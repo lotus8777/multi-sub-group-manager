@@ -419,6 +419,7 @@ public static class RuleCatalog
         new("GROUP:MINING", "挖矿矿池域名", "DOMAIN-SUFFIX · 矿池域名合集", "挖矿专用"),
         new("GROUP:MINING-IPS", "SRBMiner 抽水节点 IP", "IP-CIDR · SRBMiner 抽水 IP 合集", "挖矿专用"),
         new("RULE-SET:reject", "广告/追踪域名（DustinWin .mrs）", "RULE-SET · reject", "Rejected"),
+        new("RULE-SET:anti-ad", "去广告规则（anti-AD）", "RULE-SET · anti-ad", "Rejected"),
         new("RULE-SET:applications", "应用进程直连（DustinWin .list）", "RULE-SET · applications", "DIRECT"),
         new("RULE-SET:Telegram-Site", "Telegram 域名", "RULE-SET · Telegram-Site", "Telegram"),
         new("RULE-SET:telegramcidr", "Telegram IP（DustinWin .mrs）", "RULE-SET · telegramcidr", "Telegram"),
@@ -495,6 +496,8 @@ public static class RuleCatalog
     public const string DustinMrsBase = "https://cdn.jsdmirror.com/gh/DustinWin/ruleset_geodata@mihomo-ruleset";
     public const string MetaCubeXMrsBase = "https://cdn.jsdmirror.com/gh/MetaCubeX/meta-rules-dat@meta/geo";
     public const string SrRuleBase = "https://cdn.jsdmirror.com/gh/blackmatrix7/ios_rule_script@master/rule/Shadowrocket";
+    public const string AntiAdClashUrl = "https://anti-ad.net/clash.yaml";
+    public const string AntiAdSurgeUrl = "https://anti-ad.net/surge.txt";
 
     public static readonly (string Folder, string Kinds)[] RuleSets =
     [
@@ -571,6 +574,10 @@ public static class RuleCatalog
             "Meta-Site", "http", "domain", "mrs",
             "https://cdn.jsdmirror.com/gh/HosheaPDNX/rule-set@64f73e99a899ff94bbc1e8eb1bee7052223fface/mihomo/Meta/Meta-Site.mrs",
             "./ruleset/Meta-Site.mrs", "DIRECT", 86400);
+        dict["anti-ad"] = new RuleProviderDef(
+            "anti-ad", "http", "domain", "yaml",
+            AntiAdClashUrl,
+            "./ruleset/anti-ad.yaml", "DIRECT", 86400);
         return dict;
     }
 
@@ -593,6 +600,7 @@ public static class RuleCatalog
         ["Telegram"] = ["Telegram"],
         ["TikTok"] = ["TikTok"],
         ["reject"] = ["AdvertisingLite"],
+        ["anti-ad"] = [AntiAdSurgeUrl],
         ["apple"] = ["Apple"],
         ["icloud"] = ["Apple"],
         ["google"] = ["Google"],
@@ -606,6 +614,12 @@ public static class RuleCatalog
         ["lancidr"] = ["Lan"],
         ["telegramcidr"] = ["Telegram"],
     };
+
+    public static string ResolveSrRulesetUrl(string entry) =>
+        entry.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        || entry.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? entry
+            : $"{SrRuleBase}/{entry}/{entry}.list";
 
     public static readonly HashSet<string> ProtectedDomains = BuildProtectedDomains();
 
