@@ -223,10 +223,10 @@ if (panelOptions.SsoEnabled)
                 return;
             }
             var dest = p.Equals("/users", StringComparison.OrdinalIgnoreCase)
-                ? $"{panelOptions.AuthPublicUrl}/#/admin?tab=users"
+                ? $"{panelOptions.AuthPublicUrl}/admin/users"
                 : (p.Equals("/regcodes", StringComparison.OrdinalIgnoreCase)
-                    ? $"{panelOptions.AuthPublicUrl}/#/admin?tab=invites"
-                    : $"{panelOptions.AuthPublicUrl}/#/");
+                    ? $"{panelOptions.AuthPublicUrl}/admin/invites"
+                    : $"{panelOptions.AuthPublicUrl}/");
             ctx.Response.Redirect(dest);
             return;
         }

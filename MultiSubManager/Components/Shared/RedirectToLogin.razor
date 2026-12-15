@@ -12,7 +12,7 @@
                 : Options.SsoReturnOrigin;
             var rel = Nav.ToBaseRelativePath(Nav.Uri);
             var retUrl = string.IsNullOrEmpty(rel) ? origin + "/" : origin + "/" + rel;
-            Nav.NavigateTo($"{Options.AuthPublicUrl}/#/login?return_to={Uri.EscapeDataString(retUrl)}", forceLoad: true);
+            Nav.NavigateTo($"{Options.AuthPublicUrl}/login?return_to={Uri.EscapeDataString(retUrl)}", forceLoad: true);
             return;
         }
 

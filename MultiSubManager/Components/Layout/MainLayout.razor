@@ -82,8 +82,8 @@
                         {
                             @if (Options.SsoEnabled)
                             {
-                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/#/admin?tab=users")" target="_blank" rel="noopener"><i class="bi bi-person-gear me-1" aria-hidden="true"></i> @I18n.T("账号管理")</a></li>
-                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/#/admin?tab=invites")" target="_blank" rel="noopener"><i class="bi bi-key me-1" aria-hidden="true"></i> @I18n.T("注册码管理")</a></li>
+                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/admin/users")" target="_blank" rel="noopener"><i class="bi bi-person-gear me-1" aria-hidden="true"></i> @I18n.T("账号管理")</a></li>
+                                <li><a class="dropdown-item" href="@($"{Options.AuthPublicUrl}/admin/invites")" target="_blank" rel="noopener"><i class="bi bi-key me-1" aria-hidden="true"></i> @I18n.T("注册码管理")</a></li>
                             }
                             else
                             {
@@ -352,8 +352,8 @@
             <div class="nav-section-label">@I18n.T("系统管理")</div>
             @if (Options.SsoEnabled)
             {
-                <a class="side-link" href="@($"{Options.AuthPublicUrl}/#/admin?tab=users")" target="_blank" rel="noopener"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
-                <a class="side-link" href="@($"{Options.AuthPublicUrl}/#/admin?tab=invites")" target="_blank" rel="noopener"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/users")" target="_blank" rel="noopener"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/invites")" target="_blank" rel="noopener"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
             }
             else
             {

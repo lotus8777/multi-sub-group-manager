@@ -120,7 +120,7 @@ public sealed class SsoAuthenticationHandler(
     public static string BuildSsoRedirectUrl(PanelOptions opts, HttpContext ctx, string route, string? returnPath = null)
     {
         if (route == "/reset")
-            return $"{opts.AuthPublicUrl}/#/reset";
+            return $"{opts.AuthPublicUrl}/reset";
 
         var rp = returnPath ?? (ctx.Request.PathBase.Value + ctx.Request.Path.Value + ctx.Request.QueryString.Value);
         if (string.IsNullOrEmpty(rp))
@@ -129,7 +129,7 @@ public sealed class SsoAuthenticationHandler(
             rp = "/" + rp;
 
         var retUrl = UserContextHelper.GetPublicOrigin(ctx, opts) + rp;
-        return $"{opts.AuthPublicUrl}/#{route}?return_to={Uri.EscapeDataString(retUrl)}";
+        return $"{opts.AuthPublicUrl}{route}?return_to={Uri.EscapeDataString(retUrl)}";
     }
 
     public static void ClearSsoCookieIfPresent(PanelOptions opts, HttpContext ctx, bool force = false)
