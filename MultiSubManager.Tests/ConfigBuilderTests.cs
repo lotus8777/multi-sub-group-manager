@@ -108,10 +108,16 @@ public class ConfigBuilderTests
         Assert.Equal("domain", antiAdProvider["behavior"]?.ToString());
         Assert.Equal("yaml", antiAdProvider["format"]?.ToString());
 
+        var homeDnsProvider = Assert.IsType<Dictionary<string, object?>>(providers["home-dns-adblock"]);
+        Assert.Equal(RuleCatalog.HomeDnsAdblockUrl, homeDnsProvider["url"]?.ToString());
+        Assert.Equal("classical", homeDnsProvider["behavior"]?.ToString());
+        Assert.Equal("text", homeDnsProvider["format"]?.ToString());
+
         var rules = Assert.IsType<List<object?>>(clashDict["rules"]).Cast<string>().ToList();
         Assert.Contains("DOMAIN-SUFFIX,custom-test.example,DIRECT", rules);
         Assert.Contains("DOMAIN-SUFFIX,youtube.com,手动选择", rules);
         Assert.Contains("RULE-SET,anti-ad,Rejected", rules);
+        Assert.Contains("RULE-SET,home-dns-adblock,Rejected", rules);
 
         // Verify V2Ray Base64 decodes cleanly
         var v2Raw = Encoding.UTF8.GetString(Convert.FromBase64String(await File.ReadAllTextAsync(v2Path)));
@@ -126,6 +132,7 @@ public class ConfigBuilderTests
         Assert.Contains("[Rule]", srConf);
         Assert.Contains("DOMAIN-SUFFIX,custom-test.example,DIRECT", srConf);
         Assert.Contains("RULE-SET,https://anti-ad.net/surge.txt,Rejected", srConf);
+        Assert.Contains($"RULE-SET,{RuleCatalog.HomeDnsAdblockUrl},Rejected", srConf);
         Assert.Contains("FINAL,漏网之鱼", srConf);
 
         // Verify BuildLogRecord saved

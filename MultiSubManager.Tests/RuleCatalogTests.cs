@@ -7,10 +7,11 @@ public class RuleCatalogTests
     [Fact]
     public void BuiltinRulesAndSeedGroups_CountsMatchReference()
     {
-        Assert.Equal(72, RuleCatalog.OverridableRules.Length);
-        Assert.Equal(72, RuleCatalog.OverridableKeys.Count);
+        Assert.Equal(73, RuleCatalog.OverridableRules.Length);
+        Assert.Equal(73, RuleCatalog.OverridableKeys.Count);
         Assert.Equal(24, RuleCatalog.SeedGroups.Length);
         Assert.Contains("RULE-SET:anti-ad", RuleCatalog.OverridableKeys);
+        Assert.Contains("RULE-SET:home-dns-adblock", RuleCatalog.OverridableKeys);
 
         var antiAdProv = RuleCatalog.Providers["anti-ad"];
         Assert.Equal("domain", antiAdProv.Behavior);
@@ -18,7 +19,14 @@ public class RuleCatalogTests
         Assert.Equal(RuleCatalog.AntiAdClashUrl, antiAdProv.Url);
         Assert.Equal("./ruleset/anti-ad.yaml", antiAdProv.Path);
 
+        var homeDnsProv = RuleCatalog.Providers["home-dns-adblock"];
+        Assert.Equal("classical", homeDnsProv.Behavior);
+        Assert.Equal("text", homeDnsProv.Format);
+        Assert.Equal(RuleCatalog.HomeDnsAdblockUrl, homeDnsProv.Url);
+        Assert.Equal("./ruleset/home-dns-adblock.list", homeDnsProv.Path);
+
         Assert.Equal(RuleCatalog.AntiAdSurgeUrl, RuleCatalog.ResolveSrRulesetUrl(RuleCatalog.SrRulesetMap["anti-ad"][0]));
+        Assert.Equal(RuleCatalog.HomeDnsAdblockUrl, RuleCatalog.ResolveSrRulesetUrl(RuleCatalog.SrRulesetMap["home-dns-adblock"][0]));
         Assert.Equal($"{RuleCatalog.SrRuleBase}/AdvertisingLite/AdvertisingLite.list", RuleCatalog.ResolveSrRulesetUrl("AdvertisingLite"));
     }
 

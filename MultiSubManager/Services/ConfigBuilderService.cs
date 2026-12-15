@@ -878,6 +878,7 @@ public sealed partial class ConfigBuilderService(
         rules.AddRange(RuleCatalog.MiningIpCidrs.Select(c => $"IP-CIDR,{c},挖矿专用"));
         rules.Add("RULE-SET,reject,Rejected");
         rules.Add("RULE-SET,anti-ad,Rejected");
+        rules.Add("RULE-SET,home-dns-adblock,Rejected");
         rules.Add($"DOMAIN-KEYWORD,msftconnecttest.com,{proxy}");
         rules.Add($"DOMAIN-KEYWORD,msftncsi.com,{proxy}");
         rules.Add("RULE-SET,Telegram-Site,Telegram");

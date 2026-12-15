@@ -27,11 +27,11 @@ public class AuthAndRegCodeTests
         Assert.True(admin.IsAdmin);
         Assert.False(await env.Auth.IsSetupRequiredAsync());
 
-        // Verify 24 public groups and 72 builtin rules seeded
+        // Verify 24 public groups and 73 builtin rules seeded
         await using (var db = await env.DbFactory.CreateDbContextAsync())
         {
             Assert.Equal(24, await db.PolicyGroups.CountAsync(g => g.OwnerId == admin.Id && g.Visibility == "public"));
-            Assert.Equal(72, await db.BuiltinRules.CountAsync());
+            Assert.Equal(73, await db.BuiltinRules.CountAsync());
         }
 
         // Create 1-use registration code

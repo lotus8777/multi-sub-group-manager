@@ -420,6 +420,7 @@ public static class RuleCatalog
         new("GROUP:MINING-IPS", "SRBMiner 抽水节点 IP", "IP-CIDR · SRBMiner 抽水 IP 合集", "挖矿专用"),
         new("RULE-SET:reject", "广告/追踪域名（DustinWin .mrs）", "RULE-SET · reject", "Rejected"),
         new("RULE-SET:anti-ad", "去广告规则（anti-AD）", "RULE-SET · anti-ad", "Rejected"),
+        new("RULE-SET:home-dns-adblock", "国内 App 去广告（home-dns-adblock）", "RULE-SET · home-dns-adblock", "Rejected"),
         new("RULE-SET:applications", "应用进程直连（DustinWin .list）", "RULE-SET · applications", "DIRECT"),
         new("RULE-SET:Telegram-Site", "Telegram 域名", "RULE-SET · Telegram-Site", "Telegram"),
         new("RULE-SET:telegramcidr", "Telegram IP（DustinWin .mrs）", "RULE-SET · telegramcidr", "Telegram"),
@@ -498,6 +499,7 @@ public static class RuleCatalog
     public const string SrRuleBase = "https://cdn.jsdmirror.com/gh/blackmatrix7/ios_rule_script@master/rule/Shadowrocket";
     public const string AntiAdClashUrl = "https://anti-ad.net/clash.yaml";
     public const string AntiAdSurgeUrl = "https://anti-ad.net/surge.txt";
+    public const string HomeDnsAdblockUrl = "https://cdn.jsdmirror.com/gh/abclq/home-dns-adblock@main/dist/clash-surge-rules.txt";
 
     public static readonly (string Folder, string Kinds)[] RuleSets =
     [
@@ -578,6 +580,10 @@ public static class RuleCatalog
             "anti-ad", "http", "domain", "yaml",
             AntiAdClashUrl,
             "./ruleset/anti-ad.yaml", "DIRECT", 86400);
+        dict["home-dns-adblock"] = new RuleProviderDef(
+            "home-dns-adblock", "http", "classical", "text",
+            HomeDnsAdblockUrl,
+            "./ruleset/home-dns-adblock.list", "DIRECT", 86400);
         return dict;
     }
 
@@ -601,6 +607,7 @@ public static class RuleCatalog
         ["TikTok"] = ["TikTok"],
         ["reject"] = ["AdvertisingLite"],
         ["anti-ad"] = [AntiAdSurgeUrl],
+        ["home-dns-adblock"] = [HomeDnsAdblockUrl],
         ["apple"] = ["Apple"],
         ["icloud"] = ["Apple"],
         ["google"] = ["Google"],
