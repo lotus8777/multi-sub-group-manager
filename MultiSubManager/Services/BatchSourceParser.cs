@@ -76,7 +76,10 @@ public static partial class BatchSourceParser
                     if (cleaned is not null)
                     {
                         if (!seenUrls.Add(cleaned))
+                        {
                             dupInBatch++;
+                        }
+
                         else
                         {
                             var cleanName = left.Replace("\r", "").Replace("\n", "").Trim();

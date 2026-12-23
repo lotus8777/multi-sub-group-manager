@@ -430,7 +430,10 @@ public sealed partial class ConfigBuilderService(
         {
             var (fok, fcnt, ferr) = await FetchSourceInternalAsync(user.Username, src, ct);
             if (fok)
+            {
                 sb.AppendLine($"[拉取成功] {src.Name}: {fcnt} 个节点");
+            }
+
             else
             {
                 var hasSnap = File.Exists(upstreamService.GetSnapshotPath(user.Username, src.SourceKey));
@@ -1028,9 +1031,14 @@ public sealed partial class ConfigBuilderService(
         {
             string regex;
             if (SrRegionRegex.TryGetValue(g.Region, out var preset))
+            {
                 regex = preset;
+            }
             else if (g.Region == "NONE")
+            {
                 regex = "";
+            }
+
             else
             {
                 var tags = SrTagsFor(g.Name);

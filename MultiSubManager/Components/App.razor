@@ -1,5 +1,4 @@
-﻿@inject PanelOptions Options
-@{
+﻿@{
     var baseHref = string.IsNullOrEmpty(Options.PathPrefix) ? "/" : Options.PathPrefix + "/";
 }
 <!DOCTYPE html>
@@ -32,21 +31,3 @@
 </body>
 
 </html>
-
-@code {
-    [CascadingParameter] private HttpContext? HttpContext { get; set; }
-
-    private static readonly HashSet<string> StaticSsrPaths = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "/login", "/setup", "/register", "/forgot", "/resend-verify", "/reset", "/verify-email", "/guide", "/Error", "/not-found"
-    };
-
-    private IComponentRenderMode? RenderModeForRequest
-    {
-        get
-        {
-            var path = HttpContext?.Request.Path.Value ?? "";
-            return StaticSsrPaths.Contains(path) ? null : InteractiveServer;
-        }
-    }
-}

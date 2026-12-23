@@ -1,12 +1,49 @@
 ﻿@inherits LayoutComponentBase
-@inject AuthenticationStateProvider AuthStateProvider
-@inject ConfigBuilderService Builder
-@inject PanelOptions Options
-@inject ThemeService Theme
-@inject I18nService I18n
-@inject NavigationManager Nav
-@inject IJSRuntime JS
-@implements IDisposable
+
+@{
+    RenderFragment renderNavItems = @<text>
+        <div class="nav-section-label">@I18n.T("总览与发布")</div>
+        <a class="side-link @(CurrentTab == "subs" ? "active" : "")" href="subs"><i class="bi bi-speedometer2" aria-hidden="true"></i><span>@I18n.T("运营总览")</span></a>
+        <a class="side-link @(CurrentTab == "log" ? "active" : "")" href="log"><i class="bi bi-clock-history" aria-hidden="true"></i><span>@I18n.T("发布记录")</span></a>
+
+        <div class="nav-section-label">@I18n.T("资源接入")</div>
+        <a class="side-link @(CurrentTab == "sources" ? "active" : "")" href="sources"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i><span>@I18n.T("机场来源")</span></a>
+        <a class="side-link @(CurrentTab == "upnodes" ? "active" : "")" href="upnodes"><i class="bi bi-hdd-stack" aria-hidden="true"></i><span>@I18n.T("机场节点")</span></a>
+        <a class="side-link @(CurrentTab == "nodes" ? "active" : "")" href="nodes"><i class="bi bi-puzzle" aria-hidden="true"></i><span>@I18n.T("个人节点")</span></a>
+
+        <div class="nav-section-label">@I18n.T("分流编排")</div>
+        <a class="side-link @(CurrentTab == "groups" ? "active" : "")" href="groups"><i class="bi bi-diagram-3" aria-hidden="true"></i><span>@I18n.T("策略分组")</span></a>
+        <a class="side-link @(CurrentTab == "rules-builtin" ? "active" : "")" href="rules-builtin"><i class="bi bi-list-check" aria-hidden="true"></i><span>@I18n.T("内置规则")</span></a>
+        <a class="side-link @(CurrentTab == "rules-personal" ? "active" : "")" href="rules-personal"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>@I18n.T("个人规则")</span></a>
+
+        @if (_isAdmin)
+        {
+            <div class="nav-section-label">@I18n.T("系统管理")</div>
+            @if (Options.SsoEnabled)
+            {
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/users")" target="_blank" rel="noopener"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
+                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/invites")" target="_blank" rel="noopener"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
+            }
+            else
+            {
+                <a class="side-link @(CurrentTab == "users" ? "active" : "")" href="users"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
+                <a class="side-link @(CurrentTab == "regcodes" ? "active" : "")" href="regcodes"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
+            }
+            <a class="side-link @(CurrentTab == "settings" ? "active" : "")" href="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>@I18n.T("设置")</span></a>
+        }
+    </text>;
+
+    RenderFragment renderSidebarFooter = @<text>
+        <div class="sidebar-footer">
+            <a class="side-link" href="guide" target="_blank" rel="noopener"><i class="bi bi-book" aria-hidden="true"></i><span>@I18n.T("使用说明")</span></a>
+            <div class="sidebar-social">
+                <a class="circle-btn" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" rel="noopener" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram" aria-hidden="true"></i></a>
+                <a class="circle-btn" href="https://x.com/capybalago" target="_blank" rel="noopener" title="X" aria-label="X"><i class="bi bi-twitter-x" aria-hidden="true"></i></a>
+                <a class="circle-btn" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><i class="bi bi-github" aria-hidden="true"></i></a>
+            </div>
+        </div>
+    </text>;
+}
 
 <div class="app-shell">
     <aside class="app-sidebar desktop-only" aria-label="主导航">
@@ -21,9 +58,9 @@
             </div>
         </a>
         <nav class="sidebar-nav">
-            @RenderNavItems(false)
+            @renderNavItems
         </nav>
-        @RenderSidebarFooter()
+        @renderSidebarFooter
     </aside>
 
     <div class="offcanvas offcanvas-start app-drawer" tabindex="-1" id="mobileNavDrawer" aria-labelledby="mobileNavLabel">
@@ -39,9 +76,9 @@
         </div>
         <div class="offcanvas-body p-0 d-flex flex-column">
             <nav class="sidebar-nav">
-                @RenderNavItems(true)
+                @renderNavItems
             </nav>
-            @RenderSidebarFooter()
+            @renderSidebarFooter
         </div>
     </div>
 
@@ -199,189 +236,4 @@
 {
     <ChangePasswordModal Show="_showChangePw" UserId="_userId" OnClose="() => _showChangePw = false" />
     <BindEmailModal Show="_showBindEmail" UserId="_userId" Username="@_username" OnClose="() => _showBindEmail = false" OnSaved="RefreshOverviewAsync" />
-}
-
-@code {
-    private int _userId;
-    private string _username = "";
-    private bool _isAdmin;
-    private OverviewStats? _overview;
-    private bool _isBuilding;
-    private int _buildElapsedSec;
-    private System.Timers.Timer? _elapsedTimer;
-    private bool _showChangePw;
-    private bool _showBindEmail;
-
-    private static readonly HashSet<string> PipelineTabs = new(StringComparer.OrdinalIgnoreCase)
-        { "subs", "sources", "upnodes", "nodes", "groups", "rules-builtin", "rules-personal", "log" };
-
-    private static readonly Dictionary<string, string> TabTitles = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["subs"] = "运营总览",
-        ["log"] = "发布记录",
-        ["sources"] = "机场来源",
-        ["upnodes"] = "机场节点",
-        ["nodes"] = "个人节点",
-        ["groups"] = "策略分组",
-        ["rules-builtin"] = "内置规则",
-        ["rules-personal"] = "个人规则",
-        ["users"] = "账号管理",
-        ["regcodes"] = "注册码管理",
-        ["settings"] = "设置",
-        ["account"] = "账户信息",
-    };
-
-    private string CurrentTab
-    {
-        get
-        {
-            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/');
-            return string.IsNullOrEmpty(rel) ? "subs" : rel;
-        }
-    }
-
-    private string CurrentTitle => TabTitles.GetValueOrDefault(CurrentTab, "运营总览");
-    private bool ShowPipeline => PipelineTabs.Contains(CurrentTab);
-
-    protected override async Task OnInitializedAsync()
-    {
-        I18n.OnChange += HandleStateChanged;
-        Theme.OnChange += HandleStateChanged;
-        Builder.BuildStateChanged += HandleBuildStateChanged;
-        Nav.LocationChanged += HandleLocationChanged;
-
-        var state = await AuthStateProvider.GetAuthenticationStateAsync();
-        _userId = state.User.GetUserId();
-        _username = state.User.GetUsername();
-        _isAdmin = state.User.IsAdminUser();
-
-        if (_userId > 0)
-        {
-            _isBuilding = Builder.IsUserBuilding(_userId);
-            if (_isBuilding) StartElapsedTimer();
-            await RefreshOverviewAsync();
-        }
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender)
-        {
-            await Theme.InitializeAsync();
-            await I18n.InitializeAsync();
-        }
-    }
-
-    private async Task RefreshOverviewAsync()
-    {
-        if (_userId <= 0) return;
-        try
-        {
-            _overview = await Builder.ComputeOverviewAsync(_userId);
-        }
-        catch { }
-    }
-
-    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
-
-    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
-    {
-        _ = InvokeAsync(async () =>
-        {
-            try { await JS.InvokeVoidAsync("panelInterop.closeOffcanvas", "mobileNavDrawer"); } catch { }
-            await RefreshOverviewAsync();
-            StateHasChanged();
-        });
-    }
-
-    private void HandleBuildStateChanged(int uid)
-    {
-        if (uid != _userId) return;
-        _ = InvokeAsync(async () =>
-        {
-            _isBuilding = Builder.IsUserBuilding(_userId);
-            if (_isBuilding) StartElapsedTimer();
-            else
-            {
-                StopElapsedTimer();
-                await RefreshOverviewAsync();
-            }
-            StateHasChanged();
-        });
-    }
-
-    private void StartElapsedTimer()
-    {
-        if (_elapsedTimer is not null) return;
-        _buildElapsedSec = 0;
-        _elapsedTimer = new System.Timers.Timer(1000);
-        _elapsedTimer.Elapsed += (_, _) =>
-        {
-            _buildElapsedSec++;
-            InvokeAsync(StateHasChanged);
-        };
-        _elapsedTimer.Start();
-    }
-
-    private void StopElapsedTimer()
-    {
-        _elapsedTimer?.Stop();
-        _elapsedTimer?.Dispose();
-        _elapsedTimer = null;
-        _buildElapsedSec = 0;
-    }
-
-    private RenderFragment RenderNavItems(bool mobile) => __builder =>
-    {
-        <div class="nav-section-label">@I18n.T("总览与发布")</div>
-        <a class="side-link @(CurrentTab == "subs" ? "active" : "")" href="subs"><i class="bi bi-speedometer2" aria-hidden="true"></i><span>@I18n.T("运营总览")</span></a>
-        <a class="side-link @(CurrentTab == "log" ? "active" : "")" href="log"><i class="bi bi-clock-history" aria-hidden="true"></i><span>@I18n.T("发布记录")</span></a>
-
-        <div class="nav-section-label">@I18n.T("资源接入")</div>
-        <a class="side-link @(CurrentTab == "sources" ? "active" : "")" href="sources"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i><span>@I18n.T("机场来源")</span></a>
-        <a class="side-link @(CurrentTab == "upnodes" ? "active" : "")" href="upnodes"><i class="bi bi-hdd-stack" aria-hidden="true"></i><span>@I18n.T("机场节点")</span></a>
-        <a class="side-link @(CurrentTab == "nodes" ? "active" : "")" href="nodes"><i class="bi bi-puzzle" aria-hidden="true"></i><span>@I18n.T("个人节点")</span></a>
-
-        <div class="nav-section-label">@I18n.T("分流编排")</div>
-        <a class="side-link @(CurrentTab == "groups" ? "active" : "")" href="groups"><i class="bi bi-diagram-3" aria-hidden="true"></i><span>@I18n.T("策略分组")</span></a>
-        <a class="side-link @(CurrentTab == "rules-builtin" ? "active" : "")" href="rules-builtin"><i class="bi bi-list-check" aria-hidden="true"></i><span>@I18n.T("内置规则")</span></a>
-        <a class="side-link @(CurrentTab == "rules-personal" ? "active" : "")" href="rules-personal"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>@I18n.T("个人规则")</span></a>
-
-        @if (_isAdmin)
-        {
-            <div class="nav-section-label">@I18n.T("系统管理")</div>
-            @if (Options.SsoEnabled)
-            {
-                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/users")" target="_blank" rel="noopener"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
-                <a class="side-link" href="@($"{Options.AuthPublicUrl}/admin/invites")" target="_blank" rel="noopener"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
-            }
-            else
-            {
-                <a class="side-link @(CurrentTab == "users" ? "active" : "")" href="users"><i class="bi bi-person-gear" aria-hidden="true"></i><span>@I18n.T("账号管理")</span></a>
-                <a class="side-link @(CurrentTab == "regcodes" ? "active" : "")" href="regcodes"><i class="bi bi-key" aria-hidden="true"></i><span>@I18n.T("注册码管理")</span></a>
-            }
-            <a class="side-link @(CurrentTab == "settings" ? "active" : "")" href="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>@I18n.T("设置")</span></a>
-        }
-    };
-
-    private RenderFragment RenderSidebarFooter() => __builder =>
-    {
-        <div class="sidebar-footer">
-            <a class="side-link" href="guide" target="_blank" rel="noopener"><i class="bi bi-book" aria-hidden="true"></i><span>@I18n.T("使用说明")</span></a>
-            <div class="sidebar-social">
-                <a class="circle-btn" href="https://t.me/KIRBYOFPOPSTAR" target="_blank" rel="noopener" title="Telegram" aria-label="Telegram"><i class="bi bi-telegram" aria-hidden="true"></i></a>
-                <a class="circle-btn" href="https://x.com/capybalago" target="_blank" rel="noopener" title="X" aria-label="X"><i class="bi bi-twitter-x" aria-hidden="true"></i></a>
-                <a class="circle-btn" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><i class="bi bi-github" aria-hidden="true"></i></a>
-            </div>
-        </div>
-    };
-
-    public void Dispose()
-    {
-        I18n.OnChange -= HandleStateChanged;
-        Theme.OnChange -= HandleStateChanged;
-        Builder.BuildStateChanged -= HandleBuildStateChanged;
-        Nav.LocationChanged -= HandleLocationChanged;
-        StopElapsedTimer();
-    }
 }

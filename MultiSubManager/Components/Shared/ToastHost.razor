@@ -1,6 +1,3 @@
-@inject ToastService Toast
-@implements IDisposable
-
 <div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index:1090">
     @foreach (var m in Toast.Messages)
     {
@@ -12,9 +9,3 @@
         </div>
     }
 </div>
-
-@code {
-    protected override void OnInitialized() => Toast.OnChange += HandleChange;
-    private void HandleChange() => InvokeAsync(StateHasChanged);
-    public void Dispose() => Toast.OnChange -= HandleChange;
-}

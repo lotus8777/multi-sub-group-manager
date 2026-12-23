@@ -1,8 +1,6 @@
 @page "/login"
 @layout AuthLayout
 @attribute [AllowAnonymous]
-@inject AuthService Auth
-@inject NavigationManager Nav
 
 <PageTitle>多订阅分组分流系统登录</PageTitle>
 
@@ -66,24 +64,3 @@
     <a class="auth-social" href="https://x.com/capybalago" target="_blank" rel="noopener" title="X" aria-label="X"><i class="bi bi-twitter-x" aria-hidden="true"></i></a>
     <a class="auth-social" href="https://github.com/lotus8777/multi-sub-group-manager" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><i class="bi bi-github" aria-hidden="true"></i></a>
 </div>
-
-@code {
-    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
-    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
-    [SupplyParameterFromQuery(Name = "ok")] public string? OkMsg { get; set; }
-
-    protected override async Task OnInitializedAsync()
-    {
-        if (await Auth.IsSetupRequiredAsync())
-        {
-            Nav.NavigateTo("setup");
-            return;
-        }
-        if (AuthStateTask is not null)
-        {
-            var state = await AuthStateTask;
-            if (state.User.Identity?.IsAuthenticated == true)
-                Nav.NavigateTo("subs");
-        }
-    }
-}

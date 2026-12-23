@@ -1,7 +1,6 @@
 @page "/verify-email"
 @layout AuthLayout
 @attribute [AllowAnonymous]
-@inject EmailService EmailSvc
 
 <PageTitle>邮箱验证 · 多订阅分组分流系统</PageTitle>
 
@@ -33,16 +32,3 @@
 
     <div class="mt-3"><a class="auth-link" href="login">返回登录</a></div>
 </div>
-
-@code {
-    [SupplyParameterFromQuery(Name = "token")] public string? Token { get; set; }
-    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
-    [SupplyParameterFromQuery(Name = "ok")] public string? OkMsg { get; set; }
-    private bool _validToken;
-
-    protected override async Task OnInitializedAsync()
-    {
-        if (string.IsNullOrEmpty(OkMsg) && string.IsNullOrEmpty(Err))
-            _validToken = (await EmailSvc.PeekMailTokenAsync("verify", Token)) is not null;
-    }
-}

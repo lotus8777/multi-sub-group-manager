@@ -37,8 +37,3 @@
     <button type="submit" class="btn auth-btn w-100">发送验证邮件</button>
     <div class="text-center mt-3"><a class="auth-link" href="login">返回登录</a></div>
 </form>
-
-@code {
-    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
-    [SupplyParameterFromQuery(Name = "ok")] public string? OkMsg { get; set; }
-}

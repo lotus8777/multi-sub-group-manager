@@ -1,17 +1,4 @@
 @inherits LayoutComponentBase
-@inject ThemeService Theme
-@inject I18nService I18n
 
 @Body
 <ToastHost />
-
-@code {
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender)
-        {
-            await Theme.InitializeAsync();
-            await I18n.InitializeAsync();
-        }
-    }
-}

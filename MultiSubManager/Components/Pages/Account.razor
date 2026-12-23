@@ -1,12 +1,5 @@
 @page "/account"
 @attribute [Authorize]
-@inject AuthenticationStateProvider AuthStateProvider
-@inject PanelDataService Data
-@inject AuthService Auth
-@inject ToastService Toast
-@inject I18nService I18n
-@inject NavigationManager Nav
-@implements IDisposable
 
 <PageTitle>@I18n.T("账户信息") · @I18n.T("多订阅分组分流系统")</PageTitle>
 
@@ -102,41 +95,4 @@
             </div>
         </div>
     </div>
-}
-
-@code {
-    private int _userId;
-    private AccountInfoViewModel? _acc;
-    private bool _showPwModal;
-    private bool _showEmailModal;
-    private bool _showDelModal;
-    private string _delConfirmInput = "";
-
-    protected override async Task OnInitializedAsync()
-    {
-        I18n.OnChange += HandleChange;
-        var state = await AuthStateProvider.GetAuthenticationStateAsync();
-        _userId = state.User.GetUserId();
-        await LoadAsync();
-    }
-
-    private async Task LoadAsync() => _acc = await Data.GetAccountInfoAsync(_userId);
-
-    private async Task DeleteMyAccountAsync()
-    {
-        if (_acc is null) return;
-        var expected = I18n.IsEn ? $"DELETE {_acc.Username}" : $"我确定要删除账号{_acc.Username}";
-        if (_delConfirmInput.Trim() != expected)
-        {
-            Toast.Show(I18n.T("确认文字不正确", "Confirmation text does not match"), true);
-            return;
-        }
-        var (ok, err) = await Auth.DeleteUserAsync(_userId, _acc.Username, "delete_account_self");
-        if (!ok) { Toast.Show(err, true); return; }
-        Toast.Show(I18n.T("账号已删除", "Account deleted"));
-        Nav.NavigateTo("login", forceLoad: true);
-    }
-
-    private void HandleChange() => InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
 }

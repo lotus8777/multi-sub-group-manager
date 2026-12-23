@@ -1,8 +1,6 @@
 @page "/setup"
 @layout AuthLayout
 @attribute [AllowAnonymous]
-@inject AuthService Auth
-@inject NavigationManager Nav
 
 <PageTitle>首次初始化 · 多订阅分组分流系统</PageTitle>
 
@@ -43,13 +41,3 @@
     </div>
     <button type="submit" class="btn auth-btn w-100">创建管理员并进入控制台</button>
 </form>
-
-@code {
-    [SupplyParameterFromQuery(Name = "err")] public string? Err { get; set; }
-
-    protected override async Task OnInitializedAsync()
-    {
-        if (!await Auth.IsSetupRequiredAsync())
-            Nav.NavigateTo("login");
-    }
-}
