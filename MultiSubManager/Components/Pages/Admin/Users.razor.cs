@@ -45,7 +45,7 @@ public partial class Users : IDisposable
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -78,5 +78,9 @@ public partial class Users : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

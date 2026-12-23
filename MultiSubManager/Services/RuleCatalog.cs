@@ -336,10 +336,10 @@ public static class RuleCatalog
     ];
 
     private static (string Kind, string Value)[] IpPairs(string[] cidrs)
-        => cidrs.Select(c => (c.Contains(':') ? "IP-CIDR6" : "IP-CIDR", c)).ToArray();
+        => [.. cidrs.Select(c => (c.Contains(':') ? "IP-CIDR6" : "IP-CIDR", c))];
 
     private static (string Kind, string Value)[] SuffixPairs(string[] domains)
-        => domains.Select(d => ("DOMAIN-SUFFIX", d)).ToArray();
+        => [.. domains.Select(d => ("DOMAIN-SUFFIX", d))];
 
     public static readonly Dictionary<string, (string Kind, string Value)[]> GroupPairs = new(StringComparer.Ordinal)
     {
@@ -347,13 +347,13 @@ public static class RuleCatalog
         ["GROUP:AI-DOMAINS"] = SuffixPairs(AiDomainSuffix),
         ["GROUP:YOUTUBE"] = SuffixPairs(YoutubeDomains),
         ["GROUP:MINING"] = SuffixPairs(MiningDomainSuffix),
-        ["GROUP:MINING-IPS"] = MiningIpCidrs.Select(c => ("IP-CIDR", c)).ToArray(),
+        ["GROUP:MINING-IPS"] = [.. MiningIpCidrs.Select(c => ("IP-CIDR", c))],
         ["GROUP:META-DOMAINS"] = SuffixPairs(MetaDomainSuffix),
-        ["GROUP:META-IPS"] = MetaIpCidrs.Select(c => ("IP-CIDR", c)).ToArray(),
+        ["GROUP:META-IPS"] = [.. MetaIpCidrs.Select(c => ("IP-CIDR", c))],
         ["GROUP:CLAUDE-DOMAINS"] = SuffixPairs(ClaudeDomainSuffix),
-        ["GROUP:CLAUDE-IPS"] = ClaudeIpCidrs.Select(c => ("IP-CIDR", c)).ToArray(),
+        ["GROUP:CLAUDE-IPS"] = [.. ClaudeIpCidrs.Select(c => ("IP-CIDR", c))],
         ["GROUP:APPLE-DOMAINS"] = SuffixPairs(AppleDomainSuffix),
-        ["GROUP:APPLE-IPS"] = AppleIpCidrs.Select(c => ("IP-CIDR", c)).ToArray(),
+        ["GROUP:APPLE-IPS"] = [.. AppleIpCidrs.Select(c => ("IP-CIDR", c))],
         ["GROUP:TWITTER-DOMAINS"] = SuffixPairs(TwitterDomainSuffix),
         ["GROUP:TWITTER-IPS"] = IpPairs(TwitterIpCidrs),
         ["GROUP:REDDIT-DOMAINS"] = SuffixPairs(RedditDomainSuffix),

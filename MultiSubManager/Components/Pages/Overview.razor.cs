@@ -271,6 +271,7 @@ SplitImport: false,
 
     public void Dispose()
     {
+        GC.SuppressFinalize(this);
         I18n.OnChange -= HandleChange;
         Builder.BuildStateChanged -= HandleBuildChange;
     }

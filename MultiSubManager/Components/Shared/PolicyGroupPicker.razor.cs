@@ -24,7 +24,7 @@ public partial class PolicyGroupPicker
         }
         else
         {
-            next.RemoveAll(x => x == g);
+            next.RemoveAll(x => string.Equals(x, g, StringComparison.Ordinal));
         }
         await SelectedChanged.InvokeAsync(next);
     }
@@ -38,7 +38,7 @@ public partial class PolicyGroupPicker
     }
 
     private async Task SelectAll()
-        => await SelectedChanged.InvokeAsync(AllGroups.ToList());
+        => await SelectedChanged.InvokeAsync([.. AllGroups]);
 
     private async Task ClearAll()
         => await SelectedChanged.InvokeAsync([]);

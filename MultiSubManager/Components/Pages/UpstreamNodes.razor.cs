@@ -36,10 +36,10 @@ public partial class UpstreamNodes : IDisposable
     private bool _confirmBatchReset;
 
     private IEnumerable<(string Tag, int Count)> SourceCounts
-        => _nodes.GroupBy(n => n.Tag).Select(g => (g.Key, g.Count()));
+        => _nodes.GroupBy(n => n.Tag, StringComparer.Ordinal).Select(g => (g.Key, g.Count()));
 
     private IEnumerable<(string Code, int Count)> CountryCounts
-        => _nodes.GroupBy(n => string.IsNullOrEmpty(n.Region) ? "NONE" : n.Region)
+        => _nodes.GroupBy(n => string.IsNullOrEmpty(n.Region) ? "NONE" : n.Region, StringComparer.Ordinal)
             .Select(g => (g.Key, g.Count()))
             .OrderByDescending(x => x.Item2);
 
@@ -50,15 +50,15 @@ public partial class UpstreamNodes : IDisposable
             var kw = _keyword.Trim();
             var q = _nodes.Where(n =>
             {
-                if (_srcFilter != "all" && n.Tag != _srcFilter) return false;
-                if (_countryFilter != "all")
+                if (!string.Equals(_srcFilter, "all", StringComparison.Ordinal) && !string.Equals(n.Tag, _srcFilter, StringComparison.Ordinal)) return false;
+                if (!string.Equals(_countryFilter, "all", StringComparison.Ordinal))
                 {
-                    if (_countryFilter == "NONE" && !string.IsNullOrEmpty(n.Region)) return false;
-                    if (_countryFilter != "NONE" && n.Region != _countryFilter) return false;
+                    if (string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.IsNullOrEmpty(n.Region)) return false;
+                    if (!string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.Equals(n.Region, _countryFilter, StringComparison.Ordinal)) return false;
                 }
-                if (_statusFilter == "enabled" && !n.Enabled) return false;
-                if (_statusFilter == "disabled" && n.Enabled) return false;
-                if (_statusFilter == "modified" && !n.Overridden) return false;
+                if (string.Equals(_statusFilter, "enabled", StringComparison.Ordinal) && !n.Enabled) return false;
+                if (string.Equals(_statusFilter, "disabled", StringComparison.Ordinal) && n.Enabled) return false;
+                if (string.Equals(_statusFilter, "modified", StringComparison.Ordinal) && !n.Overridden) return false;
                 if (!string.IsNullOrEmpty(kw))
                 {
                     if (!n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
@@ -70,7 +70,7 @@ public partial class UpstreamNodes : IDisposable
                 return true;
             });
 
-            if (string.IsNullOrEmpty(_sortKey)) return q.ToList();
+            if (string.IsNullOrEmpty(_sortKey)) return [.. q];
             Func<UpstreamNodeDto, IComparable> sel = _sortKey switch
             {
                 "enabled" => n => n.Enabled ? 1 : 0,
@@ -80,7 +80,7 @@ public partial class UpstreamNodes : IDisposable
                 "groups" => n => string.Join(',', n.PolicyGroups),
                 _ => n => n.Name,
             };
-            return (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel)).ToList();
+            return [.. (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel))];
         }
     }
 
@@ -89,7 +89,7 @@ public partial class UpstreamNodes : IDisposable
         get
         {
             var vis = FilteredNodes;
-            return vis.Count > 0 && vis.All(n => _selectedIds.Contains(n.Id));
+            return vis.Count > 0 && vis.TrueForAll(n => _selectedIds.Contains(n.Id));
         }
     }
 
@@ -111,7 +111,7 @@ public partial class UpstreamNodes : IDisposable
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -200,5 +200,9 @@ public partial class UpstreamNodes : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

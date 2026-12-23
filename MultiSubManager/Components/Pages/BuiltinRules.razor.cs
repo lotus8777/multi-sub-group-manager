@@ -58,7 +58,7 @@ public partial class BuiltinRules : IDisposable
                 };
                 indexed = _sortAsc ? indexed.OrderBy(sel) : indexed.OrderByDescending(sel);
             }
-            return indexed.Select(x => x.Rule).ToList();
+            return [.. indexed.Select(x => x.Rule)];
         }
     }
 
@@ -79,7 +79,7 @@ public partial class BuiltinRules : IDisposable
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -139,5 +139,9 @@ public partial class BuiltinRules : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

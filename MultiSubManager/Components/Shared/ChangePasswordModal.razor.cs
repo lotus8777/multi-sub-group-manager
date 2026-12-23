@@ -32,7 +32,7 @@ public partial class ChangePasswordModal
             Toast.Show(I18n.T("新密码至少 8 位", "New password must be at least 8 characters"), isError: true);
             return;
         }
-        if (_newPw != _newPw2)
+        if (!string.Equals(_newPw, _newPw2, StringComparison.Ordinal))
         {
             Toast.Show(I18n.T("两次输入的新密码不一致", "Passwords do not match"), isError: true);
             return;

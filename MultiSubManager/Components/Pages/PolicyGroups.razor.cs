@@ -44,10 +44,10 @@ public partial class PolicyGroups : IDisposable
     private bool _confirmDelCountry;
 
     private static bool IsCountryGroup(PolicyGroupViewModel g)
-        => RegionDetector.CountryGroupCodes.Contains(g.Region) || g.Region == "OTHER";
+        => RegionDetector.CountryGroupCodes.Contains(g.Region) || string.Equals(g.Region, "OTHER", StringComparison.Ordinal);
 
     private List<PolicyGroupViewModel> CountryGroupItems
-        => _groups.Where(IsCountryGroup).ToList();
+        => [.. _groups.Where(IsCountryGroup)];
 
     private List<DisplayGroupRow> SortedRows
     {
@@ -72,16 +72,16 @@ public partial class PolicyGroups : IDisposable
                         rank,
                         "国家分组",
                         types.Count == 1 ? types[0] : "多种",
-                        cgs.All(x => x.Visibility == "public") ? "public" : "private",
+                        cgs.All(x => string.Equals(x.Visibility, "public", StringComparison.Ordinal)) ? "public" : "private",
                         minSo,
-                        minSo == maxSo ? minSo.ToString() : string.Create(CultureInfo.InvariantCulture, $"{minSo}-{maxSo}"),
+                        minSo == maxSo ? minSo.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Create(CultureInfo.InvariantCulture, $"{minSo}-{maxSo}"),
 IsCountryRow: true,
 Group: null));
                 }
                 else
                 {
                     rank++;
-                    rows.Add(new DisplayGroupRow(rank, g.Name, g.Type, g.Visibility, g.SortOrder, g.SortOrder.ToString(), IsCountryRow: false, g));
+                    rows.Add(new DisplayGroupRow(rank, g.Name, g.Type, g.Visibility, g.SortOrder, g.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture), IsCountryRow: false, g));
                 }
             }
 
@@ -95,7 +95,7 @@ Group: null));
                 "sortorder" => r => r.SortOrder,
                 _ => r => r.Rank,
             };
-            return (_sortAsc ? rows.OrderBy(sel) : rows.OrderByDescending(sel)).ToList();
+            return [.. (_sortAsc ? rows.OrderBy(sel) : rows.OrderByDescending(sel))];
         }
     }
 
@@ -112,7 +112,7 @@ Group: null));
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -144,7 +144,7 @@ Group: null));
         _gType = g.Type;
         _gVisibility = g.Visibility;
         _gRegion = g.Region;
-        _gIncludeCountry = g.IncludeCountry != "none";
+        _gIncludeCountry = !string.Equals(g.IncludeCountry, "none", StringComparison.Ordinal);
         _gPrefix = string.Join(',', g.Prefix);
         _gSuffix = string.Join(',', g.Suffix);
         _gInterval = g.Interval;
@@ -178,7 +178,7 @@ Group: null));
 
     private async Task SaveCountryGroupsAsync()
     {
-        var names = CountryGroupItems.Select(x => x.Name).ToList();
+        var names = CountryGroupItems.ConvertAll(x => x.Name);
         var (ok, err) = await Data.UpdateCountryGroupsAsync(
             _userId, _isAdmin, names, _cType, _isAdmin ? _cVisibility : null, _cInterval, _cTolerance, _cSortStart);
         if (!ok) { Toast.Show(err, isError: true); return; }
@@ -205,5 +205,10 @@ Group: null));
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
+
 }

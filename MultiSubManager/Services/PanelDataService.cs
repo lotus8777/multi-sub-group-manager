@@ -114,7 +114,7 @@ public sealed partial class PanelDataService(
             .OrderBy(g => g.SortOrder).ThenBy(g => g.Id)
             .ToListAsync(ct);
 
-        var valid = groups.Select(g => g.Name).ToList();
+        var valid = groups.ConvertAll(g => g.Name);
         var pub = groups.Where(g => g.Visibility == "public").Select(g => g.Name).ToList();
         var country = groups.Where(g => RegionDetector.CountryGroupCodes.Contains(g.Region) || g.Region == "OTHER")
             .Select(g => g.Name).ToList();
@@ -135,7 +135,7 @@ public sealed partial class PanelDataService(
             .OrderBy(s => s.SortOrder).ThenBy(s => s.Id)
             .ToListAsync(ct);
 
-        return rows.Select(s =>
+        return rows.ConvertAll(s =>
         {
             var sm = upstreamService.GetSnapshotMeta(user.Username, s.SourceKey);
             return new SourceViewModel(
@@ -143,7 +143,7 @@ public sealed partial class PanelDataService(
                 YamlJsonHelper.ParseNullableStringList(s.PolicyGroupsJson),
                 s.LastFetchTime, s.LastOkTime ?? sm?.LastWriteUtc, s.LastFetchOk,
                 s.LastNodeCount ?? sm?.Count, s.PrevNodeCount, s.LastError, sm);
-        }).ToList();
+        });
     }
 
     public async Task<(bool Ok, string Error)> SaveSourceAsync(
@@ -261,7 +261,7 @@ public sealed partial class PanelDataService(
         }
         else
         {
-            var allPgs = groups.Select(g => g.Name).ToList();
+            var allPgs = groups.ConvertAll(g => g.Name);
             pgJson = !allPgs.ToHashSet(StringComparer.Ordinal).SetEquals(pubSet)
                 ? YamlJsonHelper.ToJson(allPgs)
                 : null;
@@ -351,13 +351,13 @@ public sealed partial class PanelDataService(
             .OrderBy(n => n.SortOrder).ThenBy(n => n.Id)
             .ToListAsync(ct);
 
-        return rows.Select(n =>
+        return rows.ConvertAll(n =>
         {
             var pgs = YamlJsonHelper.ParseStringList(n.PolicyGroupsJson).Where(validSet.Contains).ToList();
             if (pgs.Count == 0) pgs = [.. pubList];
             return new PersonalNodeViewModel(
                 n.Id, n.NodeKey, n.Name, n.Protocol, n.Server, n.Port, n.Enabled, pgs, n.CreatedAt);
-        }).ToList();
+        });
     }
 
     public async Task<(bool Ok, string Error, string? PreviewYaml)> AddPersonalNodeAsync(
@@ -492,8 +492,8 @@ public sealed partial class PanelDataService(
                 List<string> next = action switch
                 {
                     "set_pgroups" => [.. reqList],
-                    "add_pgroups" => cur.Concat(reqList).Distinct(StringComparer.Ordinal).ToList(),
-                    "remove_pgroups" => cur.Where(g => !reqList.Contains(g, StringComparer.Ordinal)).ToList(),
+                    "add_pgroups" => [.. cur.Concat(reqList).Distinct(StringComparer.Ordinal)],
+                    "remove_pgroups" => [.. cur.Where(g => !reqList.Contains(g, StringComparer.Ordinal))],
                     _ => cur,
                 };
                 n.PolicyGroupsJson = YamlJsonHelper.ToJson(next);
@@ -600,8 +600,8 @@ public sealed partial class PanelDataService(
                 var next = action switch
                 {
                     "set_pgroups" => [.. reqList],
-                    "add_pgroups" => curPgs.Concat(reqList).Distinct(StringComparer.Ordinal).ToList(),
-                    "remove_pgroups" => curPgs.Where(g => !reqList.Contains(g, StringComparer.Ordinal)).ToList(),
+                    "add_pgroups" => [.. curPgs.Concat(reqList).Distinct(StringComparer.Ordinal)],
+                    "remove_pgroups" => [.. curPgs.Where(g => !reqList.Contains(g, StringComparer.Ordinal))],
                     _ => curPgs,
                 };
                 curPgJson = next.ToHashSet(StringComparer.Ordinal).SetEquals(pubSet)
@@ -641,25 +641,24 @@ public sealed partial class PanelDataService(
             .OrderBy(g => g.SortOrder).ThenBy(g => g.Id)
             .ToListAsync(ct);
 
-        return rows.Select(g => new PolicyGroupViewModel(
+        return rows.ConvertAll(g => new PolicyGroupViewModel(
             g.Id, g.Name, g.Type, g.Interval, g.Tolerance, g.TestUrl,
             g.Visibility, g.Region,
             YamlJsonHelper.ParseStringList(g.PrefixJson),
             g.IncludeCountry,
             YamlJsonHelper.ParseStringList(g.SuffixJson),
-            g.Wide, g.SortOrder)).ToList();
+            g.Wide, g.SortOrder));
     }
 
     private static List<string> CleanRefs(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return [];
-        return raw.Split(',')
+        return [.. raw.Split(',')
             .Select(x => x.Replace("\r", "").Replace("\n", "").Trim())
             .Select(x => x.Length > 40 ? x[..40] : x)
             .Where(x => !string.IsNullOrEmpty(x))
             .Distinct(StringComparer.Ordinal)
-            .Take(10)
-            .ToList();
+            .Take(10)];
     }
 
     public async Task<(bool Ok, string Error)> SavePolicyGroupAsync(
@@ -735,31 +734,31 @@ public sealed partial class PanelDataService(
             {
                 var p = YamlJsonHelper.ParseStringList(g.PrefixJson);
                 if (p.Contains(oldName, StringComparer.Ordinal))
-                    g.PrefixJson = YamlJsonHelper.ToJson(p.Select(x => x == oldName ? name : x).ToList());
+                    g.PrefixJson = YamlJsonHelper.ToJson(p.ConvertAll(x => x == oldName ? name : x));
                 var s = YamlJsonHelper.ParseStringList(g.SuffixJson);
                 if (s.Contains(oldName, StringComparer.Ordinal))
-                    g.SuffixJson = YamlJsonHelper.ToJson(s.Select(x => x == oldName ? name : x).ToList());
+                    g.SuffixJson = YamlJsonHelper.ToJson(s.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var src in await db.SubscriptionSources.Where(s => s.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(src.PolicyGroupsJson);
                 if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
-                    src.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.Select(x => x == oldName ? name : x).ToList());
+                    src.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var pn in await db.PersonalNodes.Where(n => n.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(pn.PolicyGroupsJson);
                 if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
-                    pn.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.Select(x => x == oldName ? name : x).ToList());
+                    pn.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var ov in await db.NodeOverrides.Where(o => o.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(ov.PolicyGroupsJson);
                 if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
-                    ov.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.Select(x => x == oldName ? name : x).ToList());
+                    ov.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var cr in await db.CustomRules.Where(r => r.OwnerId == userId && r.Target == oldName).ToListAsync(ct))
@@ -915,8 +914,8 @@ public sealed partial class PanelDataService(
             .Where(r => r.OwnerId == userId)
             .OrderBy(r => r.SortOrder).ThenBy(r => r.Id)
             .ToListAsync(ct);
-        return rows.Select(r => new CustomRuleViewModel(
-            r.Id, r.RuleType, r.Value, r.Target, r.Enabled, r.Comment, r.SortOrder)).ToList();
+        return rows.ConvertAll(r => new CustomRuleViewModel(
+            r.Id, r.RuleType, r.Value, r.Target, r.Enabled, r.Comment, r.SortOrder));
     }
 
     public async Task<(bool Ok, string Error)> SaveCustomRuleAsync(

@@ -30,7 +30,7 @@ public partial class BuildLog : IDisposable
     private int TotalPages => Math.Max(1, (int)Math.Ceiling(_records.Count / (double)PageSize));
 
     private List<MultiSubManager.Data.Entities.BuildLogRecord> PageRecords
-        => _records.Skip((_page - 1) * PageSize).Take(PageSize).ToList();
+        => [.. _records.Skip((_page - 1) * PageSize).Take(PageSize)];
 
     private string CurrentDetailText
     {
@@ -54,7 +54,7 @@ public partial class BuildLog : IDisposable
 
         await LoadAsync();
 
-        if (RebuildParam == "1" && !_autoTriggered)
+        if (string.Equals(RebuildParam, "1", StringComparison.Ordinal) && !_autoTriggered)
         {
             _autoTriggered = true;
             Nav.NavigateTo("log", replace: true);
@@ -138,6 +138,7 @@ public partial class BuildLog : IDisposable
 
     public void Dispose()
     {
+        GC.SuppressFinalize(this);
         I18n.OnChange -= HandleChange;
         Builder.BuildStateChanged -= HandleBuildChange;
     }

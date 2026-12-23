@@ -151,6 +151,7 @@ public partial class MainLayout : IDisposable
 
     public void Dispose()
     {
+        GC.SuppressFinalize(this);
         I18n.OnChange -= HandleStateChanged;
         Theme.OnChange -= HandleStateChanged;
         Builder.BuildStateChanged -= HandleBuildStateChanged;

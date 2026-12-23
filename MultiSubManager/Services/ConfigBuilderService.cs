@@ -253,7 +253,7 @@ public sealed partial class ConfigBuilderService(
             }
         });
 
-        return (await Task.WhenAll(tasks)).ToList();
+        return [.. (await Task.WhenAll(tasks))];
     }
 
     public async Task<(bool Ok, int Code, string Output)> TriggerManualBuildAsync(
@@ -675,7 +675,7 @@ public sealed partial class ConfigBuilderService(
             if (!included.Contains(n.Name) && !n.IsSingle)
                 proxyNodes.Add(n);
         }
-        var proxies = proxyNodes.Select(n => n.Proxy).ToList();
+        var proxies = proxyNodes.ConvertAll(n => n.Proxy);
 
         static bool RegionOk(UpstreamNodeDto n, string region)
         {
@@ -720,9 +720,7 @@ public sealed partial class ConfigBuilderService(
         }
         var emittedSet = emitted.ToHashSet(StringComparer.Ordinal);
 
-        List<string> FilterRefs(string? json) => YamlJsonHelper.ParseStringList(json)
-            .Where(r => emittedSet.Contains(r) || r is "DIRECT" or "REJECT" or "REJECT-DROP")
-            .ToList();
+        List<string> FilterRefs(string? json) => [.. YamlJsonHelper.ParseStringList(json).Where(r => emittedSet.Contains(r) || r is "DIRECT" or "REJECT" or "REJECT-DROP")];
 
         List<string> CountryRefs(PolicyGroup g)
         {

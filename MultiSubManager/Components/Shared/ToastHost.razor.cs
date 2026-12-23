@@ -9,5 +9,9 @@ public partial class ToastHost : IDisposable
 
     protected override void OnInitialized() => Toast.OnChange += HandleChange;
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => Toast.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        Toast.OnChange -= HandleChange;
+    }
 }

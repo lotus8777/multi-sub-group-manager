@@ -185,7 +185,7 @@ public sealed partial class UpstreamNodeService(
 
             var srcPg = YamlJsonHelper.ParseNullableStringList(src.PolicyGroupsJson);
             if (srcPg is not null)
-                srcPg = srcPg.Where(validSet.Contains).ToList();
+                srcPg = [.. srcPg.Where(validSet.Contains)];
             var defaultPg = srcPg ?? publicNames;
 
             foreach (var item in rawProxies)
@@ -225,11 +225,11 @@ public sealed partial class UpstreamNodeService(
 
                 var packGroups = YamlJsonHelper.ParseNullableStringList(ov?.PackGroupsJson);
                 if (packGroups is not null)
-                    packGroups = packGroups.Where(g => g == "full").ToList();
+                    packGroups = [.. packGroups.Where(g => g == "full")];
 
                 var pgOverride = YamlJsonHelper.ParseNullableStringList(ov?.PolicyGroupsJson);
                 if (pgOverride is not null)
-                    pgOverride = pgOverride.Where(validSet.Contains).ToList();
+                    pgOverride = [.. pgOverride.Where(validSet.Contains)];
 
                 var ptype = Convert.ToString(clone.GetValueOrDefault("type"), CultureInfo.InvariantCulture) ?? "";
                 var server = Convert.ToString(clone.GetValueOrDefault("server"), CultureInfo.InvariantCulture) ?? "";

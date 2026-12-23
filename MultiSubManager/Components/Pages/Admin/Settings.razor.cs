@@ -97,5 +97,9 @@ public partial class Settings : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

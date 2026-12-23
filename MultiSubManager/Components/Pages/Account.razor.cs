@@ -34,7 +34,7 @@ public partial class Account : IDisposable
     {
         if (_acc is null) return;
         var expected = I18n.IsEn ? $"DELETE {_acc.Username}" : $"我确定要删除账号{_acc.Username}";
-        if (_delConfirmInput.Trim() != expected)
+        if (!string.Equals(_delConfirmInput.Trim(), expected, StringComparison.Ordinal))
         {
             Toast.Show(I18n.T("确认文字不正确", "Confirmation text does not match"), isError: true);
             return;
@@ -46,5 +46,9 @@ public partial class Account : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

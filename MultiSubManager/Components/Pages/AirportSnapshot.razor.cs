@@ -40,8 +40,8 @@ public partial class AirportSnapshot : IDisposable
 
     private bool MatchesFilter(AirportInspectorNode n)
     {
-        if (_protoFilter != "all" && n.Type != _protoFilter) return false;
-        if (_regionFilter != "all" && n.Region != _regionFilter) return false;
+        if (!string.Equals(_protoFilter, "all", StringComparison.Ordinal) && !string.Equals(n.Type, _protoFilter, StringComparison.Ordinal)) return false;
+        if (!string.Equals(_regionFilter, "all", StringComparison.Ordinal) && !string.Equals(n.Region, _regionFilter, StringComparison.Ordinal)) return false;
         if (!string.IsNullOrWhiteSpace(_search))
         {
             var kw = _search.Trim();
@@ -64,11 +64,11 @@ public partial class AirportSnapshot : IDisposable
             var q = _data.FlatNodes.Where(MatchesFilter);
             return _sortMode switch
             {
-                "name-asc" => q.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-                "name-desc" => q.OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-                "len-asc" => q.OrderBy(n => n.Name.Length).ThenBy(n => n.Index).ToList(),
-                "len-desc" => q.OrderByDescending(n => n.Name.Length).ThenBy(n => n.Index).ToList(),
-                _ => q.ToList(),
+                "name-asc" => [.. q.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)],
+                "name-desc" => [.. q.OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)],
+                "len-asc" => [.. q.OrderBy(n => n.Name.Length).ThenBy(n => n.Index)],
+                "len-desc" => [.. q.OrderByDescending(n => n.Name.Length).ThenBy(n => n.Index)],
+                _ => [.. q],
             };
         }
     }
@@ -88,7 +88,7 @@ public partial class AirportSnapshot : IDisposable
     private List<(string Title, string Type, List<string> Members, List<string> Use)> GetGroupCards()
     {
         if (_data is null) return [];
-        var list = _data.Groups.Select(g => (g.Name, g.Type, g.Proxies, g.Use)).ToList();
+        var list = _data.Groups.ConvertAll(g => (g.Name, g.Type, g.Proxies, g.Use));
         if (_data.UngroupedNodes.Count > 0)
             list.Add((I18n.T("未分组节点", "Ungrouped Nodes"), "", _data.UngroupedNodes, []));
         return list;
@@ -118,5 +118,9 @@ public partial class AirportSnapshot : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

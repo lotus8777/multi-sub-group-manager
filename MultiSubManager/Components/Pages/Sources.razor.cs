@@ -40,7 +40,7 @@ public partial class Sources : IDisposable
     private bool _saving;
 
     private List<SourceViewModel> FailedSources
-        => _sources.Where(s => s.Enabled && s.LastFetchOk is false).ToList();
+        => [.. _sources.Where(s => s.Enabled && s.LastFetchOk is false)];
 
     private IEnumerable<SourceViewModel> SortedSources
     {
@@ -96,7 +96,7 @@ public partial class Sources : IDisposable
     private List<string> OrderedGroups(List<string>? pgs)
     {
         var eff = pgs ?? _publicGroups;
-        return _publicGroups.Concat(eff.Where(g => !_publicGroups.Contains(g))).Where(eff.Contains).ToList();
+        return [.. _publicGroups.Concat(eff.Where(g => !_publicGroups.Contains(g))).Where(eff.Contains)];
     }
 
     private void SortBy(string key)
@@ -216,5 +216,9 @@ public partial class Sources : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

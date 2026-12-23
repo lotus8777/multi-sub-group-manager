@@ -40,7 +40,7 @@ public partial class PersonalRules : IDisposable
                     || r.Target.Contains(kw, StringComparison.OrdinalIgnoreCase)
                     || r.Comment.Contains(kw, StringComparison.OrdinalIgnoreCase));
             }
-            if (string.IsNullOrEmpty(_sortKey)) return q.ToList();
+            if (string.IsNullOrEmpty(_sortKey)) return [.. q];
             Func<CustomRuleViewModel, IComparable> sel = _sortKey switch
             {
                 "enabled" => r => r.Enabled ? 1 : 0,
@@ -50,7 +50,7 @@ public partial class PersonalRules : IDisposable
                 "comment" => r => r.Comment,
                 _ => r => r.SortOrder,
             };
-            return (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel)).ToList();
+            return [.. (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel))];
         }
     }
 
@@ -70,7 +70,7 @@ public partial class PersonalRules : IDisposable
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -131,5 +131,9 @@ public partial class PersonalRules : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
 }

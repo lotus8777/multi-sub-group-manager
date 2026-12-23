@@ -71,7 +71,7 @@ public partial class PersonalNodes : IDisposable
 
     private void SortBy(string key)
     {
-        if (_sortKey == key)
+        if (string.Equals(_sortKey, key, StringComparison.Ordinal))
         {
             _sortAsc = !_sortAsc;
         }
@@ -160,7 +160,7 @@ public partial class PersonalNodes : IDisposable
 
     private async Task SaveBatchGroupAsync()
     {
-        if (_batchMode == "set_pgroups" && _batchPgroups.Count == 0)
+        if (string.Equals(_batchMode, "set_pgroups", StringComparison.Ordinal) && _batchPgroups.Count == 0)
         {
             Toast.Show(I18n.T("请至少选择一个策略组", "Select at least one policy group"), isError: true);
             return;
@@ -172,5 +172,10 @@ public partial class PersonalNodes : IDisposable
     }
 
     private void HandleChange() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => I18n.OnChange -= HandleChange;
+    public void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        I18n.OnChange -= HandleChange;
+    }
+
 }
