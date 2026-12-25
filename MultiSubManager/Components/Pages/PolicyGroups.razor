@@ -99,7 +99,7 @@
                     }
                     <div class="mb-3 form-check">
                         <input type="checkbox" class="form-check-input" id="gIncCountry" @bind="_gIncludeCountry" />
-                        <label class="form-check-label" for="gIncCountry">@I18n.T("包含国家分组（成员后引用全部国家分组）", "Include Country Groups after members")</label>
+                        <label class="form-check-label" for="gIncCountry">@I18n.T("包含 Country Groups（成员后引用全部 Country Groups）", "Include Country Groups after members")</label>
                     </div>
                     <div class="mb-3"><label class="form-label">@I18n.T("前置引用（逗号分隔，可填组名/DIRECT/REJECT，如: 专线自动选择,故障转移）", "Prefix Proxies (comma-separated group names / DIRECT / REJECT)")</label><input type="text" class="form-control" @bind="_gPrefix" /></div>
                     <div class="mb-3"><label class="form-label">@I18n.T("后置引用（逗号分隔，如: DIRECT）", "Suffix Proxies (comma-separated, e.g. DIRECT)")</label><input type="text" class="form-control" @bind="_gSuffix" /></div>
@@ -121,7 +121,7 @@
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@(I18n.IsEn ? $"Edit Country Groups ({CountryGroupItems.Count} groups)" : $"编辑国家分组（共 {CountryGroupItems.Count} 个国家组，统一设置）")</h5>
+                    <h5 class="modal-title">@(I18n.IsEn ? $"Edit Country Groups ({CountryGroupItems.Count} groups)" : $"编辑 Country Groups（共 {CountryGroupItems.Count} 个国家组，统一设置）")</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="() => _countryModalOpen = false"></button>
                 </div>
                 <div class="modal-body">
@@ -166,7 +166,7 @@
 
 <ConfirmModal Show="_confirmDelCountry"
               Title="@I18n.T("删除")"
-              Message="@(I18n.IsEn ? $"Delete all {CountryGroupItems.Count} country groups? Source/node assignments to them will be cleared." : $"确定删除全部 {CountryGroupItems.Count} 个国家分组？相关订阅源与个人节点的国家组归属会一并清除。")"
+              Message="@(I18n.IsEn ? $"Delete all {CountryGroupItems.Count} country groups? Source/node assignments to them will be cleared." : $"确定删除全部 {CountryGroupItems.Count} 个 Country Groups？相关订阅源与个人节点的国家组归属会一并清除。")"
               Danger="true"
               OnConfirm="ConfirmDeleteCountryAsync"
               OnCancel="() => _confirmDelCountry = false" />
