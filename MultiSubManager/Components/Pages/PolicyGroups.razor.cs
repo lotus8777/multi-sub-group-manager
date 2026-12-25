@@ -70,7 +70,7 @@ public partial class PolicyGroups : IDisposable
                     var types = cgs.Select(x => x.Type).Distinct().ToList();
                     rows.Add(new DisplayGroupRow(
                         rank,
-                        "国家分组",
+                        "Country Groups",
                         types.Count == 1 ? types[0] : "多种",
                         cgs.All(x => string.Equals(x.Visibility, "public", StringComparison.Ordinal)) ? "public" : "private",
                         minSo,
@@ -166,7 +166,7 @@ Group: null));
     private void OpenEditCountryModal()
     {
         var cgs = CountryGroupItems;
-        if (cgs.Count == 0) { Toast.Show(I18n.T("国家分组不存在", "No country groups found"), isError: true); return; }
+        if (cgs.Count == 0) { Toast.Show(I18n.T("Country Groups 不存在", "No country groups found"), isError: true); return; }
         var g0 = cgs[0];
         _cType = g0.Type;
         _cVisibility = g0.Visibility;
@@ -183,7 +183,7 @@ Group: null));
             _userId, _isAdmin, names, _cType, _isAdmin ? _cVisibility : null, _cInterval, _cTolerance, _cSortStart);
         if (!ok) { Toast.Show(err, isError: true); return; }
         _countryModalOpen = false;
-        Toast.Show(I18n.T("国家分组已保存", "Country groups saved"));
+        Toast.Show(I18n.T("Country Groups 已保存", "Country groups saved"));
         await LoadAsync();
     }
 
