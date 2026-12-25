@@ -19,7 +19,7 @@
             <label class="pg-pick-opt pg-pick-country @(countryChecked ? "selected" : "")">
                 <input class="form-check-input m-0" type="checkbox" checked="@countryChecked"
                        @onchange="e => ToggleCountryGroups((bool)(e.Value ?? false))" />
-                <span class="small fw-semibold">@I18n.T("国家分组") (@CountryGroups.Count)</span>
+                <span class="small fw-semibold">Country Groups (@CountryGroups.Count)</span>
             </label>
         }
     </div>
