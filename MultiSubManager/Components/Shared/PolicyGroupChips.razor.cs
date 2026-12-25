@@ -26,7 +26,7 @@ public partial class PolicyGroupChips
                 {
                     if (!addedCountry)
                     {
-                        outList.Add(I18n.T("国家分组"));
+                        outList.Add("Country Groups");
                         addedCountry = true;
                     }
                 }
