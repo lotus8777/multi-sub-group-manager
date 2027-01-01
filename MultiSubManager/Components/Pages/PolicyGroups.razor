@@ -160,13 +160,13 @@
 <ConfirmModal Show="_delGroup is not null"
               Title="@I18n.T("删除")"
               Message="@(I18n.IsEn ? $"Delete group \"{_delGroup?.Name}\"? Rules pointing to it will fall back automatically." : $"确定删除自定义组「{_delGroup?.Name}」？已有规则引用它时会自动回退到默认组。")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteGroupAsync"
               OnCancel="() => _delGroup = null" />
 
 <ConfirmModal Show="_confirmDelCountry"
               Title="@I18n.T("删除")"
               Message="@(I18n.IsEn ? $"Delete all {CountryGroupItems.Count} country groups? Source/node assignments to them will be cleared." : $"确定删除全部 {CountryGroupItems.Count} 个 Country Groups？相关订阅源与个人节点的国家组归属会一并清除。")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteCountryAsync"
               OnCancel="() => _confirmDelCountry = false" />

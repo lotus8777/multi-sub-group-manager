@@ -1,18 +1,30 @@
 ﻿<CascadingAuthenticationState>
     <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
         <Found Context="routeData">
-            <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
-                <NotAuthorized>
-                    @if (context.User.Identity?.IsAuthenticated == true)
-                    {
-                        <RedirectTo Url="subs" />
-                    }
-                    else
-                    {
-                        <RedirectToLogin />
-                    }
-                </NotAuthorized>
-            </AuthorizeRouteView>
+            <ErrorBoundary>
+                <ChildContent>
+                    <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                        <NotAuthorized>
+                            @if (context.User.Identity?.IsAuthenticated == true)
+                            {
+                                <RedirectTo Url="subs" />
+                            }
+                            else
+                            {
+                                <RedirectToLogin />
+                            }
+                        </NotAuthorized>
+                    </AuthorizeRouteView>
+                </ChildContent>
+                <ErrorContent>
+                    <div class="container py-5">
+                        <div class="alert alert-danger d-flex align-items-center justify-content-between gap-3">
+                            <span>页面发生异常，请刷新或重试。</span>
+                            <a href="" class="btn btn-sm btn-outline-danger">重新加载</a>
+                        </div>
+                    </div>
+                </ErrorContent>
+            </ErrorBoundary>
             <FocusOnNavigate RouteData="routeData" Selector="h1" />
         </Found>
     </Router>

@@ -4,7 +4,10 @@
     <div class="auth-backdrop" aria-hidden="true"></div>
     <div class="auth-grid-lines" aria-hidden="true"></div>
 
-    <div class="auth-topbar">
+    <div class="auth-topbar d-flex gap-2">
+        <button type="button" class="auth-top-btn" onclick="try{var cur=localStorage.getItem('panelLang')||'zh';var nxt=cur==='en'?'zh':'en';localStorage.setItem('panelLang',nxt);document.cookie='panelLang='+nxt+';path=/;max-age=31536000;samesite=lax';location.reload();}catch(e){}" title="Language / 语言" aria-label="Toggle language">
+            <span id="authLangIco" style="font-size:.75rem;font-weight:600">中/EN</span>
+        </button>
         <button type="button" class="auth-top-btn" onclick="var m=panelInterop.cycleTheme();var ti=document.getElementById('authThemeIco');if(ti)ti.innerHTML=m==='auto'?'A':m==='light'?'<i class=&quot;bi bi-sun&quot;></i>':'<i class=&quot;bi bi-moon&quot;></i>';" title="主题：自动 / 浅色 / 深色（点击切换）" aria-label="Theme">
             <span id="authThemeIco">A</span>
         </button>

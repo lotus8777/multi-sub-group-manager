@@ -31,6 +31,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(u => u.Username).IsUnique();
             e.HasIndex(u => u.Email).IsUnique();
             e.HasIndex(u => u.SubToken).IsUnique();
+            e.HasIndex(u => u.SsoSubject).IsUnique();
         });
 
         modelBuilder.Entity<SubscriptionSource>(e =>
@@ -80,6 +81,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
         modelBuilder.Entity<CustomRule>(e =>
         {
+            e.HasIndex(r => new { r.OwnerId, r.SortOrder });
             e.HasOne(r => r.Owner)
                 .WithMany(u => u.CustomRules)
                 .HasForeignKey(r => r.OwnerId)
@@ -88,6 +90,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
         modelBuilder.Entity<MailToken>(e =>
         {
+            e.HasIndex(t => t.ExpiresAt);
             e.HasOne(t => t.User)
                 .WithMany(u => u.MailTokens)
                 .HasForeignKey(t => t.UserId)
@@ -97,6 +100,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<BuildLogRecord>(e =>
         {
             e.HasIndex(b => new { b.OwnerId, b.CreatedAt });
+            e.HasIndex(b => new { b.OwnerId, b.Id });
             e.HasOne(b => b.Owner)
                 .WithMany(u => u.BuildLogs)
                 .HasForeignKey(b => b.OwnerId)

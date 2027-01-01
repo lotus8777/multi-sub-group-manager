@@ -40,7 +40,7 @@
                         {
                             <tr>
                                 <td><code class="text-break">@c.Code</code></td>
-                                <td>@(c.MaxUses > 0 ? c.MaxUses.ToString() : I18n.T("不限"))</td>
+                                <td>@(c.MaxUses > 0 ? c.MaxUses.ToString(System.Globalization.CultureInfo.InvariantCulture) : I18n.T("不限"))</td>
                                 <td>@c.UsedCount</td>
                                 <td>
                                     @if (c.Enabled)
@@ -53,7 +53,7 @@
                                     }
                                 </td>
                                 <td class="text-secondary">@c.Note</td>
-                                <td>@c.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td>@c.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)</td>
                                 <td style="white-space:nowrap">
                                     <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEditModal(c)"><i class="bi bi-pencil"></i> @I18n.T("编辑")</button>
                                     <button type="button" class="btn btn-sm ms-1 @(c.Enabled ? "btn-outline-warning" : "btn-outline-success")" @onclick="() => ToggleAsync(c)">@I18n.T(c.Enabled ? "停用" : "启用")</button>
@@ -101,6 +101,6 @@
 <ConfirmModal Show="_delCode is not null"
               Title="@I18n.T("删除")"
               Message="@(I18n.IsEn ? $"Delete registration code \"{_delCode?.Code}\"? Existing accounts are unaffected." : $"确定删除注册码 {_delCode?.Code}？已经用它注册的账号不受影响。")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delCode = null" />

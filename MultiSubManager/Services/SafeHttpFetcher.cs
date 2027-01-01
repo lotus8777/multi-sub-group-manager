@@ -75,13 +75,13 @@ public sealed class SafeHttpFetcher
         return true;
     }
 
-    public static async Task<IPAddress> ResolveAndValidatePublicIpAsync(string host, CancellationToken ct = default)
+    public static async Task<IPAddress[]> ResolveAndValidatePublicIpsAsync(string host, CancellationToken ct = default)
     {
         if (IPAddress.TryParse(host, out var literal))
         {
             if (!IsPublicIp(literal))
                 throw new InvalidOperationException("目标地址非公网，已拒绝");
-            return literal;
+            return [literal];
         }
 
         var ips = await Dns.GetHostAddressesAsync(host, ct);
@@ -93,8 +93,11 @@ public sealed class SafeHttpFetcher
             if (!IsPublicIp(ip))
                 throw new InvalidOperationException("目标地址非公网，已拒绝");
         }
-        return ips[0];
+        return ips;
     }
+
+    public static async Task<IPAddress> ResolveAndValidatePublicIpAsync(string host, CancellationToken ct = default)
+        => (await ResolveAndValidatePublicIpsAsync(host, ct))[0];
 
     public async Task<byte[]> FetchBytesAsync(
         string url,
@@ -116,28 +119,39 @@ public sealed class SafeHttpFetcher
                 throw new InvalidOperationException("不支持的订阅地址");
             }
 
-            var pinnedIp = await ResolveAndValidatePublicIpAsync(uri.IdnHost, ct);
+            var validatedIps = await ResolveAndValidatePublicIpsAsync(uri.IdnHost, ct);
 
             using var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseProxy = false,
                 AutomaticDecompression = DecompressionMethods.None,
                 ConnectCallback = async (ctx, token) =>
                 {
-                    var sock = new Socket(pinnedIp.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                    Exception? lastEx = null;
+                    foreach (var ip in validatedIps)
                     {
-                        NoDelay = true,
-                    };
-                    try
-                    {
-                        await sock.ConnectAsync(new IPEndPoint(pinnedIp, ctx.DnsEndPoint.Port), token);
-                        return new NetworkStream(sock, ownsSocket: true);
+                        var sock = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                        {
+                            NoDelay = true,
+                        };
+                        try
+                        {
+                            await sock.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), token);
+                            return new NetworkStream(sock, ownsSocket: true);
+                        }
+                        catch (Exception ex) when (ex is SocketException or OperationCanceledException && !token.IsCancellationRequested)
+                        {
+                            sock.Dispose();
+                            lastEx = ex;
+                        }
+                        catch
+                        {
+                            sock.Dispose();
+                            throw;
+                        }
                     }
-                    catch
-                    {
-                        sock.Dispose();
-                        throw;
-                    }
+                    throw lastEx ?? new SocketException((int)SocketError.HostUnreachable);
                 },
             };
 
@@ -171,7 +185,7 @@ public sealed class SafeHttpFetcher
                 throw new InvalidOperationException($"HTTP {code}");
 
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            using var ms = new MemoryStream();
+            await using var ms = new MemoryStream();
             var buf = new byte[65536];
             var total = 0;
             while (true)

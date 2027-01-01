@@ -162,6 +162,6 @@
 <ConfirmModal Show="_delNode is not null"
               Title="@I18n.T("删除")"
               Message="@I18n.T("确定删除该个人节点？", "Delete this personal node?")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delNode = null" />

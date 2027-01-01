@@ -23,7 +23,7 @@ public partial class Login
         if (AuthStateTask is not null)
         {
             var state = await AuthStateTask;
-            if (state.User.Identity?.IsAuthenticated == true)
+            if (state.User.Identity?.IsAuthenticated is true)
                 Nav.NavigateTo("subs");
         }
     }

@@ -34,7 +34,7 @@
                                         <span class="badge badge-accent ms-1">@I18n.T("管理员")</span>
                                     }
                                 </td>
-                                <td>@u.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td>@u.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)</td>
                                 <td>
                                     @if (!string.IsNullOrEmpty(u.Email))
                                     {
@@ -80,6 +80,6 @@
 <ConfirmModal Show="_delUser is not null"
               Title="@I18n.T("删除")"
               Message="@(I18n.IsEn ? $"Delete account \"{_delUser?.Username}\"?" : $"确定删除账号「{_delUser?.Username}」？")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delUser = null" />

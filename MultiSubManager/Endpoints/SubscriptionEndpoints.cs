@@ -27,9 +27,12 @@ public static class SubscriptionEndpoints
     {
         if (string.IsNullOrWhiteSpace(token)) return Results.NotFound();
 
-        await using var db = await dbFactory.CreateDbContextAsync();
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.SubToken == token);
-        if (user is null || user.IsDisabled) return Results.NotFound();
+        await using var db = await dbFactory.CreateDbContextAsync(ctx.RequestAborted);
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.SubToken == token)
+            .Select(u => new { u.Username, u.IsDisabled })
+            .FirstOrDefaultAsync(ctx.RequestAborted);
+        if (user?.IsDisabled is not false) return Results.NotFound();
 
         var (fname, contentType, ext) = kind switch
         {
@@ -40,20 +43,33 @@ public static class SubscriptionEndpoints
         };
         if (string.IsNullOrEmpty(fname)) return Results.NotFound();
 
-        var candidates = new[]
+        string[] candidates;
+        try
         {
-            Path.Combine(opts.PublishedUsersDir, user.Username, fname),
-            Path.Combine(opts.UsersOutDir, user.Username, fname),
-        };
+            candidates =
+            [
+                Path.Combine(AuthService.ResolveUserDir(opts.PublishedUsersDir, user.Username), fname),
+                Path.Combine(AuthService.ResolveUserDir(opts.UsersOutDir, user.Username), fname),
+            ];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.NotFound();
+        }
 
         foreach (var path in candidates)
         {
-            if (!File.Exists(path)) continue;
-            var data = await File.ReadAllBytesAsync(path);
+            var fi = new FileInfo(path);
+            if (!fi.Exists) continue;
+
+            var etag = $"\"{fi.Length:x}-{fi.LastWriteTimeUtc.Ticks:x}\"";
+            if (ctx.Request.Headers.IfNoneMatch == etag)
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+
             ctx.Response.Headers.CacheControl = "no-store, private";
-            ctx.Response.Headers["Content-Disposition"] = $"attachment; filename=\"{user.Username}.{ext}\"";
+            ctx.Response.Headers.ETag = etag;
             ctx.Response.Headers["profile-update-interval"] = "6";
-            return Results.Bytes(data, contentType);
+            return Results.File(path, contentType, fileDownloadName: $"{user.Username}.{ext}", enableRangeProcessing: true);
         }
 
         return Results.NotFound();

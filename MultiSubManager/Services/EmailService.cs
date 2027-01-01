@@ -23,42 +23,49 @@ public sealed partial class EmailService(
     public static bool IsValidEmail(string? email)
         => !string.IsNullOrWhiteSpace(email) && EmailRegex().IsMatch(email.Trim());
 
+    private readonly Lock _rateLock = new();
+
     public bool CheckMailRate(params string[] keys)
     {
         var now = DateTime.UtcNow;
-        if (_mailRate.Count >= 4096)
+        lock (_rateLock)
         {
-            foreach (var kv in _mailRate)
+            if (_mailRate.Count >= 4096)
             {
-                if ((now - kv.Value.WindowStart).TotalSeconds >= 3600)
-                    _mailRate.TryRemove(kv.Key, out _);
+                foreach (var kv in _mailRate)
+                {
+                    if ((now - kv.Value.WindowStart).TotalSeconds >= 3600)
+                        _mailRate.TryRemove(kv.Key, out _);
+                }
             }
-        }
-        foreach (var k in keys)
-        {
-            if (_mailRate.TryGetValue(k, out var rec)
-                && (now - rec.WindowStart).TotalSeconds < 3600
-                && rec.Count >= 3)
+            foreach (var k in keys)
             {
-                return false;
+                if (_mailRate.TryGetValue(k, out var rec)
+                    && (now - rec.WindowStart).TotalSeconds < 3600
+                    && rec.Count >= 3)
+                {
+                    return false;
+                }
             }
+            foreach (var k in keys)
+            {
+                _mailRate.AddOrUpdate(
+                    k,
+                    _ => (1, now),
+                    (_, cur) => (now - cur.WindowStart).TotalSeconds >= 3600 ? (1, now) : (cur.Count + 1, cur.WindowStart));
+            }
+            return true;
         }
-        foreach (var k in keys)
-        {
-            _mailRate.AddOrUpdate(
-                k,
-                _ => (1, now),
-                (_, cur) => (now - cur.WindowStart).TotalSeconds >= 3600 ? (1, now) : (cur.Count + 1, cur.WindowStart));
-        }
-        return true;
     }
 
     public async Task<bool> IsConfiguredAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var host = await db.SystemConfigs.AsNoTracking().Where(c => c.Key == "smtp_host").Select(c => c.Value).FirstOrDefaultAsync(ct);
-        var from = await db.SystemConfigs.AsNoTracking().Where(c => c.Key == "smtp_from").Select(c => c.Value).FirstOrDefaultAsync(ct);
-        return !string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(from);
+        var vals = await db.SystemConfigs.AsNoTracking()
+            .Where(c => c.Key == "smtp_host" || c.Key == "smtp_from")
+            .ToDictionaryAsync(c => c.Key, c => c.Value, ct);
+        return !string.IsNullOrWhiteSpace(vals.GetValueOrDefault("smtp_host"))
+               && !string.IsNullOrWhiteSpace(vals.GetValueOrDefault("smtp_from"));
     }
 
     public async Task<(bool Ok, string Error)> SendMailAsync(string toAddress, string subject, string body, CancellationToken ct = default)
@@ -192,14 +199,18 @@ public sealed partial class EmailService(
 
     private async Task<string> ResolveOriginAsync(string? requestOrigin, CancellationToken ct)
     {
+        if (!string.IsNullOrEmpty(options.PublicOrigin))
+            return options.PublicOrigin;
         if (!string.IsNullOrEmpty(options.SsoReturnOrigin))
             return options.SsoReturnOrigin;
-        if (!string.IsNullOrWhiteSpace(requestOrigin))
-            return requestOrigin.TrimEnd('/');
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var domain = await db.SystemConfigs.AsNoTracking()
             .Where(c => c.Key == "domain").Select(c => c.Value).FirstOrDefaultAsync(ct);
-        return $"https://{(string.IsNullOrWhiteSpace(domain) ? "example.com" : domain.Trim())}";
+        if (!string.IsNullOrWhiteSpace(domain) && !domain.Trim().Equals("example.com", StringComparison.OrdinalIgnoreCase))
+            return $"https://{domain.Trim()}";
+        if (!string.IsNullOrWhiteSpace(requestOrigin))
+            return requestOrigin.TrimEnd('/');
+        return "https://example.com";
     }
 
     private static string HashToken(string raw)

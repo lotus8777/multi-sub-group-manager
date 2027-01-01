@@ -13,15 +13,47 @@ public sealed partial class AuthService(
     PanelOptions options)
 {
     public const int Pbkdf2Iterations = 600_000;
+    public const int MaxPasswordLength = 128;
+    public const int MaxPbkdf2Iterations = 10_000_000;
     public const int RegDailyLimit = 3;
+
+    private static readonly string DummyPasswordHash = MakePasswordHash("dummy_timing_pad_never_matches").StoredHash;
+    private static readonly HashSet<string> ReservedUsernames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "admin", "root", "administrator", "support", "operator",
+        "con", "prn", "aux", "nul",
+        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    };
 
     private readonly ConcurrentDictionary<string, (string DateStr, int Count)> _regDaily = new();
 
-    [GeneratedRegex(@"^[A-Za-z0-9_.-]{3,32}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{3,32}$")]
     private static partial Regex UsernameRegex();
 
     public static bool IsValidUsername(string? username)
         => !string.IsNullOrWhiteSpace(username) && UsernameRegex().IsMatch(username.Trim());
+
+    public static bool IsReservedUsername(string? username)
+        => !string.IsNullOrWhiteSpace(username) && ReservedUsernames.Contains(username.Trim());
+
+    public static string ResolveUserDir(string root, string username)
+    {
+        if (string.IsNullOrWhiteSpace(username) || username is "." or "..")
+            throw new UnauthorizedAccessException("非法用户名");
+
+        var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var full = Path.GetFullPath(Path.Combine(rootFull, username));
+
+        if (!full.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("路径越界");
+        if (!string.Equals(Path.GetDirectoryName(full), rootFull, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("非法用户目录");
+        if (!string.Equals(Path.GetFileName(full), username, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("用户名与规范化目录名不一致");
+
+        return full;
+    }
 
     public static (string StoredHash, string Salt) MakePasswordHash(string password)
     {
@@ -38,10 +70,10 @@ public sealed partial class AuthService(
 
     public static bool VerifyStoredHash(string password, string? storedHash)
     {
-        if (string.IsNullOrEmpty(storedHash)) return false;
+        if (string.IsNullOrEmpty(storedHash) || password.Length > MaxPasswordLength) return false;
         if (!storedHash.StartsWith("pbkdf2_sha256$", StringComparison.Ordinal)) return false;
         var parts = storedHash.Split('$', 4);
-        if (parts.Length != 4 || !int.TryParse(parts[1], out var iters) || iters < 1) return false;
+        if (parts.Length != 4 || !int.TryParse(parts[1], out var iters) || iters < 1 || iters > MaxPbkdf2Iterations) return false;
         var digest = Rfc2898DeriveBytes.Pbkdf2(
             Encoding.UTF8.GetBytes(password),
             Encoding.UTF8.GetBytes(parts[2]),
@@ -82,8 +114,8 @@ public sealed partial class AuthService(
         username = username.Trim();
         if (!IsValidUsername(username))
             return (false, "用户名不合法：3-32 位字母、数字、_ . -", null);
-        if (string.IsNullOrEmpty(password) || password.Length < 8)
-            return (false, "密码至少 8 位", null);
+        if (string.IsNullOrEmpty(password) || password.Length is < 8 or > MaxPasswordLength)
+            return (false, $"密码长度需为 8-{MaxPasswordLength} 位", null);
         if (!string.IsNullOrWhiteSpace(email) && !EmailService.IsValidEmail(email))
             return (false, "邮箱格式不正确", null);
 
@@ -236,40 +268,53 @@ public sealed partial class AuthService(
         string? usernameOrEmail, string password, string clientIp, CancellationToken ct = default)
     {
         var typed = (usernameOrEmail ?? "").Trim();
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-
-        AppUser? target = null;
-        if (string.IsNullOrEmpty(typed))
-        {
-            target = await db.Users.OrderByDescending(u => u.IsAdmin).ThenBy(u => u.Id).FirstOrDefaultAsync(ct);
-        }
-        else if (typed.Contains('@'))
-        {
-            target = await db.Users.FirstOrDefaultAsync(u => u.Email == typed, ct);
-        }
-        else
-        {
-            target = await db.Users.FirstOrDefaultAsync(u => u.Username == typed, ct);
-        }
-
-        var rateKey = $"login:{clientIp}|{(target?.Username ?? typed).ToLowerInvariant()}";
-        var (_, lockUntil) = await GetRateStateAsync(rateKey, ct);
-        if (lockUntil is not null && lockUntil > DateTime.UtcNow)
+        var ipRateKey = $"login:ip:{clientIp}";
+        var (_, ipLockUntil) = await GetRateStateAsync(ipRateKey, ct);
+        if (ipLockUntil is not null && ipLockUntil > DateTime.UtcNow)
             return (false, 429, "尝试次数过多，请 15 分钟后再试", null);
 
-        if (target is null || !VerifyStoredHash(password, target.PasswordHash))
+        if (string.IsNullOrEmpty(typed))
         {
-            await RecordRateFailAsync(rateKey, ct: ct);
+            await RecordRateFailAsync(ipRateKey, limit: 30, lockSeconds: 900, ct: ct);
             return (false, 200, "用户名或密码错误", null);
         }
 
-        if (target.IsDisabled || (!string.IsNullOrEmpty(target.Email) && !target.EmailVerified))
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var target = typed.Contains('@')
+            ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == typed, ct)
+            : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username == typed, ct);
+
+        var normUser = (target?.Username ?? typed).ToLowerInvariant();
+        if (normUser.Length > 32) normUser = normUser[..32];
+        var rateKey = $"login:{clientIp}|{normUser}";
+        var acctRateKey = $"login:acct:{normUser}";
+
+        var (_, lockUntil) = await GetRateStateAsync(rateKey, ct);
+        var (_, acctLockUntil) = await GetRateStateAsync(acctRateKey, ct);
+        if ((lockUntil is not null && lockUntil > DateTime.UtcNow)
+            || (acctLockUntil is not null && acctLockUntil > DateTime.UtcNow))
+            return (false, 429, "尝试次数过多，请 15 分钟后再试", null);
+
+        if (target is null)
+        {
+            VerifyStoredHash(password.Length > MaxPasswordLength ? password[..MaxPasswordLength] : password, DummyPasswordHash);
+            await RecordRateFailAsync(rateKey, ct: ct);
+            await RecordRateFailAsync(ipRateKey, limit: 30, lockSeconds: 900, ct: ct);
+            return (false, 200, "用户名或密码错误", null);
+        }
+
+        if (!VerifyStoredHash(password, target.PasswordHash)
+            || target.IsDisabled
+            || (!string.IsNullOrEmpty(target.Email) && !target.EmailVerified))
         {
             await RecordRateFailAsync(rateKey, ct: ct);
+            await RecordRateFailAsync(acctRateKey, limit: 15, lockSeconds: 900, ct: ct);
+            await RecordRateFailAsync(ipRateKey, limit: 30, lockSeconds: 900, ct: ct);
             return (false, 200, "用户名或密码错误", null);
         }
 
         await ClearRateStateAsync(rateKey, ct);
+        await ClearRateStateAsync(acctRateKey, ct);
         return (true, 200, "", target);
     }
 
@@ -303,10 +348,10 @@ public sealed partial class AuthService(
 
         username = username.Trim();
         email = email.Trim();
-        if (!IsValidUsername(username) || username.Equals("admin", StringComparison.OrdinalIgnoreCase))
-            return await FailAsync("用户名需为 3-32 位字母、数字或 ._-，且不能为 admin");
-        if (password.Length < 8)
-            return await FailAsync("密码至少 8 位");
+        if (!IsValidUsername(username) || IsReservedUsername(username))
+            return await FailAsync("用户名需为 3-32 位字母、数字或 _-，且不能为保留名称");
+        if (password.Length is < 8 or > MaxPasswordLength)
+            return await FailAsync($"密码长度需为 8-{MaxPasswordLength} 位");
         if (password != password2)
             return await FailAsync("两次输入的密码不一致");
         if (!EmailService.IsValidEmail(email))
@@ -328,6 +373,8 @@ public sealed partial class AuthService(
             SessionVersion = RandomNumberGenerator.GetInt32(1, int.MaxValue),
             CreatedAt = DateTime.UtcNow,
         };
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Users.Add(user);
         try
         {
@@ -335,6 +382,7 @@ public sealed partial class AuthService(
         }
         catch (DbUpdateException)
         {
+            await tx.RollbackAsync(ct);
             return await FailAsync("用户名或邮箱已被注册");
         }
 
@@ -343,10 +391,12 @@ public sealed partial class AuthService(
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedCount, c => c.UsedCount + 1), ct);
         if (consumed != 1)
         {
-            db.Users.Remove(user);
-            await db.SaveChangesAsync(ct);
+            await tx.RollbackAsync(ct);
             return await FailAsync("注册码无效或已用完");
         }
+
+        await CopyPublicGroupsToUserAsync(db, user.Id, ct);
+        await tx.CommitAsync(ct);
 
         if (_regDaily.Count >= 4096)
         {
@@ -360,7 +410,6 @@ public sealed partial class AuthService(
             _ => (today, 1),
             (_, cur) => cur.DateStr == today ? (today, cur.Count + 1) : (today, 1));
 
-        await CopyPublicGroupsToUserAsync(db, user.Id, ct);
         await ClearRateStateAsync(rateKey, ct);
         return (true, 200, "", user);
     }
@@ -369,40 +418,80 @@ public sealed partial class AuthService(
     {
         var uname = (ssoUsername ?? "").Trim();
         var email = (ssoEmail ?? "").Trim().ToLowerInvariant();
+        var sub = (ssoId ?? "").Trim();
+        var firstAdminSub = (Environment.GetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT") ?? "").Trim();
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         AppUser? user = null;
-        if (!string.IsNullOrEmpty(uname))
-            user = await db.Users.FirstOrDefaultAsync(u => u.Username == uname, ct);
+
+        if (!string.IsNullOrEmpty(sub))
+            user = await db.Users.FirstOrDefaultAsync(u => u.SsoSubject == sub, ct);
+
+        if (user is null && !string.IsNullOrEmpty(uname))
+        {
+            var matched = await db.Users.FirstOrDefaultAsync(u => u.Username == uname, ct);
+            if (matched is not null && !matched.IsAdmin && string.IsNullOrEmpty(matched.SsoSubject))
+            {
+                user = matched;
+                if (!string.IsNullOrEmpty(sub))
+                {
+                    user.SsoSubject = sub;
+                    await db.SaveChangesAsync(ct);
+                }
+            }
+        }
+
         if (user is null && !string.IsNullOrEmpty(email))
-            user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+        {
+            var matched = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+            if (matched is not null && !matched.IsAdmin && string.IsNullOrEmpty(matched.SsoSubject))
+            {
+                user = matched;
+                if (!string.IsNullOrEmpty(sub))
+                {
+                    user.SsoSubject = sub;
+                    await db.SaveChangesAsync(ct);
+                }
+            }
+        }
 
         if (user is null)
         {
-            var cand = Regex.Replace(uname, @"[^A-Za-z0-9_.-]", "_");
+            var cand = Regex.Replace(uname, @"[^A-Za-z0-9_-]", "_");
             if (cand.Length > 32) cand = cand[..32];
-            if (string.IsNullOrEmpty(cand) || cand.Length < 3 || cand.Equals("admin", StringComparison.OrdinalIgnoreCase))
-                cand = $"sso_{(string.IsNullOrEmpty(ssoId) ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)) : ssoId)}";
+            if (string.IsNullOrEmpty(cand) || cand.Length < 3 || IsReservedUsername(cand))
+                cand = $"sso_{(string.IsNullOrEmpty(sub) ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)) : sub)}";
             if (cand.Length > 32) cand = cand[..32];
 
             var (hash, salt) = MakePasswordHash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)));
-            var isFirst = !await db.Users.AnyAsync(ct);
+            var isAdmin = !string.IsNullOrEmpty(firstAdminSub) && string.Equals(firstAdminSub, sub, StringComparison.Ordinal);
             user = new AppUser
             {
                 Username = cand,
                 PasswordHash = hash,
                 Salt = salt,
                 Email = string.IsNullOrEmpty(email) ? null : email,
-                EmailVerified = !string.IsNullOrEmpty(email),
-                IsAdmin = isFirst,
+                EmailVerified = false,
+                IsAdmin = isAdmin,
                 IsDisabled = false,
+                SsoSubject = string.IsNullOrEmpty(sub) ? null : sub,
                 SubToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
                 SessionVersion = RandomNumberGenerator.GetInt32(1, int.MaxValue),
                 CreatedAt = DateTime.UtcNow,
             };
             db.Users.Add(user);
-            await db.SaveChangesAsync(ct);
-            if (isFirst)
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                if (!string.IsNullOrEmpty(sub))
+                    user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.SsoSubject == sub, ct);
+                if (user is null) return null;
+                return user.IsDisabled ? null : user;
+            }
+            if (isAdmin)
                 await SeedPublicGroupsForAdminAsync(db, user.Id, ct);
             else
                 await CopyPublicGroupsToUserAsync(db, user.Id, ct);
@@ -480,14 +569,11 @@ public sealed partial class AuthService(
         }
         catch { }
 
-        foreach (var dir in new[]
-        {
-            Path.Combine(options.UsersOutDir, username),
-            Path.Combine(options.PublishedUsersDir, username),
-        })
+        foreach (var root in new[] { options.UsersOutDir, options.PublishedUsersDir })
         {
             try
             {
+                var dir = ResolveUserDir(root, username);
                 if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             }
             catch { }

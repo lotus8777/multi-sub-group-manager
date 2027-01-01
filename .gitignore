@@ -29,3 +29,6 @@ v2ray*.txt
 *.tmp
 __pycache__/
 deploy-koala.ps1
+.env
+.env.*
+!.env.example

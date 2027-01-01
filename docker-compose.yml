@@ -12,5 +12,12 @@ services:
       PANEL_PASSWORD: "${PANEL_PASSWORD:-}"
       # 反代在宿主机时，取消下一行注释并填 Docker 网桥地址，限流才能按真实客户端 IP 计算
       # TRUSTED_PROXIES: "172.17.0.1"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - ./data:/data

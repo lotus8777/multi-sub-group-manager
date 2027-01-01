@@ -8,6 +8,7 @@ public sealed class PanelOptions
     public string PathPrefix { get; }
     public string AuthVerifyUrl { get; }
     public string AuthPublicUrl { get; }
+    public string PublicOrigin { get; }
     public string SsoReturnOrigin { get; }
     public string SsoCookieDomain { get; }
     public string SsoCookieName { get; }
@@ -46,8 +47,11 @@ public sealed class PanelOptions
 
         AuthVerifyUrl = (Environment.GetEnvironmentVariable("AUTH_VERIFY_URL") ?? "").Trim();
         AuthPublicUrl = (Environment.GetEnvironmentVariable("AUTH_PUBLIC_URL") ?? "").Trim().TrimEnd('/');
+        PublicOrigin = (Environment.GetEnvironmentVariable("PANEL_PUBLIC_ORIGIN")
+                        ?? configuration["Panel:PublicOrigin"]
+                        ?? "").Trim().TrimEnd('/');
         SsoReturnOrigin = (Environment.GetEnvironmentVariable("SSO_RETURN_ORIGIN") ?? "").Trim().TrimEnd('/');
-        SsoCookieDomain = (Environment.GetEnvironmentVariable("SSO_COOKIE_DOMAIN") ?? ".1x2y.uk").Trim();
+        SsoCookieDomain = (Environment.GetEnvironmentVariable("SSO_COOKIE_DOMAIN") ?? "").Trim();
         SsoCookieName = (Environment.GetEnvironmentVariable("SSO_COOKIE_NAME") ?? "orbital_sso").Trim();
 
         EnvTrustedProxies = (Environment.GetEnvironmentVariable("TRUSTED_PROXIES") ?? "")

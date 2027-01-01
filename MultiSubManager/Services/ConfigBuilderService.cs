@@ -60,6 +60,7 @@ public sealed partial class ConfigBuilderService(
     public const int CooldownSeconds = 600;
 
     private readonly SemaphoreSlim _buildSem = new(2, 2);
+    private readonly ConcurrentDictionary<int, SemaphoreSlim> _userBuildGates = new();
     private readonly ConcurrentDictionary<int, bool> _buildingUsers = new();
     private readonly ConcurrentDictionary<int, DateTime> _lastBuildByUser = new();
     private readonly ConcurrentDictionary<int, DateTime> _lastFetchByUser = new();
@@ -140,7 +141,7 @@ public sealed partial class ConfigBuilderService(
                 throw new InvalidOperationException("返回内容不是含 proxies 的 Clash 配置");
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tmp = path + ".tmp";
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
             await File.WriteAllTextAsync(tmp, text.Replace("\r\n", "\n"), new UTF8Encoding(false), ct);
             File.Move(tmp, path, overwrite: true);
 
@@ -164,32 +165,40 @@ public sealed partial class ConfigBuilderService(
 
     public async Task<List<ExternalRuleFetchResult>> FetchExternalRulesAsync(CancellationToken ct = default)
     {
-        var results = new List<ExternalRuleFetchResult>();
         Directory.CreateDirectory(options.RulesDir);
-
-        foreach (var (file, url) in RuleCatalog.ExternalRules)
+        using var sem = new SemaphoreSlim(4, 4);
+        var tasks = RuleCatalog.ExternalRules.Select(async pair =>
         {
-            var path = Path.Combine(options.RulesDir, file);
+            var (file, url) = pair;
+            await sem.WaitAsync(ct);
             try
             {
-                var text = await httpFetcher.FetchStringAsync(url, userAgent: "Mozilla/5.0", ct: ct);
-                if (!text.Contains("[Rule]", StringComparison.Ordinal))
-                    throw new InvalidOperationException("返回内容缺少 [Rule] 段");
-                var tmp = path + ".tmp";
-                await File.WriteAllTextAsync(tmp, text.Replace("\r\n", "\n"), new UTF8Encoding(false), ct);
-                File.Move(tmp, path, overwrite: true);
-                results.Add(new ExternalRuleFetchResult($"_rules/{file}", true, $"{text.Length / 1024} KB"));
+                var path = Path.Combine(options.RulesDir, file);
+                try
+                {
+                    var text = await httpFetcher.FetchStringAsync(url, userAgent: "Mozilla/5.0", ct: ct);
+                    if (!text.Contains("[Rule]", StringComparison.Ordinal))
+                        throw new InvalidOperationException("返回内容缺少 [Rule] 段");
+                    var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+                    await File.WriteAllTextAsync(tmp, text.Replace("\r\n", "\n"), new UTF8Encoding(false), ct);
+                    File.Move(tmp, path, overwrite: true);
+                    return new ExternalRuleFetchResult($"_rules/{file}", true, $"{text.Length / 1024} KB");
+                }
+                catch (Exception ex)
+                {
+                    var msg = ex.Message.Length > 120 ? ex.Message[..120] : ex.Message;
+                    if (!File.Exists(path))
+                        msg = $"{msg}（无旧快照）";
+                    if (msg.Length > 120) msg = msg[..120];
+                    return new ExternalRuleFetchResult($"_rules/{file}", false, msg);
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                var msg = ex.Message.Length > 120 ? ex.Message[..120] : ex.Message;
-                if (!File.Exists(path))
-                    msg = $"{msg}（无旧快照）";
-                if (msg.Length > 120) msg = msg[..120];
-                results.Add(new ExternalRuleFetchResult($"_rules/{file}", false, msg));
+                sem.Release();
             }
-        }
-        return results;
+        });
+        return [.. (await Task.WhenAll(tasks))];
     }
 
     public async Task<List<RuleLinkCheckResult>> CheckRuleLinksAsync(CancellationToken ct = default)
@@ -219,7 +228,7 @@ public sealed partial class ConfigBuilderService(
         targets.Add(("GEOIP · geosite.dat", RuleCatalog.GeoxUrls["geosite"]));
         targets.Add(("GEOIP · Country.mmdb", RuleCatalog.GeoxUrls["mmdb"]));
 
-        using var sem = new SemaphoreSlim(10, 10);
+        using var sem = new SemaphoreSlim(6, 6);
         var tasks = targets.Select(async t =>
         {
             await sem.WaitAsync(ct);
@@ -231,11 +240,13 @@ public sealed partial class ConfigBuilderService(
                     || t.Url.EndsWith(".list", StringComparison.OrdinalIgnoreCase))
                 {
                     var text = Encoding.UTF8.GetString(data);
-                    var count = text.Split('\n').Count(ln =>
+                    var count = 0;
+                    foreach (var ln in text.AsSpan().EnumerateLines())
                     {
                         var s = ln.Trim();
-                        return s.Length > 0 && !s.StartsWith('#') && !s.StartsWith("payload:", StringComparison.Ordinal);
-                    });
+                        if (s.Length > 0 && s[0] != '#' && !s.StartsWith("payload:", StringComparison.Ordinal))
+                            count++;
+                    }
                     return new RuleLinkCheckResult(t.Name, true, $"{count} 条");
                 }
                 var kb = data.Length / 1024.0;
@@ -308,8 +319,17 @@ public sealed partial class ConfigBuilderService(
                 string callerLog = "";
                 foreach (var uid in userIds)
                 {
-                    var (ok, outText) = await BuildSingleUserCoreAsync(uid, force: true, trigger: "manual", prefixLog: logSb.ToString(), ct: ct);
-                    if (uid == userId) callerLog = outText;
+                    try
+                    {
+                        var (_, outText) = await BuildSingleUserCoreAsync(uid, force: true, trigger: "manual", prefixLog: logSb.ToString(), ct: ct);
+                        if (uid == userId) callerLog = outText;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Manual batch build failed for user {UserId}", uid);
+                        if (uid == userId) callerLog = ex.Message;
+                    }
                 }
                 return (true, 0, callerLog);
             }
@@ -350,9 +370,19 @@ public sealed partial class ConfigBuilderService(
             var allOut = new StringBuilder();
             foreach (var uid in userIds)
             {
-                var (ok, outText) = await BuildSingleUserCoreAsync(uid, force: true, trigger: "manual", prefixLog: logSb.ToString(), ct: ct);
-                if (!ok) allOk = false;
-                allOut.Append(outText);
+                try
+                {
+                    var (ok, outText) = await BuildSingleUserCoreAsync(uid, force: true, trigger: "manual", prefixLog: logSb.ToString(), ct: ct);
+                    if (!ok) allOk = false;
+                    allOut.Append(outText);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    allOk = false;
+                    logger.LogError(ex, "Refresh rebuild failed for user {UserId}", uid);
+                    allOut.AppendLine($"[用户 {uid}] 构建异常: {ex.Message}");
+                }
             }
             return (files, links, allOk, allOut.ToString());
         }
@@ -374,14 +404,14 @@ public sealed partial class ConfigBuilderService(
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var activeUsers = await db.Users.AsNoTracking()
-                .Where(u => !u.IsDisabled && u.Sources.Any(s => s.Enabled))
+                .Where(u => !u.IsDisabled && (u.Sources.Any(s => s.Enabled) || u.PersonalNodes.Any(n => n.Enabled)))
                 .OrderByDescending(u => u.IsAdmin).ThenBy(u => u.Id)
                 .Select(u => u.Id)
                 .ToListAsync(ct);
 
             if (activeUsers.Count == 0)
             {
-                logger.LogInformation("[跳过自动构建] 暂无已启用的订阅地址，跳过本次 6 小时自动构建");
+                logger.LogInformation("[跳过自动构建] 暂无已启用的订阅地址或个人节点，跳过本次 6 小时自动构建");
                 return;
             }
 
@@ -392,7 +422,15 @@ public sealed partial class ConfigBuilderService(
 
             foreach (var uid in activeUsers)
             {
-                await BuildSingleUserCoreAsync(uid, force: false, trigger: "auto", prefixLog: prefixSb.ToString(), ct: ct);
+                try
+                {
+                    await BuildSingleUserCoreAsync(uid, force: false, trigger: "auto", prefixLog: prefixSb.ToString(), ct: ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Auto-build failed for user {UserId}", uid);
+                }
             }
         }
         finally
@@ -412,6 +450,23 @@ public sealed partial class ConfigBuilderService(
     }
 
     public async Task<(bool Ok, string Output)> BuildSingleUserCoreAsync(
+        int userId, bool force, string trigger, string prefixLog = "", CancellationToken ct = default)
+    {
+        var gate = _userBuildGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, ct))
+            return (false, "该用户的构建正在进行中，请稍候\n");
+
+        try
+        {
+            return await BuildSingleUserCoreUnlockedAsync(userId, force, trigger, prefixLog, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<(bool Ok, string Output)> BuildSingleUserCoreUnlockedAsync(
         int userId, bool force, string trigger, string prefixLog = "", CancellationToken ct = default)
     {
         var sb = new StringBuilder();
@@ -480,11 +535,10 @@ public sealed partial class ConfigBuilderService(
             var clone = new Dictionary<string, object?>(proxy, StringComparer.Ordinal);
             var baseName = $"[单节点] {(string.IsNullOrWhiteSpace(pn.Name) ? "single" : pn.Name)}";
             var newName = baseName;
-            var idx = 2;
-            while (!seenName.Add(newName))
+            for (var idx = 2; !seenName.Add(newName); idx++)
+
             {
                 newName = $"{baseName} #{idx}";
-                idx++;
             }
             clone["name"] = newName;
 
@@ -606,9 +660,23 @@ public sealed partial class ConfigBuilderService(
         return (true, sb.ToString());
     }
 
+    private static int CountOccurrences(ReadOnlySpan<char> text, ReadOnlySpan<char> value)
+    {
+        var count = 0;
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var idx = text[pos..].IndexOf(value, StringComparison.Ordinal);
+            if (idx < 0) break;
+            count++;
+            pos += idx + value.Length;
+        }
+        return count;
+    }
+
     private static async Task AtomicWriteTextAsync(string path, string content, Encoding enc, CancellationToken ct)
     {
-        var tmp = path + ".tmp";
+        var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
         await File.WriteAllTextAsync(tmp, content.Replace("\r\n", "\n"), enc, ct);
         File.Move(tmp, path, overwrite: true);
     }
@@ -620,7 +688,7 @@ public sealed partial class ConfigBuilderService(
         var m = MergedNodesSummaryRegex().Match(detailText);
         if (m.Success) summary = $"节点 {m.Groups[1].Value}";
         if (detailText.Contains("[无变化]", StringComparison.Ordinal)) summary = "无变化";
-        var fails = Regex.Matches(detailText, Regex.Escape("[拉取失败]")).Count;
+        var fails = CountOccurrences(detailText.AsSpan(), "[拉取失败]");
         if (fails > 0) summary = (string.IsNullOrEmpty(summary) ? "" : summary + " · ") + $"{fails} 个源拉取失败";
 
         db.BuildLogs.Add(new BuildLogRecord
@@ -695,7 +763,7 @@ public sealed partial class ConfigBuilderService(
         foreach (var g in groupsMeta)
         {
             var names = proxyNodes
-                .Where(n => InGroup(n, g.Name) && RegionOk(n, g.Region) && !(n.PackGroups is not null && n.PackGroups.Count == 0))
+                .Where(n => InGroup(n, g.Name) && RegionOk(n, g.Region) && !(n.PackGroups?.Count == 0))
                 .Select(n => n.Name)
                 .ToList();
 

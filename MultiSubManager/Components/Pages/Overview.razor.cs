@@ -40,7 +40,7 @@ public partial class Overview : IDisposable
     private bool _resetting;
     private string _clientPlatform = "ios";
 
-    private bool NothingToBuild => !_isAdmin && _overview is not null && _overview.AirportsTotal == 0 && _overview.PersonalTotal == 0;
+    private bool NothingToBuild => !_isAdmin && _overview?.AirportsTotal == 0 && _overview.PersonalTotal == 0;
 
     private static readonly Dictionary<string, ClientPlatform> ClientPlatforms = new()
     {

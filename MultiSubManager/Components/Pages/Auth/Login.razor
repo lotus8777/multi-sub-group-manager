@@ -11,6 +11,7 @@
 </div>
 
 <form method="post" action="auth/login">
+    <AntiforgeryToken />
     @if (!string.IsNullOrEmpty(Err))
     {
         <div class="alert alert-danger py-2">@Err</div>
@@ -23,7 +24,7 @@
         <label for="loginUsername" class="visually-hidden">用户名或邮箱</label>
         <div class="input-group">
             <span class="input-group-text"><i class="bi bi-person" aria-hidden="true"></i></span>
-            <input id="loginUsername" type="text" class="form-control" name="username" placeholder="用户名或邮箱" autocomplete="username" autofocus />
+            <input id="loginUsername" type="text" class="form-control" name="username" placeholder="用户名或邮箱" autocomplete="username" required autofocus />
         </div>
     </div>
     <div class="mb-3">

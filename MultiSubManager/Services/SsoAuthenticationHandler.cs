@@ -40,15 +40,14 @@ public sealed class SsoAuthenticationHandler(
             }
         }
 
-        var cookieHeader = Request.Headers.Cookie.ToString();
-        if (string.IsNullOrWhiteSpace(cookieHeader) || !Request.Cookies.ContainsKey(panelOptions.SsoCookieName))
+        if (!Request.Cookies.TryGetValue(panelOptions.SsoCookieName, out var ssoCookieVal) || string.IsNullOrWhiteSpace(ssoCookieVal))
             return AuthenticateResult.NoResult();
 
         try
         {
             var client = httpClientFactory.CreateClient(SsoAuthDefaults.Scheme);
             using var req = new HttpRequestMessage(HttpMethod.Get, panelOptions.AuthVerifyUrl);
-            req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+            req.Headers.TryAddWithoutValidation("Cookie", $"{panelOptions.SsoCookieName}={ssoCookieVal}");
             req.Headers.TryAddWithoutValidation("User-Agent", "sub-manager/1.0");
 
             using var resp = await client.SendAsync(req, Context.RequestAborted);

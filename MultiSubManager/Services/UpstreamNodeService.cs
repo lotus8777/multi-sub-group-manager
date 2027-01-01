@@ -77,6 +77,7 @@ public sealed partial class UpstreamNodeService(
     PanelOptions options)
 {
     private readonly ConcurrentDictionary<(string Path, long Ticks, long Length), (int Count, List<CountryCoverage> Countries)> _snapshotCache = new();
+    private readonly ConcurrentDictionary<(string Path, long Ticks, long Length), List<Dictionary<string, object?>>> _parsedProxiesCache = new();
 
     private static readonly string[] SafeExtraKeys =
         ["network", "tls", "sni", "servername", "udp", "cipher", "alpn", "flow", "client-fingerprint", "skip-cert-verify"];
@@ -138,8 +139,11 @@ public sealed partial class UpstreamNodeService(
         int userId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null)
+        var username = await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.Username)
+            .FirstOrDefaultAsync(ct);
+        if (username is null)
             return ([], new UpstreamStats(0, 0, 0, 0, 0, 0));
 
         var groups = await db.PolicyGroups.AsNoTracking()
@@ -167,21 +171,34 @@ public sealed partial class UpstreamNodeService(
 
         foreach (var src in sources)
         {
-            var path = GetSnapshotPath(user.Username, src.SourceKey);
-            if (!File.Exists(path)) continue;
+            var path = GetSnapshotPath(username, src.SourceKey);
+            var fi = new FileInfo(path);
+            if (!fi.Exists) continue;
 
             snapshots++;
-            Dictionary<string, object?>? data;
-            try
+            var cacheKey = (path, fi.LastWriteTimeUtc.Ticks, fi.Length);
+            if (!_parsedProxiesCache.TryGetValue(cacheKey, out var cachedProxies))
             {
-                data = YamlJsonHelper.DeserializeYamlDict(await File.ReadAllTextAsync(path, ct));
-            }
-            catch
-            {
-                continue;
-            }
+                Dictionary<string, object?>? data;
+                try
+                {
+                    data = YamlJsonHelper.DeserializeYamlDict(await File.ReadAllTextAsync(path, ct));
+                }
+                catch
+                {
+                    continue;
+                }
 
-            if (data?.GetValueOrDefault("proxies") is not List<object?> rawProxies) continue;
+                if (data?.GetValueOrDefault("proxies") is not List<object?> rawList) continue;
+                cachedProxies = [];
+                foreach (var obj in rawList)
+                {
+                    if (obj is Dictionary<string, object?> dict) cachedProxies.Add(dict);
+                }
+                if (_parsedProxiesCache.Count >= 128) _parsedProxiesCache.Clear();
+                _parsedProxiesCache[cacheKey] = cachedProxies;
+            }
+            var rawProxies = cachedProxies;
 
             var srcPg = YamlJsonHelper.ParseNullableStringList(src.PolicyGroupsJson);
             if (srcPg is not null)
@@ -212,11 +229,10 @@ public sealed partial class UpstreamNodeService(
                 var clone = new Dictionary<string, object?>(p, StringComparer.Ordinal);
                 var baseName = $"[{src.Name}] {name}";
                 var newName = baseName;
-                var idx = 2;
-                while (!seenName.Add(newName))
+                for (var idx = 2; !seenName.Add(newName); idx++)
+
                 {
                     newName = $"{baseName} #{idx}";
-                    idx++;
                 }
                 clone["name"] = newName;
 

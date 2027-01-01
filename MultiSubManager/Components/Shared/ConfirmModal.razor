@@ -1,11 +1,12 @@
 @if (Show)
 {
-    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.55)">
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="@_titleId"
+         style="background:rgba(0,0,0,.55)" @onkeydown="HandleKeyDown">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@Title</h5>
-                    <button type="button" class="btn-close" aria-label="Close" @onclick="OnCancel"></button>
+                    <h5 id="@_titleId" class="modal-title">@Title</h5>
+                    <button type="button" class="btn-close" aria-label="@I18n.T("关闭", "Close")" @onclick="OnCancel"></button>
                 </div>
                 <div class="modal-body">
                     <p class="mb-0">@Message</p>

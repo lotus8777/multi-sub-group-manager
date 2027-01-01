@@ -26,10 +26,16 @@ public static class AuthEndpoints
             return Results.Bytes(svg, "image/svg+xml");
         }).AllowAnonymous();
 
-        app.MapPost("/auth/setup", async (HttpContext ctx, AuthService auth, PanelOptions opts) =>
+        app.MapPost("/auth/setup", async (HttpContext ctx, AuthService auth, PanelOptions opts, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery) =>
         {
             if (!await auth.IsSetupRequiredAsync())
                 return Results.Redirect(opts.Url("/login"));
+
+            try { await antiforgery.ValidateRequestAsync(ctx); }
+            catch (Microsoft.AspNetCore.Antiforgery.AntiforgeryValidationException)
+            {
+                return Results.Redirect(opts.Url("/setup") + "?err=" + Uri.EscapeDataString("请求已过期，请刷新页面重试"));
+            }
 
             var form = await ctx.Request.ReadFormAsync();
             var username = form["username"].ToString().Trim();
@@ -48,8 +54,14 @@ public static class AuthEndpoints
             return Results.Redirect(opts.Url("/subs"));
         }).AllowAnonymous().DisableAntiforgery();
 
-        app.MapPost("/auth/login", async (HttpContext ctx, AuthService auth, CaptchaService captcha, PanelOptions opts) =>
+        app.MapPost("/auth/login", async (HttpContext ctx, AuthService auth, CaptchaService captcha, PanelOptions opts, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery) =>
         {
+            try { await antiforgery.ValidateRequestAsync(ctx); }
+            catch (Microsoft.AspNetCore.Antiforgery.AntiforgeryValidationException)
+            {
+                return Results.Redirect(opts.Url("/login") + "?err=" + Uri.EscapeDataString("请求已过期，请刷新页面重试"));
+            }
+
             var form = await ctx.Request.ReadFormAsync();
             var capCookie = ctx.Request.Cookies["cap"];
             var capAnswer = form["captcha"].ToString();
@@ -60,15 +72,14 @@ public static class AuthEndpoints
 
             if (!await captcha.VerifyAndConsumeAsync(capCookie, capAnswer))
             {
-                await auth.RecordRateFailAsync($"login:{ip}|{username.Trim().ToLowerInvariant()}");
+                await auth.RecordRateFailAsync($"captcha:{ip}", limit: 15, lockSeconds: 900);
                 return Results.Redirect(opts.Url("/login") + "?err=" + Uri.EscapeDataString("验证码不正确"));
             }
 
-            var (ok, statusCode, err, user) = await auth.LoginAsync(username, password, ip);
+            var (ok, _, err, user) = await auth.LoginAsync(username, password, ip);
             if (!ok || user is null)
             {
-                var q = statusCode == 429 ? "?err=" + Uri.EscapeDataString(err) : "?err=" + Uri.EscapeDataString(err);
-                return Results.Redirect(opts.Url("/login") + q);
+                return Results.Redirect(opts.Url("/login") + "?err=" + Uri.EscapeDataString(err));
             }
 
             await UserContextHelper.SignInUserAsync(ctx, user, remember);
@@ -121,8 +132,7 @@ public static class AuthEndpoints
 
             if (opts.SsoEnabled)
             {
-                var cookieHeader = ctx.Request.Headers.Cookie.ToString();
-                if (!string.IsNullOrWhiteSpace(cookieHeader))
+                if (ctx.Request.Cookies.TryGetValue(opts.SsoCookieName, out var ssoCookieVal) && !string.IsNullOrWhiteSpace(ssoCookieVal))
                 {
                     try
                     {
@@ -132,7 +142,7 @@ public static class AuthEndpoints
                         {
                             Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"),
                         };
-                        req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+                        req.Headers.TryAddWithoutValidation("Cookie", $"{opts.SsoCookieName}={ssoCookieVal}");
                         req.Headers.TryAddWithoutValidation("User-Agent", "sub-manager/1.0");
                         using var _ = await client.SendAsync(req, ctx.RequestAborted);
                     }
@@ -205,6 +215,11 @@ public static class AuthEndpoints
                 return Results.Redirect(opts.Url("/verify-email") + "?err=" + Uri.EscapeDataString("验证链接无效或已过期，请登录后重新绑定邮箱"));
 
             await using var db = await dbFactory.CreateDbContextAsync();
+            var conflict = await db.Users.AsNoTracking()
+                .AnyAsync(u => u.Email == got.Value.Email && u.Id != got.Value.UserId);
+            if (conflict)
+                return Results.Redirect(opts.Url("/verify-email") + "?err=" + Uri.EscapeDataString("该邮箱已被其他账号绑定"));
+
             await db.Users.Where(u => u.Id == got.Value.UserId).ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.Email, got.Value.Email)
                 .SetProperty(u => u.EmailVerified, true));

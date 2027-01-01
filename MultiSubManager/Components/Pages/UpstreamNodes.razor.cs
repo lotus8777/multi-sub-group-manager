@@ -43,55 +43,52 @@ public partial class UpstreamNodes : IDisposable
             .Select(g => (g.Key, g.Count()))
             .OrderByDescending(x => x.Item2);
 
-    private List<UpstreamNodeDto> FilteredNodes
-    {
-        get
-        {
-            var kw = _keyword.Trim();
-            var q = _nodes.Where(n =>
-            {
-                if (!string.Equals(_srcFilter, "all", StringComparison.Ordinal) && !string.Equals(n.Tag, _srcFilter, StringComparison.Ordinal)) return false;
-                if (!string.Equals(_countryFilter, "all", StringComparison.Ordinal))
-                {
-                    if (string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.IsNullOrEmpty(n.Region)) return false;
-                    if (!string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.Equals(n.Region, _countryFilter, StringComparison.Ordinal)) return false;
-                }
-                if (string.Equals(_statusFilter, "enabled", StringComparison.Ordinal) && !n.Enabled) return false;
-                if (string.Equals(_statusFilter, "disabled", StringComparison.Ordinal) && n.Enabled) return false;
-                if (string.Equals(_statusFilter, "modified", StringComparison.Ordinal) && !n.Overridden) return false;
-                if (!string.IsNullOrEmpty(kw))
-                {
-                    if (!n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        && !n.Server.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        && !n.Protocol.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        && !n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase))
-                        return false;
-                }
-                return true;
-            });
+    private List<UpstreamNodeDto> _view = [];
+    private List<UpstreamNodeDto> FilteredNodes => _view;
 
-            if (string.IsNullOrEmpty(_sortKey)) return [.. q];
-            Func<UpstreamNodeDto, IComparable> sel = _sortKey switch
+    private void RebuildView()
+    {
+        var kw = _keyword.Trim();
+        var q = _nodes.Where(n =>
+        {
+            if (!string.Equals(_srcFilter, "all", StringComparison.Ordinal) && !string.Equals(n.Tag, _srcFilter, StringComparison.Ordinal)) return false;
+            if (!string.Equals(_countryFilter, "all", StringComparison.Ordinal))
             {
-                "enabled" => n => n.Enabled ? 1 : 0,
-                "name" => n => n.Name,
-                "type" => n => n.Protocol,
-                "region" => n => string.IsNullOrEmpty(n.Region) ? "全量" : n.Region,
-                "groups" => n => string.Join(',', n.PolicyGroups),
-                _ => n => n.Name,
-            };
-            return [.. (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel))];
+                if (string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.IsNullOrEmpty(n.Region)) return false;
+                if (!string.Equals(_countryFilter, "NONE", StringComparison.Ordinal) && !string.Equals(n.Region, _countryFilter, StringComparison.Ordinal)) return false;
+            }
+            if (string.Equals(_statusFilter, "enabled", StringComparison.Ordinal) && !n.Enabled) return false;
+            if (string.Equals(_statusFilter, "disabled", StringComparison.Ordinal) && n.Enabled) return false;
+            if (string.Equals(_statusFilter, "modified", StringComparison.Ordinal) && !n.Overridden) return false;
+            if (!string.IsNullOrEmpty(kw))
+            {
+                if (!n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    && !n.Server.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    && !n.Protocol.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    && !n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        });
+
+        if (string.IsNullOrEmpty(_sortKey))
+        {
+            _view = [.. q];
+            return;
         }
+        Func<UpstreamNodeDto, IComparable> sel = _sortKey switch
+        {
+            "enabled" => n => n.Enabled ? 1 : 0,
+            "name" => n => n.Name,
+            "type" => n => n.Protocol,
+            "region" => n => string.IsNullOrEmpty(n.Region) ? "全量" : n.Region,
+            "groups" => n => string.Join(',', n.PolicyGroups),
+            _ => n => n.Name,
+        };
+        _view = [.. (_sortAsc ? q.OrderBy(sel) : q.OrderByDescending(sel))];
     }
 
-    private bool AllFilteredSelected
-    {
-        get
-        {
-            var vis = FilteredNodes;
-            return vis.Count > 0 && vis.TrueForAll(n => _selectedIds.Contains(n.Id));
-        }
-    }
+    private bool AllFilteredSelected => _view.Count > 0 && _view.TrueForAll(n => _selectedIds.Contains(n.Id));
 
     protected override async Task OnInitializedAsync()
     {
@@ -107,6 +104,7 @@ public partial class UpstreamNodes : IDisposable
         (_nodes, _stats) = await UpstreamService.LoadUpstreamNodesAsync(_userId);
         var validIds = _nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         _selectedIds.IntersectWith(validIds);
+        RebuildView();
     }
 
     private void SortBy(string key)
@@ -115,8 +113,8 @@ public partial class UpstreamNodes : IDisposable
         {
             _sortAsc = !_sortAsc;
         }
-
         else { _sortKey = key; _sortAsc = true; }
+        RebuildView();
     }
 
     private void ToggleSelect(string id, bool chk)

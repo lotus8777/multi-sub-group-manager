@@ -22,7 +22,7 @@ public static class UserContextHelper
         => principal?.Identity?.Name ?? "";
 
     public static bool IsAdminUser(this ClaimsPrincipal? principal)
-        => principal?.IsInRole("Admin") == true;
+        => principal?.IsInRole("Admin") is true;
 
     public static async Task SignInUserAsync(HttpContext httpContext, AppUser user, bool remember)
     {
@@ -57,6 +57,8 @@ public static class UserContextHelper
 
     public static string GetPublicOrigin(HttpContext ctx, PanelOptions options)
     {
+        if (!string.IsNullOrEmpty(options.PublicOrigin))
+            return options.PublicOrigin;
         if (!string.IsNullOrEmpty(options.SsoReturnOrigin))
             return options.SsoReturnOrigin;
         return $"{ctx.Request.Scheme}://{ctx.Request.Host}";

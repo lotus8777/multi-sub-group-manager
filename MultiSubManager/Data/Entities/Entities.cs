@@ -38,6 +38,9 @@ public sealed class AppUser
 
     public int SessionVersion { get; set; }
 
+    [MaxLength(128)]
+    public string? SsoSubject { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public List<SubscriptionSource> Sources { get; set; } = [];

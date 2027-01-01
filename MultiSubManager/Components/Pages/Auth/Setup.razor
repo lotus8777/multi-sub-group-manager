@@ -11,6 +11,7 @@
 </div>
 
 <form method="post" action="auth/setup">
+    <AntiforgeryToken />
     @if (!string.IsNullOrEmpty(Err))
     {
         <div class="alert alert-danger py-2">@Err</div>

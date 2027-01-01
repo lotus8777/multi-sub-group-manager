@@ -26,16 +26,27 @@ public static partial class BatchSourceParser
     [GeneratedRegex(@"[\s,，;；：、|""'<>（）【】\[\]]+")]
     private static partial Regex TokenSplitRegex();
 
+    private static readonly (char Open, char Close)[] BracketPairs = [('(', ')'), ('[', ']'), ('{', '}')];
+
     public static string? CleanBatchUrl(string? raw)
     {
         var u = (raw ?? "").Trim();
         while (u.Length > 0 && u[0] is '(' or '[' or '{')
             u = u[1..];
         u = TrailingPunctRegex().Replace(u, "");
-        foreach (var (op, cl) in new[] { ('(', ')'), ('[', ']'), ('{', '}') })
+        foreach (var (op, cl) in BracketPairs)
         {
-            while (u.EndsWith(cl) && u.Count(c => c == cl) > u.Count(c => c == op))
-                u = u[..^1];
+            while (u.EndsWith(cl))
+            {
+                var balance = 0;
+                foreach (var ch in u)
+                {
+                    if (ch == op) balance++;
+                    else if (ch == cl) balance--;
+                }
+                if (balance < 0) u = u[..^1];
+                else break;
+            }
         }
         u = TrailingPunctRegex().Replace(u, "");
         if (string.IsNullOrEmpty(u)) return null;

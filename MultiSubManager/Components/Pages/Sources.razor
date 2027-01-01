@@ -291,6 +291,6 @@
 <ConfirmModal Show="_delSource is not null"
               Title="@I18n.T("删除")"
               Message="@I18n.T("确定删除该订阅源？", "Delete this subscription source?")"
-              Danger="true"
+              Danger
               OnConfirm="ConfirmDeleteAsync"
               OnCancel="() => _delSource = null" />

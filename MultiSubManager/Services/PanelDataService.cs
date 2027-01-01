@@ -127,8 +127,11 @@ public sealed partial class PanelDataService(
     public async Task<List<SourceViewModel>> GetSourcesAsync(int userId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null) return [];
+        var username = await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.Username)
+            .FirstOrDefaultAsync(ct);
+        if (username is null) return [];
 
         var rows = await db.SubscriptionSources.AsNoTracking()
             .Where(s => s.OwnerId == userId)
@@ -137,7 +140,7 @@ public sealed partial class PanelDataService(
 
         return rows.ConvertAll(s =>
         {
-            var sm = upstreamService.GetSnapshotMeta(user.Username, s.SourceKey);
+            var sm = upstreamService.GetSnapshotMeta(username, s.SourceKey);
             return new SourceViewModel(
                 s.Id, s.SourceKey, s.Name, s.Url, s.Ai, s.Insecure, s.Enabled,
                 YamlJsonHelper.ParseNullableStringList(s.PolicyGroupsJson),
@@ -156,7 +159,10 @@ public sealed partial class PanelDataService(
             return (false, "请填写有效的订阅名称和 http/https 链接");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var groups = await db.PolicyGroups.AsNoTracking().Where(g => g.OwnerId == userId).ToListAsync(ct);
+        var groups = await db.PolicyGroups.AsNoTracking()
+            .Where(g => g.OwnerId == userId)
+            .Select(g => new { g.Name, g.Visibility })
+            .ToListAsync(ct);
         var validSet = groups.Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
         var pubSet = groups.Where(g => g.Visibility == "public").Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
 
@@ -217,9 +223,22 @@ public sealed partial class PanelDataService(
     public async Task<bool> DeleteSourceAsync(int userId, string sourceKey, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var username = await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.Username)
+            .FirstOrDefaultAsync(ct);
         var deleted = await db.SubscriptionSources
             .Where(s => s.OwnerId == userId && s.SourceKey == sourceKey)
             .ExecuteDeleteAsync(ct);
+        if (deleted > 0 && !string.IsNullOrEmpty(username))
+        {
+            try
+            {
+                var snapPath = upstreamService.GetSnapshotPath(username, sourceKey);
+                if (File.Exists(snapPath)) File.Delete(snapPath);
+            }
+            catch { }
+        }
         return deleted > 0;
     }
 
@@ -296,13 +315,12 @@ public sealed partial class PanelDataService(
             }
 
             var name = baseName;
-            var suffix = 2;
-            while (usedNames.Contains(name))
+            for (var suffix = 2; usedNames.Contains(name); suffix++)
+
             {
                 var suf = $" {suffix}";
                 var prefixLen = Math.Max(1, 40 - suf.Length);
                 name = (baseName.Length > prefixLen ? baseName[..prefixLen] : baseName) + suf;
-                suffix++;
             }
 
             var sid = $"sub_{baseMs}_{idx}";
@@ -743,21 +761,21 @@ public sealed partial class PanelDataService(
             foreach (var src in await db.SubscriptionSources.Where(s => s.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(src.PolicyGroupsJson);
-                if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
+                if (pgs?.Contains(oldName, StringComparer.Ordinal) is true)
                     src.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var pn in await db.PersonalNodes.Where(n => n.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(pn.PolicyGroupsJson);
-                if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
+                if (pgs?.Contains(oldName, StringComparer.Ordinal) is true)
                     pn.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
             foreach (var ov in await db.NodeOverrides.Where(o => o.OwnerId == userId).ToListAsync(ct))
             {
                 var pgs = YamlJsonHelper.ParseNullableStringList(ov.PolicyGroupsJson);
-                if (pgs is not null && pgs.Contains(oldName, StringComparer.Ordinal))
+                if (pgs?.Contains(oldName, StringComparer.Ordinal) is true)
                     ov.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.ConvertAll(x => x == oldName ? name : x));
             }
 
@@ -816,14 +834,14 @@ public sealed partial class PanelDataService(
         foreach (var src in await db.SubscriptionSources.Where(s => s.OwnerId == userId).ToListAsync(ct))
         {
             var pgs = YamlJsonHelper.ParseNullableStringList(src.PolicyGroupsJson);
-            if (pgs is not null && pgs.Any(nameSet.Contains))
+            if (pgs?.Any(nameSet.Contains) is true)
                 src.PolicyGroupsJson = YamlJsonHelper.ToJson(pgs.Where(g => !nameSet.Contains(g)).ToList());
         }
 
         foreach (var pn in await db.PersonalNodes.Where(n => n.OwnerId == userId).ToListAsync(ct))
         {
             var pgs = YamlJsonHelper.ParseNullableStringList(pn.PolicyGroupsJson);
-            if (pgs is not null && pgs.Any(nameSet.Contains))
+            if (pgs?.Any(nameSet.Contains) is true)
             {
                 var next = pgs.Where(g => !nameSet.Contains(g)).ToList();
                 if (next.Count == 0) next = pubNames;

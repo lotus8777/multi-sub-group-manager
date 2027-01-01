@@ -92,7 +92,7 @@ authBuilder.AddCookie(opts =>
                     .Select(u => new { u.IsDisabled, u.SessionVersion })
                     .FirstOrDefaultAsync();
 
-                if (user is null || user.IsDisabled || user.SessionVersion != sver)
+                if (user?.IsDisabled is not false || user.SessionVersion != sver)
                 {
                     ctx.RejectPrincipal();
                     await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -101,12 +101,10 @@ authBuilder.AddCookie(opts =>
         };
     });
 
-builder.Services.AddAuthorization(opts =>
-{
-    opts.AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
-});
+builder.Services.AddAuthorizationBuilder().AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
 
 builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, RevalidatingPanelAuthStateProvider>();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
@@ -159,8 +157,10 @@ if (migrateIdx >= 0)
 {
     var fwdOpts = new ForwardedHeadersOptions
     {
-        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost,
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
     };
+    fwdOpts.KnownProxies.Clear();
+    fwdOpts.KnownIPNetworks.Clear();
     var dbFactory = app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
     await using var db = await dbFactory.CreateDbContextAsync();
     var dbTrusted = await db.SystemConfigs.AsNoTracking()
@@ -178,13 +178,15 @@ if (!string.IsNullOrEmpty(panelOptions.PathPrefix))
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
+    app.UseHsts();
 }
 
 app.Use(async (ctx, next) =>
 {
-    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-    ctx.Response.Headers["X-Frame-Options"] = "DENY";
+    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+    ctx.Response.Headers.XFrameOptions = "DENY";
     ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    ctx.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
     await next();
 });
 
@@ -217,7 +219,7 @@ if (panelOptions.SsoEnabled)
             || p.Equals("/regcodes", StringComparison.OrdinalIgnoreCase)
             || p.Equals("/account", StringComparison.OrdinalIgnoreCase))
         {
-            if (ctx.User.Identity?.IsAuthenticated != true)
+            if (ctx.User.Identity?.IsAuthenticated is not true)
             {
                 await ctx.ChallengeAsync(SsoAuthDefaults.Scheme);
                 return;

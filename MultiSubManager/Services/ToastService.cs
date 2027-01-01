@@ -1,10 +1,13 @@
+using System.Collections.Immutable;
+
 namespace MultiSubManager.Services;
 
 public sealed record ToastMessage(Guid Id, string Text, bool IsError);
 
 public sealed class ToastService
 {
-    private readonly List<ToastMessage> _messages = [];
+    private const int MaxMessages = 5;
+    private ImmutableList<ToastMessage> _messages = [];
     public IReadOnlyList<ToastMessage> Messages => _messages;
 
     public event Action? OnChange;
@@ -12,7 +15,13 @@ public sealed class ToastService
     public void Show(string text, bool isError = false)
     {
         var msg = new ToastMessage(Guid.NewGuid(), text, isError);
-        _messages.Add(msg);
+        ImmutableInterlocked.Update(ref _messages, list =>
+        {
+            var next = list.Add(msg);
+            if (next.Count > MaxMessages)
+                next = next.RemoveRange(0, next.Count - MaxMessages);
+            return next;
+        });
         OnChange?.Invoke();
 
         _ = Task.Run(async () =>
@@ -24,7 +33,7 @@ public sealed class ToastService
 
     public void Dismiss(Guid id)
     {
-        if (_messages.RemoveAll(m => m.Id == id) > 0)
+        if (ImmutableInterlocked.Update(ref _messages, list => list.RemoveAll(m => m.Id == id)))
             OnChange?.Invoke();
     }
 }

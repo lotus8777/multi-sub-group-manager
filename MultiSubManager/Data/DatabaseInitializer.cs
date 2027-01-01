@@ -21,6 +21,8 @@ public sealed class DatabaseInitializer(
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.Database.EnsureCreatedAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        await ApplyIdempotentSchemaPatchesAsync(db, ct);
 
         await EnsureDefaultConfigAsync(db, ct);
         await SeedBuiltinRulesAsync(db, ct);
@@ -108,5 +110,35 @@ public sealed class DatabaseInitializer(
             }
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task ApplyIdempotentSchemaPatchesAsync(AppDbContext db, CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open)
+            await conn.OpenAsync(ct);
+
+        var hasSsoSubject = false;
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info('Users');";
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                if (string.Equals(reader.GetString(1), "SsoSubject", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasSsoSubject = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasSsoSubject)
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Users ADD COLUMN SsoSubject TEXT NULL;", ct);
+
+        await db.Database.ExecuteSqlRawAsync("CREATE UNIQUE INDEX IF NOT EXISTS IX_Users_SsoSubject ON Users (SsoSubject);", ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE INDEX IF NOT EXISTS IX_CustomRules_OwnerId_SortOrder ON CustomRules (OwnerId, SortOrder);", ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE INDEX IF NOT EXISTS IX_MailTokens_ExpiresAt ON MailTokens (ExpiresAt);", ct);
+        await db.Database.ExecuteSqlRawAsync("CREATE INDEX IF NOT EXISTS IX_BuildLogs_OwnerId_Id ON BuildLogs (OwnerId, Id);", ct);
     }
 }
