@@ -420,6 +420,7 @@ public sealed partial class AuthService(
         var email = (ssoEmail ?? "").Trim().ToLowerInvariant();
         var sub = (ssoId ?? "").Trim();
         var firstAdminSub = (Environment.GetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT") ?? "").Trim();
+        var isDesignatedAdmin = !string.IsNullOrEmpty(firstAdminSub) && string.Equals(firstAdminSub, sub, StringComparison.Ordinal);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         AppUser? user = null;
@@ -430,7 +431,7 @@ public sealed partial class AuthService(
         if (user is null && !string.IsNullOrEmpty(uname))
         {
             var matched = await db.Users.FirstOrDefaultAsync(u => u.Username == uname, ct);
-            if (matched is not null && !matched.IsAdmin && string.IsNullOrEmpty(matched.SsoSubject))
+            if (matched is not null && (!matched.IsAdmin || isDesignatedAdmin) && string.IsNullOrEmpty(matched.SsoSubject))
             {
                 user = matched;
                 if (!string.IsNullOrEmpty(sub))
@@ -444,7 +445,7 @@ public sealed partial class AuthService(
         if (user is null && !string.IsNullOrEmpty(email))
         {
             var matched = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
-            if (matched is not null && !matched.IsAdmin && string.IsNullOrEmpty(matched.SsoSubject))
+            if (matched is not null && (!matched.IsAdmin || isDesignatedAdmin) && string.IsNullOrEmpty(matched.SsoSubject))
             {
                 user = matched;
                 if (!string.IsNullOrEmpty(sub))
@@ -464,7 +465,7 @@ public sealed partial class AuthService(
             if (cand.Length > 32) cand = cand[..32];
 
             var (hash, salt) = MakePasswordHash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)));
-            var isAdmin = !string.IsNullOrEmpty(firstAdminSub) && string.Equals(firstAdminSub, sub, StringComparison.Ordinal);
+            var isAdmin = isDesignatedAdmin;
             user = new AppUser
             {
                 Username = cand,

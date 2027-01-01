@@ -69,4 +69,54 @@ public class AuthAndRegCodeTests
         Assert.Equal(429, lockedStatus);
         Assert.Contains("15 分钟", lockedErr);
     }
+
+    [Fact]
+    public async Task ResolveSsoLocalUser_ProtectsAdminAndSupportsExplicitSubjectBinding()
+    {
+        using var env = new TestEnv();
+        await env.Initializer.InitializeAsync();
+
+        var (okAdmin, errAdmin, admin) = await env.Auth.CreateFirstAdminAsync("owner", "AdminPass123!", "owner@example.com");
+        Assert.True(okAdmin, errAdmin);
+        Assert.NotNull(admin);
+
+        var (rcOk, _, code) = await env.Data.AddRegCodeAsync("SSOTEST", 1, "test", "owner");
+        Assert.True(rcOk);
+        var (regOk, _, regErr, member) = await env.Auth.RegisterAsync(
+            "member", "MemberPass123!", "MemberPass123!", "member@example.com", code, "1.2.3.6", mailConfigured: false);
+        Assert.True(regOk, regErr);
+        Assert.NotNull(member);
+
+        var prev = Environment.GetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT");
+        try
+        {
+            // Without SSO_FIRST_ADMIN_SUBJECT, unlinked admin is NOT auto-linked by mutable username/email.
+            Environment.SetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT", null);
+            var blocked = await env.Auth.ResolveSsoLocalUserAsync("owner", "owner@example.com", "42");
+            Assert.Null(blocked);
+
+            // Regular unlinked user IS lazily bound on first SSO login.
+            var linkedMember = await env.Auth.ResolveSsoLocalUserAsync("member", "member@example.com", "99");
+            Assert.NotNull(linkedMember);
+            Assert.Equal(member.Id, linkedMember.Id);
+            Assert.Equal("99", linkedMember.SsoSubject);
+
+            // With SSO_FIRST_ADMIN_SUBJECT explicitly matching, existing unlinked admin IS bound.
+            Environment.SetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT", "42");
+            var linkedAdmin = await env.Auth.ResolveSsoLocalUserAsync("owner", "owner@example.com", "42");
+            Assert.NotNull(linkedAdmin);
+            Assert.Equal(admin.Id, linkedAdmin.Id);
+            Assert.Equal("42", linkedAdmin.SsoSubject);
+
+            // Once bound, login works by SsoSubject even without SSO_FIRST_ADMIN_SUBJECT.
+            Environment.SetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT", null);
+            var bySubject = await env.Auth.ResolveSsoLocalUserAsync("renamed_in_sso", "new@example.com", "42");
+            Assert.NotNull(bySubject);
+            Assert.Equal(admin.Id, bySubject.Id);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SSO_FIRST_ADMIN_SUBJECT", prev);
+        }
+    }
 }

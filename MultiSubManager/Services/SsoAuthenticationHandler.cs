@@ -20,6 +20,8 @@ public sealed class SsoAuthenticationHandler(
     AuthService authService)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    private const string SsoLocalRejectItemKey = "__orbital_sso_local_reject";
+
     private static readonly string[] SkipPrefixes =
     [
         "/sub", "/static", "/css", "/js", "/_framework", "/guide", "/Error", "/not-found"
@@ -82,7 +84,11 @@ public sealed class SsoAuthenticationHandler(
 
             var user = await authService.ResolveSsoLocalUserAsync(ssoUsername, ssoEmail, ssoId, Context.RequestAborted);
             if (user is null)
-                return AuthenticateResult.Fail("User disabled");
+            {
+                Context.Items[SsoLocalRejectItemKey] = true;
+                Logger.LogWarning("Orbital SSO user could not be resolved or is disabled (subject={Subject}).", ssoId);
+                return AuthenticateResult.Fail("SSO user unavailable or disabled");
+            }
 
             var claims = new List<Claim>
             {
@@ -104,8 +110,18 @@ public sealed class SsoAuthenticationHandler(
         }
     }
 
-    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        if (Context.Items.ContainsKey(SsoLocalRejectItemKey))
+        {
+            Response.StatusCode = StatusCodes.Status403Forbidden;
+            Response.ContentType = "text/plain; charset=utf-8";
+            await Response.WriteAsync(
+                "当前 SSO 账号无法登录本面板：账号已被禁用，或尚未绑定本地管理员账号（请检查 SsoSubject / SSO_FIRST_ADMIN_SUBJECT 配置）。",
+                Context.RequestAborted);
+            return;
+        }
+
         var returnPath = Request.PathBase.Value + Request.Path.Value + Request.QueryString.Value;
         if (string.IsNullOrEmpty(returnPath))
             returnPath = "/";
@@ -113,7 +129,6 @@ public sealed class SsoAuthenticationHandler(
         ClearSsoCookieIfPresent(panelOptions, Context);
         var dest = BuildSsoRedirectUrl(panelOptions, Context, "/login", returnPath);
         Response.Redirect(dest);
-        return Task.CompletedTask;
     }
 
     public static string BuildSsoRedirectUrl(PanelOptions opts, HttpContext ctx, string route, string? returnPath = null)
